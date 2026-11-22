@@ -47,6 +47,7 @@ pub struct QueueState {
     pub items: Vec<QueueItem>,
     pub is_paused: bool,
     pub active_count: usize,
+    pub completed_count: usize,
     pub max_concurrency: usize,
 }
 
@@ -74,6 +75,7 @@ impl DownloadQueueManager {
             items: Vec::new(),
             is_paused: false,
             active_count: 0,
+            completed_count: 0,
             max_concurrency: max_concurrency.max(1),
         }));
 
@@ -134,9 +136,15 @@ impl DownloadQueueManager {
                             while let Some(evt) = local_rx.recv().await {
                                 {
                                     let mut s = st_fwd.lock().await;
-                                    if let Some(it) = s.items.iter_mut().find(|i| i.request.lecture_id == lecture_id) {
+                                    if let Some(it) = s
+                                        .items
+                                        .iter_mut()
+                                        .find(|i| i.request.lecture_id == lecture_id)
+                                    {
                                         match &evt {
-                                            DownloadProgressEvent::Started { total_bytes, .. } => {
+                                            DownloadProgressEvent::Started {
+                                                total_bytes, ..
+                                            } => {
                                                 it.total_bytes = *total_bytes;
                                             }
                                             DownloadProgressEvent::Progress {
@@ -151,15 +159,29 @@ impl DownloadQueueManager {
                                                 it.speed_bps = *speed_bps;
                                                 it.eta_secs = *eta_secs;
                                             }
-                                            DownloadProgressEvent::Completed { file_path, .. } => {
+                                            DownloadProgressEvent::Completed {
+                                                file_path, ..
+                                            } => {
                                                 it.status = QueueStatus::Completed;
+                                                if let Some(tot) = it.total_bytes {
+                                                    it.downloaded_bytes = tot;
+                                                }
+                                                it.speed_bps = 0.0;
+                                                it.eta_secs = Some(0);
                                                 it.file_path = Some(file_path.clone());
                                             }
                                             DownloadProgressEvent::Failed { error, .. } => {
                                                 it.status = QueueStatus::Failed(error.clone());
+                                                it.speed_bps = 0.0;
+                                                it.eta_secs = None;
                                             }
                                             DownloadProgressEvent::Canceled { .. } => {
-                                                it.status = QueueStatus::Canceled;
+                                                // Preserve Paused state when triggered by pause_all()
+                                                if it.status != QueueStatus::Paused {
+                                                    it.status = QueueStatus::Canceled;
+                                                }
+                                                it.speed_bps = 0.0;
+                                                it.eta_secs = None;
                                             }
                                         }
                                     }
@@ -170,26 +192,45 @@ impl DownloadQueueManager {
 
                         let result = dl.download_item(req, Some(local_tx), cancel_flag).await;
 
+                        // Wait for final progress events to flush before updating final state
+                        let _ = fwd_handle.await;
+
                         {
                             let mut s = st.lock().await;
                             s.active_count = s.active_count.saturating_sub(1);
-                            if let Some(it) = s.items.iter_mut().find(|i| i.request.lecture_id == lecture_id) {
-                                match result {
-                                    Ok(path) => {
-                                        it.status = QueueStatus::Completed;
-                                        it.file_path = Some(path);
+                            match result {
+                                Ok(_) => {
+                                    // Increment completed telemetry and remove finished lecture from active queue
+                                    s.completed_count += 1;
+                                    s.items.retain(|i| i.request.lecture_id != lecture_id);
+                                }
+                                Err(DownloadError::Canceled) => {
+                                    if let Some(it) = s
+                                        .items
+                                        .iter_mut()
+                                        .find(|i| i.request.lecture_id == lecture_id)
+                                    {
+                                        if it.status != QueueStatus::Paused {
+                                            it.status = QueueStatus::Canceled;
+                                        }
+                                        it.speed_bps = 0.0;
+                                        it.eta_secs = None;
                                     }
-                                    Err(DownloadError::Canceled) => {
-                                        it.status = QueueStatus::Canceled;
-                                    }
-                                    Err(e) => {
+                                }
+                                Err(e) => {
+                                    if let Some(it) = s
+                                        .items
+                                        .iter_mut()
+                                        .find(|i| i.request.lecture_id == lecture_id)
+                                    {
                                         it.status = QueueStatus::Failed(e.to_string());
+                                        it.speed_bps = 0.0;
+                                        it.eta_secs = None;
                                     }
                                 }
                             }
                         }
 
-                        let _ = fwd_handle.await;
                         let _ = ntf_tx.send(()).await;
                     });
                 }
@@ -209,11 +250,17 @@ impl DownloadQueueManager {
         {
             let mut state = self.state.lock().await;
             for req in requests {
-                if state.items.iter().any(|i| {
-                    i.request.lecture_id == req.lecture_id
-                        && i.status != QueueStatus::Failed("".into())
-                        && i.status != QueueStatus::Canceled
-                }) {
+                // Remove prior Failed/Canceled entry for the same lecture so it can be re-queued
+                state.items.retain(|i| {
+                    !(i.request.lecture_id == req.lecture_id
+                        && matches!(i.status, QueueStatus::Failed(_) | QueueStatus::Canceled))
+                });
+
+                if state
+                    .items
+                    .iter()
+                    .any(|i| i.request.lecture_id == req.lecture_id)
+                {
                     continue;
                 }
 
@@ -234,10 +281,26 @@ impl DownloadQueueManager {
 
     pub async fn cancel_item(&self, lecture_id: u64) {
         let mut state = self.state.lock().await;
-        if let Some(item) = state.items.iter_mut().find(|i| i.request.lecture_id == lecture_id) {
+        if let Some(item) = state
+            .items
+            .iter_mut()
+            .find(|i| i.request.lecture_id == lecture_id)
+        {
             item.cancel_flag.store(true, Ordering::Relaxed);
             item.status = QueueStatus::Canceled;
+            item.speed_bps = 0.0;
+            item.eta_secs = None;
         }
+    }
+
+    pub async fn clear_completed(&self) {
+        let mut state = self.state.lock().await;
+        state.items.retain(|item| {
+            matches!(
+                item.status,
+                QueueStatus::Pending | QueueStatus::Downloading | QueueStatus::Paused
+            )
+        });
     }
 
     pub async fn pause_all(&self) {
@@ -247,6 +310,8 @@ impl DownloadQueueManager {
             if item.status == QueueStatus::Downloading {
                 item.cancel_flag.store(true, Ordering::Relaxed);
                 item.status = QueueStatus::Paused;
+                item.speed_bps = 0.0;
+                item.eta_secs = None;
             }
         }
     }
@@ -263,6 +328,10 @@ impl DownloadQueueManager {
             }
         }
         let _ = self.notify_tx.send(()).await;
+    }
+
+    pub async fn get_completed_count(&self) -> usize {
+        self.state.lock().await.completed_count
     }
 
     pub async fn get_snapshots(&self) -> Vec<QueueItemSnapshot> {

@@ -3,14 +3,19 @@ use futures_util::StreamExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use thiserror::Error;
-use tokio::fs::{self, OpenOptions};
-use tokio::io::AsyncWriteExt;
+use tokio::fs::{self, File, OpenOptions};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc::UnboundedSender;
 
 use udeler_core::api::UdemyClient;
 use udeler_core::models::{DownloadUrl, LectureDetailResponse};
+use udeler_core::vault::Vault;
+
+const VAULT_HEADER: &str = "UDELER_VAULT_V1\n";
+const VAULT_CHUNK_SIZE: usize = 256 * 1024; // 256 KB streaming chunks
+const MAX_AUTO_RETRIES: u32 = 5;
 
 #[derive(Error, Debug)]
 pub enum DownloadError {
@@ -22,8 +27,12 @@ pub enum DownloadError {
     Network(#[from] reqwest::Error),
     #[error("Download canceled by user")]
     Canceled,
-    #[error("Asset not found or DRM protected")]
+    #[error("Asset not found or DRM protected: {0}")]
     AssetUnavailable(String),
+    #[error("Incomplete transfer: got {downloaded} of {expected} bytes")]
+    Incomplete { downloaded: u64, expected: u64 },
+    #[error("Vault encryption error: {0}")]
+    Vault(String),
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +50,7 @@ pub struct DownloadItemRequest {
     pub video_quality: String,
     pub skip_subtitles: bool,
     pub skip_attachments: bool,
+    pub vault_mode: bool,
     pub auto_retry: bool,
 }
 
@@ -81,6 +91,116 @@ pub fn sanitize_filename(name: &str) -> String {
     sanitized.trim().to_string()
 }
 
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
+    let bytes = hex.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return Err("Invalid hex length".into());
+    }
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            b'A'..=b'F' => Ok(b - b'A' + 10),
+            _ => Err("Invalid hex byte".into()),
+        }
+    };
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        out.push((val(pair[0])? << 4) | val(pair[1])?);
+    }
+    Ok(out)
+}
+
+/// Encrypts a file on disk into `<path>.udeler` using streaming chunks via `Vault`
+/// and deletes the plaintext original once atomically finalized.
+pub async fn encrypt_file_in_place(plain_path: &Path) -> Result<PathBuf, DownloadError> {
+    let enc_path = PathBuf::from(format!("{}.udeler", plain_path.display()));
+    let tmp_enc_path = PathBuf::from(format!("{}.udeler.tmp", plain_path.display()));
+
+    let vault = Vault::new();
+    let mut src = File::open(plain_path).await?;
+    let mut dst = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&tmp_enc_path)
+        .await?;
+
+    dst.write_all(VAULT_HEADER.as_bytes()).await?;
+
+    let mut buf = vec![0u8; VAULT_CHUNK_SIZE];
+    loop {
+        let n = src.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        let hex_chunk = hex_encode(&buf[..n]);
+        let encrypted_line = vault
+            .encrypt(&hex_chunk)
+            .map_err(DownloadError::Vault)?;
+        dst.write_all(encrypted_line.as_bytes()).await?;
+        dst.write_all(b"\n").await?;
+    }
+
+    dst.flush().await?;
+    dst.sync_all().await?;
+    drop(dst);
+    drop(src);
+
+    fs::rename(&tmp_enc_path, &enc_path).await?;
+    let _ = fs::remove_file(plain_path).await;
+    Ok(enc_path)
+}
+
+/// Decrypts a `.udeler` vault file back to `dest_path`.
+pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(), DownloadError> {
+    let vault = Vault::new();
+    let src = File::open(enc_path).await?;
+    let mut reader = BufReader::new(src);
+    let mut header = String::new();
+    reader.read_line(&mut header).await?;
+    if header != VAULT_HEADER {
+        return Err(DownloadError::Vault("Invalid vault file header".into()));
+    }
+
+    let mut dst = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(dest_path)
+        .await?;
+
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line).await?;
+        if n == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let decrypted_hex = vault.decrypt(trimmed).map_err(DownloadError::Vault)?;
+        let raw_bytes = hex_decode(&decrypted_hex).map_err(DownloadError::Vault)?;
+        dst.write_all(&raw_bytes).await?;
+    }
+
+    dst.flush().await?;
+    dst.sync_all().await?;
+    Ok(())
+}
+
 pub struct Downloader {
     client: Arc<UdemyClient>,
     http_client: reqwest::Client,
@@ -89,8 +209,11 @@ pub struct Downloader {
 
 impl Downloader {
     pub fn new(client: Arc<UdemyClient>, limiter: BandwidthLimiter) -> Self {
+        // Use connect_timeout + read_timeout instead of a total request timeout
+        // so large video downloads taking longer than 60 seconds are never aborted mid-stream.
         let http_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .unwrap_or_default();
         Self {
@@ -155,7 +278,6 @@ impl Downloader {
             }
         }
 
-        // Check supplementary asset types (documents, archives, external links)
         if let Some(dl_urls) = &asset.download_urls {
             if let Some(files) = &dl_urls.file {
                 if let Some(f) = files.first().and_then(|f| f.get_url()) {
@@ -174,6 +296,166 @@ impl Downloader {
         }
 
         None
+    }
+
+    async fn finalize_with_optional_vault(
+        &self,
+        path: PathBuf,
+        vault_mode: bool,
+    ) -> Result<PathBuf, DownloadError> {
+        if vault_mode {
+            encrypt_file_in_place(&path).await
+        } else {
+            Ok(path)
+        }
+    }
+
+    /// Streams a URL to `temp_file_path` with Range resume and strict Content-Length verification.
+    async fn download_stream_verified(
+        &self,
+        stream_url: &str,
+        temp_file_path: &Path,
+        lecture_id: u64,
+        progress_tx: &Option<UnboundedSender<DownloadProgressEvent>>,
+        cancel_flag: &Arc<AtomicBool>,
+    ) -> Result<u64, DownloadError> {
+        let mut existing_bytes = 0u64;
+        if temp_file_path.exists() {
+            if let Ok(meta) = fs::metadata(temp_file_path).await {
+                existing_bytes = meta.len();
+            }
+        }
+
+        let mut request = self.http_client.get(stream_url);
+        if existing_bytes > 0 {
+            request = request.header("Range", format!("bytes={}-", existing_bytes));
+        }
+
+        let response = request.send().await?;
+        let status = response.status();
+
+        // If the server returns 416 Range Not Satisfiable, the existing .part file is invalid/complete;
+        // reset and download cleanly from byte 0.
+        let (response, append_mode, total_bytes) =
+            if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                let _ = fs::remove_file(temp_file_path).await;
+                existing_bytes = 0;
+                let fresh = self.http_client.get(stream_url).send().await?;
+                if !fresh.status().is_success() {
+                    return Err(DownloadError::Network(fresh.error_for_status().unwrap_err()));
+                }
+                let total = fresh.content_length();
+                (fresh, false, total)
+            } else if status == reqwest::StatusCode::PARTIAL_CONTENT {
+                let total = response.content_length().map(|l| l + existing_bytes);
+                (response, true, total)
+            } else if status.is_success() {
+                existing_bytes = 0;
+                let total = response.content_length();
+                (response, false, total)
+            } else {
+                return Err(DownloadError::Network(
+                    response.error_for_status().unwrap_err(),
+                ));
+            };
+
+        if let Some(tx) = progress_tx {
+            let _ = tx.send(DownloadProgressEvent::Started {
+                lecture_id,
+                total_bytes,
+            });
+        }
+
+        let mut file = if append_mode {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(temp_file_path)
+                .await?
+        } else {
+            OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(temp_file_path)
+                .await?
+        };
+
+        let mut downloaded_bytes = existing_bytes;
+        let mut stream = response.bytes_stream();
+        let mut last_emit = Instant::now();
+        let mut bytes_since_emit = 0u64;
+
+        while let Some(chunk_res) = stream.next().await {
+            if cancel_flag.load(Ordering::Relaxed) {
+                let _ = file.flush().await;
+                if let Some(tx) = progress_tx {
+                    let _ = tx.send(DownloadProgressEvent::Canceled { lecture_id });
+                }
+                return Err(DownloadError::Canceled);
+            }
+
+            let chunk = chunk_res?;
+            let chunk_len = chunk.len();
+
+            self.limiter.consume(chunk_len).await;
+
+            file.write_all(&chunk).await?;
+            downloaded_bytes += chunk_len as u64;
+            bytes_since_emit += chunk_len as u64;
+
+            let elapsed = last_emit.elapsed();
+            if elapsed >= Duration::from_millis(250) {
+                let speed_bps = (bytes_since_emit as f64) / elapsed.as_secs_f64();
+                let eta_secs = total_bytes.and_then(|tot| {
+                    if tot > downloaded_bytes && speed_bps > 0.0 {
+                        Some(((tot - downloaded_bytes) as f64 / speed_bps) as u64)
+                    } else {
+                        None
+                    }
+                });
+
+                if let Some(tx) = progress_tx {
+                    let _ = tx.send(DownloadProgressEvent::Progress {
+                        lecture_id,
+                        downloaded_bytes,
+                        total_bytes,
+                        speed_bps,
+                        eta_secs,
+                    });
+                }
+
+                last_emit = Instant::now();
+                bytes_since_emit = 0;
+            }
+        }
+
+        file.flush().await?;
+        file.sync_all().await?;
+        drop(file);
+
+        // Strict completeness check: reject truncated transfers so retry/resume finishes the file
+        if let Some(expected) = total_bytes {
+            if downloaded_bytes < expected {
+                return Err(DownloadError::Incomplete {
+                    downloaded: downloaded_bytes,
+                    expected,
+                });
+            }
+        }
+
+        // Emit final 100% progress event before completing
+        if let Some(tx) = progress_tx {
+            let _ = tx.send(DownloadProgressEvent::Progress {
+                lecture_id,
+                downloaded_bytes,
+                total_bytes: Some(downloaded_bytes),
+                speed_bps: 0.0,
+                eta_secs: Some(0),
+            });
+        }
+
+        Ok(downloaded_bytes)
     }
 
     /// Executes the download for a single lecture item
@@ -195,7 +477,7 @@ impl Downloader {
         let target_dir = req.download_path.join(&clean_course).join(&clean_chapter);
         fs::create_dir_all(&target_dir).await?;
 
-        // Handle quizzes by generating an interactive browser redirect wrapper
+        // Handle quizzes
         if req.item_type == "Quiz" {
             let file_path = target_dir.join(format!("{}.html", clean_lecture));
             let base = self.client.credentials().base_url();
@@ -204,16 +486,19 @@ impl Downloader {
                 base, req.course_id, req.lecture_id
             );
             fs::write(&file_path, html).await?;
+            let out_path = self
+                .finalize_with_optional_vault(file_path, req.vault_mode)
+                .await?;
             if let Some(tx) = &progress_tx {
                 let _ = tx.send(DownloadProgressEvent::Completed {
                     lecture_id: req.lecture_id,
-                    file_path: file_path.clone(),
+                    file_path: out_path.clone(),
                 });
             }
-            return Ok(file_path);
+            return Ok(out_path);
         }
 
-        // Fetch lecture media metadata via API endpoints
+        // Fetch lecture media metadata
         let details = self
             .client
             .fetch_lecture_details(req.course_id, req.lecture_id)
@@ -239,11 +524,15 @@ impl Downloader {
                             .or(cap.title.as_deref())
                             .unwrap_or("unknown");
                         let clean_locale = sanitize_filename(locale);
-                        let sub_path = target_dir.join(format!("{}_{}.vtt", clean_lecture, clean_locale));
-                        if !sub_path.exists() {
+                        let sub_path =
+                            target_dir.join(format!("{}_{}.vtt", clean_lecture, clean_locale));
+                        let enc_sub_path = PathBuf::from(format!("{}.udeler", sub_path.display()));
+                        if !sub_path.exists() && !enc_sub_path.exists() {
                             if let Ok(res) = self.http_client.get(url).send().await {
                                 if let Ok(text) = res.text().await {
-                                    let _ = fs::write(sub_path, text).await;
+                                    if fs::write(&sub_path, text).await.is_ok() && req.vault_mode {
+                                        let _ = encrypt_file_in_place(&sub_path).await;
+                                    }
                                 }
                             }
                         }
@@ -260,10 +549,16 @@ impl Downloader {
                         if let Some(files) = &dl_map.file {
                             if let Some(file_url) = files.first().and_then(|f| f.get_url()) {
                                 let supp_path = target_dir.join(sanitize_filename(filename));
-                                if !supp_path.exists() {
+                                let enc_supp_path =
+                                    PathBuf::from(format!("{}.udeler", supp_path.display()));
+                                if !supp_path.exists() && !enc_supp_path.exists() {
                                     if let Ok(res) = self.http_client.get(file_url).send().await {
                                         if let Ok(bytes) = res.bytes().await {
-                                            let _ = fs::write(supp_path, bytes).await;
+                                            if fs::write(&supp_path, bytes).await.is_ok()
+                                                && req.vault_mode
+                                            {
+                                                let _ = encrypt_file_in_place(&supp_path).await;
+                                            }
                                         }
                                     }
                                 }
@@ -274,7 +569,7 @@ impl Downloader {
             }
         }
 
-        // Format and serialize text article content to HTML
+        // Handle text articles
         if req.item_type == "Article" {
             let file_path = target_dir.join(format!("{}.html", clean_lecture));
             let body_content = asset
@@ -286,28 +581,43 @@ impl Downloader {
                 req.lecture_title, req.lecture_title, body_content
             );
             fs::write(&file_path, html).await?;
+            let out_path = self
+                .finalize_with_optional_vault(file_path, req.vault_mode)
+                .await?;
             if let Some(tx) = &progress_tx {
                 let _ = tx.send(DownloadProgressEvent::Completed {
                     lecture_id: req.lecture_id,
-                    file_path: file_path.clone(),
+                    file_path: out_path.clone(),
                 });
             }
-            return Ok(file_path);
+            return Ok(out_path);
         }
 
         // Resolve optimal video stream matching requested resolution
-        let (stream_url, ext) = Self::select_stream_url(&details, &req.video_quality)
-            .ok_or_else(|| DownloadError::AssetUnavailable("No stream URL available (possibly DRM-protected)".into()))?;
+        let (stream_url, ext) = Self::select_stream_url(&details, &req.video_quality).ok_or_else(
+            || {
+                DownloadError::AssetUnavailable(
+                    "No stream URL available (possibly DRM-protected)".into(),
+                )
+            },
+        )?;
 
         let final_file_path = target_dir.join(format!("{}{}", clean_lecture, ext));
-        if final_file_path.exists() {
+        let final_vault_path = PathBuf::from(format!("{}.udeler", final_file_path.display()));
+        let expected_existing = if req.vault_mode {
+            &final_vault_path
+        } else {
+            &final_file_path
+        };
+
+        if expected_existing.exists() {
             if let Some(tx) = &progress_tx {
                 let _ = tx.send(DownloadProgressEvent::Completed {
                     lecture_id: req.lecture_id,
-                    file_path: final_file_path.clone(),
+                    file_path: expected_existing.clone(),
                 });
             }
-            return Ok(final_file_path);
+            return Ok(expected_existing.clone());
         }
 
         // Initialize temporary download fragment in staging directory (.blobs)
@@ -315,119 +625,94 @@ impl Downloader {
         fs::create_dir_all(&blobs_dir).await?;
         let temp_file_path = blobs_dir.join(format!("temp_{}{}.part", req.lecture_id, ext));
 
-        let mut existing_bytes = 0u64;
-        if temp_file_path.exists() {
-            if let Ok(meta) = fs::metadata(&temp_file_path).await {
-                existing_bytes = meta.len();
-            }
-        }
-
-        // Dispatch HTTP streaming request supporting byte-range resumption
-        let mut request = self.http_client.get(&stream_url);
-        if existing_bytes > 0 {
-            request = request.header("Range", format!("bytes={}-", existing_bytes));
-        }
-
-        let response = request.send().await?;
-        let status = response.status();
-
-        let (append_mode, total_bytes) = if status == reqwest::StatusCode::PARTIAL_CONTENT {
-            let total = response.content_length().map(|l| l + existing_bytes);
-            (true, total)
-        } else if status.is_success() {
-            (false, response.content_length())
+        let max_attempts = if req.auto_retry {
+            MAX_AUTO_RETRIES
         } else {
-            return Err(DownloadError::Network(response.error_for_status().unwrap_err()));
+            1
         };
 
-        if let Some(tx) = &progress_tx {
-            let _ = tx.send(DownloadProgressEvent::Started {
-                lecture_id: req.lecture_id,
-                total_bytes,
-            });
-        }
-
-        let mut file = if append_mode {
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&temp_file_path)
-                .await?
-        } else {
-            existing_bytes = 0;
-            OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&temp_file_path)
-                .await?
-        };
-
-        let mut downloaded_bytes = existing_bytes;
-        let mut stream = response.bytes_stream();
-        let mut last_emit = Instant::now();
-        let mut bytes_since_emit = 0u64;
-
-        while let Some(chunk_res) = stream.next().await {
+        let mut last_err: Option<DownloadError> = None;
+        for attempt in 1..=max_attempts {
             if cancel_flag.load(Ordering::Relaxed) {
-                if let Some(tx) = &progress_tx {
-                    let _ = tx.send(DownloadProgressEvent::Canceled {
-                        lecture_id: req.lecture_id,
-                    });
-                }
                 return Err(DownloadError::Canceled);
             }
 
-            let chunk = chunk_res?;
-            let chunk_len = chunk.len();
-
-            // Enforce token-bucket bandwidth limit
-            self.limiter.consume(chunk_len).await;
-
-            file.write_all(&chunk).await?;
-            downloaded_bytes += chunk_len as u64;
-            bytes_since_emit += chunk_len as u64;
-
-            // Emit progress telemetry at throttled interval (~250ms)
-            let elapsed = last_emit.elapsed();
-            if elapsed >= std::time::Duration::from_millis(250) {
-                let speed_bps = (bytes_since_emit as f64) / elapsed.as_secs_f64();
-                let eta_secs = total_bytes.and_then(|tot| {
-                    if tot > downloaded_bytes && speed_bps > 0.0 {
-                        Some(((tot - downloaded_bytes) as f64 / speed_bps) as u64)
-                    } else {
-                        None
-                    }
-                });
-
-                if let Some(tx) = &progress_tx {
-                    let _ = tx.send(DownloadProgressEvent::Progress {
-                        lecture_id: req.lecture_id,
-                        downloaded_bytes,
-                        total_bytes,
-                        speed_bps,
-                        eta_secs,
-                    });
+            match self
+                .download_stream_verified(
+                    &stream_url,
+                    &temp_file_path,
+                    req.lecture_id,
+                    &progress_tx,
+                    &cancel_flag,
+                )
+                .await
+            {
+                Ok(_) => {
+                    last_err = None;
+                    break;
                 }
-
-                last_emit = Instant::now();
-                bytes_since_emit = 0;
+                Err(DownloadError::Canceled) => return Err(DownloadError::Canceled),
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < max_attempts {
+                        tokio::time::sleep(Duration::from_secs(attempt as u64 * 2)).await;
+                    }
+                }
             }
         }
 
-        file.flush().await?;
-        drop(file);
+        if let Some(err) = last_err {
+            return Err(err);
+        }
 
-        // Atomically move completed file from staging to final destination
-        fs::rename(&temp_file_path, &final_file_path).await?;
+        // Move verified file from staging to final destination (fallback to copy+remove across filesystems)
+        if fs::rename(&temp_file_path, &final_file_path).await.is_err() {
+            fs::copy(&temp_file_path, &final_file_path).await?;
+            let _ = fs::remove_file(&temp_file_path).await;
+        }
+
+        // Encrypt on disk when Vault Mode is enabled
+        let output_path = self
+            .finalize_with_optional_vault(final_file_path, req.vault_mode)
+            .await?;
 
         if let Some(tx) = &progress_tx {
             let _ = tx.send(DownloadProgressEvent::Completed {
                 lecture_id: req.lecture_id,
-                file_path: final_file_path.clone(),
+                file_path: output_path.clone(),
             });
         }
 
-        Ok(final_file_path)
+        Ok(output_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_vault_file_roundtrip() {
+        let dir = std::env::temp_dir().join("udeler_vault_roundtrip_test");
+        let _ = fs::remove_dir_all(&dir).await;
+        fs::create_dir_all(&dir).await.unwrap();
+
+        let plain = dir.join("sample.mp4");
+        let restored = dir.join("sample_restored.mp4");
+        let payload: Vec<u8> = (0..600_000).map(|i| (i % 251) as u8).collect();
+        fs::write(&plain, &payload).await.unwrap();
+
+        let enc = encrypt_file_in_place(&plain).await.unwrap();
+        assert!(!plain.exists(), "plaintext must be removed after encryption");
+        assert!(enc.exists(), "encrypted .udeler file must exist");
+
+        let enc_bytes = fs::read(&enc).await.unwrap();
+        assert_ne!(enc_bytes, payload);
+
+        decrypt_vault_file(&enc, &restored).await.unwrap();
+        let restored_bytes = fs::read(&restored).await.unwrap();
+        assert_eq!(restored_bytes, payload);
+
+        let _ = fs::remove_dir_all(&dir).await;
     }
 }

@@ -64,6 +64,23 @@ impl AuthService {
                         return Some(candidate);
                     }
                 }
+
+                #[cfg(windows)]
+                {
+                    if candidate.extension().is_none() {
+                        let pathext = std::env::var("PATHEXT")
+                            .unwrap_or_else(|_| ".EXE;.CMD;.BAT".to_string());
+                        for ext in pathext.split(';') {
+                            let ext_clean = ext.trim().trim_start_matches('.');
+                            if !ext_clean.is_empty() {
+                                let with_ext = candidate.with_extension(ext_clean);
+                                if with_ext.is_file() {
+                                    return Some(with_ext);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         None
@@ -492,7 +509,17 @@ mod tests {
 
     #[test]
     fn test_find_in_path() {
-        assert!(AuthService::find_in_path("sh").is_some());
+        #[cfg(unix)]
+        {
+            assert!(AuthService::find_in_path("sh").is_some());
+        }
+        #[cfg(windows)]
+        {
+            assert!(
+                AuthService::find_in_path("cmd").is_some()
+                    || AuthService::find_in_path("cmd.exe").is_some()
+            );
+        }
     }
 
     #[test]

@@ -33,6 +33,28 @@ export struct DownloadRow {
     is_active: bool,
 }
 
+export struct OfflineCourseItem {
+    title: string,
+    path: string,
+    file_count: int,
+    size_text: string,
+}
+
+export struct OfflineChapterItem {
+    title: string,
+    path: string,
+    file_count: int,
+    size_text: string,
+}
+
+export struct OfflineLessonItem {
+    title: string,
+    path: string,
+    file_type: string, // "Video", "Article", "Subtitle", "Attachment"
+    size_text: string,
+    is_encrypted: bool,
+}
+
 export struct CurriculumLecture {
     id: int,
     index: int,
@@ -474,7 +496,7 @@ component CustomStyledInput {
         border-radius: 14px;
         background: Theme.bg_input;
         border-width: 1.5px;
-        border-color: input.has-focus ? #3b82f6 : Theme.border_input;
+        border-color: input.has-focus ? Theme.accent : Theme.border_input;
         animate border-color { duration: 150ms; }
         clip: true;
 
@@ -488,7 +510,7 @@ component CustomStyledInput {
                 alignment: center;
                 SvgIcon {
                     commands: root.icon_commands;
-                    stroke_color: input.has-focus ? #3b82f6 : Theme.text_muted;
+                    stroke_color: input.has-focus ? Theme.accent : Theme.text_muted;
                     size: 16px;
                 }
             }
@@ -541,7 +563,7 @@ component TokenInputField {
         border-radius: 14px;
         background: Theme.bg_input;
         border-width: 1.5px;
-        border-color: input.has-focus ? #3b82f6 : Theme.border_input;
+        border-color: input.has-focus ? Theme.accent : Theme.border_input;
         animate border-color { duration: 150ms; }
         clip: true;
 
@@ -555,7 +577,7 @@ component TokenInputField {
                 alignment: center;
                 SvgIcon {
                     commands: "M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z";
-                    stroke_color: input.has-focus ? #3b82f6 : Theme.text_muted;
+                    stroke_color: input.has-focus ? Theme.accent : Theme.text_muted;
                     size: 16px;
                 }
             }
@@ -619,7 +641,7 @@ component TokenInputField {
                                 commands: root.show_token
                                     ? "M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18"
                                     : "M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z";
-                                stroke_color: touch_eye.has-hover ? #3b82f6 : Theme.text_muted;
+                                stroke_color: touch_eye.has-hover ? Theme.accent : Theme.text_muted;
                                 size: 16px;
                             }
                         }
@@ -761,7 +783,7 @@ component ProfileCircleCard {
                         border-color: Theme.accent;
 
                         Text {
-                            text: "PRO";
+                            text: I18n.t("words.pro", "PRO");
                             color: #ffffff;
                             font-size: 9px;
                             font-weight: 900;
@@ -785,7 +807,9 @@ component ProfileCircleCard {
                 overflow: elide;
             }
             Text {
-                text: root.profile.is_business ? "\{root.profile.subdomain}.udemy.com" : "Personal Account";
+                text: root.profile.is_business
+                    ? "\{root.profile.subdomain}.udemy.com"
+                    : I18n.t("views.login.personalAccount", "Personal Account");
                 color: Theme.text_muted;
                 font-size: 11px;
                 font-weight: 500;
@@ -845,18 +869,219 @@ component AddProfileCircleCard {
         VerticalLayout {
             spacing: 2px;
             Text {
-                text: "Add Account";
+                text: I18n.t("views.login.addAccount", "Add Account");
                 color: touch_add.has-hover ? Theme.text_primary : Theme.text_secondary;
                 font-size: 15px;
                 font-weight: touch_add.has-hover ? 800 : 600;
                 horizontal-alignment: center;
             }
             Text {
-                text: "\{root.current_count} of 5 slots used";
+                text: "\{root.current_count} \{I18n.t("views.login.slotsUsed", "of 5 slots used")}";
                 color: Theme.text_muted;
                 font-size: 11px;
                 font-weight: 500;
                 horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+component CourseCard {
+    in property <CourseItem> course;
+    callback toggle_select();
+    callback open_contents();
+    callback download_now();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 20px;
+        background: card_hover.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+        border-width: root.course.selected ? 2px : 1px;
+        border-color: root.course.selected
+            ? Theme.accent
+            : (card_hover.has-hover ? Theme.accent : Theme.border_subtle);
+        drop-shadow-blur: card_hover.has-hover ? 26px : 14px;
+        drop-shadow-color: root.course.selected || card_hover.has-hover
+            ? Theme.accent_glow
+            : Theme.card_shadow_color;
+        drop-shadow-offset-y: card_hover.has-hover ? 8px : 4px;
+        clip: true;
+        animate background, border-color, drop-shadow-blur { duration: 160ms; }
+
+        card_hover := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open_contents(); }
+        }
+
+        VerticalLayout {
+            spacing: 0px;
+
+            // 16:9 Thumbnail Header
+            Rectangle {
+                height: 158px;
+                background: Theme.bg_card_secondary;
+                clip: true;
+
+                if root.course.thumb.width > 0 : Image {
+                    source: root.course.thumb;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: cover;
+                }
+
+                // Fallback placeholder while thumbnail loads
+                if root.course.thumb.width == 0 : Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    background: @linear-gradient(135deg, Theme.bg_card_secondary 0%, Theme.bg_card 100%);
+
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            SvgIcon {
+                                commands: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253";
+                                stroke_color: Theme.text_muted;
+                                size: 36px;
+                            }
+                        }
+                    }
+                }
+
+                // Subtle bottom gradient scrim
+                Rectangle {
+                    y: parent.height - 48px;
+                    width: 100%;
+                    height: 48px;
+                    background: @linear-gradient(180deg, transparent 0%, #00000088 100%);
+                }
+
+                // Top-Left Floating Selection Checkbox
+                Rectangle {
+                    x: 12px;
+                    y: 12px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 9px;
+                    background: root.course.selected
+                        ? Theme.accent
+                        : (touch_check.has-hover ? #0f172acc : #0f172a88);
+                    border-width: 1.5px;
+                    border-color: root.course.selected ? #ffffffcc : #ffffff55;
+                    animate background, border-color { duration: 140ms; }
+
+                    touch_check := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle_select(); }
+                    }
+
+                    if root.course.selected : HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            SvgIcon {
+                                commands: "M5 13l4 4L19 7";
+                                stroke_color: #ffffff;
+                                size: 15px;
+                                stroke_width: 2.6px;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card Body (Title + Action Buttons)
+            VerticalLayout {
+                vertical-stretch: 1;
+                padding: 16px;
+                spacing: 12px;
+                alignment: space-between;
+
+                Text {
+                    text: root.course.title;
+                    color: Theme.text_primary;
+                    font-size: 14px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    max-height: 42px;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    // Secondary Action: Curriculum / Contents
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: touch_content.has-hover ? Theme.bg_card_secondary : transparent;
+                        border-width: 1px;
+                        border-color: touch_content.has-hover ? Theme.accent : Theme.border_subtle;
+                        animate background, border-color { duration: 140ms; }
+
+                        touch_content := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open_contents(); }
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                SvgIcon {
+                                    commands: "M4 6h16M4 12h16M4 18h10";
+                                    stroke_color: touch_content.has-hover ? Theme.accent : Theme.text_secondary;
+                                    size: 14px;
+                                }
+                            }
+                            Text {
+                                text: I18n.t("views.courses.contents", "Contents");
+                                color: touch_content.has-hover ? Theme.text_primary : Theme.text_secondary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Primary Action: Download Course
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: touch_dl.has-hover ? Theme.logo_gradient : Theme.accent;
+                        drop-shadow-blur: touch_dl.has-hover ? 12px : 0px;
+                        drop-shadow-color: Theme.accent_glow;
+
+                        touch_dl := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.download_now(); }
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                SvgIcon {
+                                    commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                    stroke_color: #ffffff;
+                                    size: 14px;
+                                }
+                            }
+                            Text {
+                                text: I18n.t("views.courses.download", "Download");
+                                color: #ffffff;
+                                font-size: 12px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -879,9 +1104,8 @@ export component MainWindow inherits Window {
     in-out property <int> active_downloads_count: 0;
     in-out property <bool> is_dark_mode <=> Theme.is_dark;
     in-out property <int> theme_preset <=> Theme.preset;
-    in-out property <string> current_language: "en-US"; // "en-US" or "el-GR"
     in-out property <bool> show_language_menu: false;
-    out property <bool> is_greek: root.current_language == "el-GR";
+    in-out property <bool> sidebar_collapsed: false;
 
     // Multi-Account & Login Form State
     in-out property <[ProfileItem]> profiles: [];
@@ -896,13 +1120,31 @@ export component MainWindow inherits Window {
     in-out property <bool> show_token_help_modal: false;
 
     // Library Data
+    in-out property <int> selected_courses_count: 0;
     in-out property <[CourseItem]> courses: [];
     in-out property <string> search_query: "";
     in-out property <bool> is_loading_courses: false;
     in-out property <string> library_status: "";
 
-    // Downloads Data
+    // Downloads & Offline Library Data
+    in-out property <int> downloads_subtab: 0; // 0: Queue, 1: Offline Library
     in-out property <[DownloadRow]> downloads: [];
+    in-out property <int> completed_downloads_count: 0;
+    in-out property <int> failed_downloads_count: 0;
+    in-out property <string> total_download_speed: "0 KB/s";
+    in-out property <[OfflineCourseItem]> offline_courses: [];
+    in-out property <string> library_total_size_text: "0 MB";
+    in-out property <int> library_total_files: 0;
+    in-out property <bool> is_scanning_library: false;
+    in-out property <string> active_offline_course_title: "";
+    in-out property <string> active_offline_course_path: "";
+    in-out property <[OfflineChapterItem]> active_offline_chapters: [];
+    in-out property <string> active_offline_chapter_title: "";
+    in-out property <string> active_offline_chapter_path: "";
+    in-out property <[OfflineLessonItem]> active_offline_lessons: [];
+    in-out property <string> offline_player_status: "";
+    in-out property <bool> show_delete_all_modal: false;
+    in-out property <bool> is_deleting_all_downloads: false;
 
     // Curriculum Modal State
     in-out property <bool> show_curriculum_modal: false;
@@ -961,6 +1203,7 @@ export component MainWindow inherits Window {
     callback pause_all_downloads();
     callback resume_all_downloads();
     callback cancel_download(int);
+    callback clear_completed_downloads();
     callback browse_download_path();
     callback browse_profile_custom_path();
     callback save_settings();
@@ -968,6 +1211,15 @@ export component MainWindow inherits Window {
     callback cancel_discard_settings();
     callback check_for_updates();
     callback open_external_url(string);
+    callback scan_offline_library();
+    callback open_download_root();
+    callback open_offline_course(string, string);
+    callback open_offline_chapter(string, string);
+    callback navigate_offline_back();
+    callback reset_offline_navigation();
+    callback open_offline_lesson(string, bool);
+    callback delete_offline_file(string);
+    callback delete_all_offline_files();
 
     // Ambient background gradient illumination
     Rectangle {
@@ -1481,30 +1733,110 @@ export component MainWindow inherits Window {
 
         // Primary Navigation Sidebar
         Rectangle {
-            width: 256px;
+            width: root.sidebar_collapsed ? 82px : 256px;
             horizontal-stretch: 0;
-            background: Theme.bg_sidebar;
+            animate width { duration: 180ms; easing: ease-out; }
 
+            // Flush with top/left/bottom window edges, rounded on the inner right corners
             Rectangle {
-                x: parent.width - 1px;
-                y: 0px;
-                width: 1px;
-                height: parent.height;
-                background: Theme.border_subtle;
+                x: -1px;
+                y: -1px;
+                width: parent.width + 1px;
+                height: parent.height + 2px;
+                background: Theme.bg_sidebar;
+                border-top-right-radius: 24px;
+                border-bottom-right-radius: 24px;
+                border-width: 1px;
+                border-color: Theme.border_subtle;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: Theme.card_shadow_color;
+                drop-shadow-offset-x: 4px;
             }
 
             VerticalLayout {
-                padding: 18px;
+                padding: root.sidebar_collapsed ? 14px : 18px;
                 spacing: 16px;
 
-                // Brand Emblem Header with Theme Adaptation
-                HorizontalLayout {
-                    alignment: center;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
+                // Brand Emblem Header + Collapse Toggle
+                if !root.sidebar_collapsed : HorizontalLayout {
+                    alignment: space-between;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+
                     BrandLogo {
-                        mark_size: 40px;
-                        font_size: 16px;
+                        mark_size: 34px;
+                        font_size: 14px;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 10px;
+                            background: touch_collapse.has-hover ? Theme.bg_card_secondary : transparent;
+                            border-width: 1px;
+                            border-color: touch_collapse.has-hover ? Theme.border_subtle : transparent;
+                            animate background { duration: 140ms; }
+
+                            touch_collapse := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.sidebar_collapsed = true; }
+                            }
+
+                            HorizontalLayout {
+                                alignment: center;
+                                VerticalLayout {
+                                    alignment: center;
+                                    SvgIcon {
+                                        commands: "M11 19l-7-7 7-7m8 14l-7-7 7-7";
+                                        stroke_color: touch_collapse.has-hover ? Theme.accent : Theme.text_muted;
+                                        size: 16px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.sidebar_collapsed : VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    padding-top: 2px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        BrandMark { size: 38px; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 36px;
+                            height: 28px;
+                            border-radius: 8px;
+                            background: touch_expand.has-hover ? Theme.bg_card_secondary : transparent;
+                            border-width: 1px;
+                            border-color: touch_expand.has-hover ? Theme.accent : Theme.border_subtle;
+                            animate background, border-color { duration: 140ms; }
+
+                            touch_expand := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.sidebar_collapsed = false; }
+                            }
+
+                            HorizontalLayout {
+                                alignment: center;
+                                VerticalLayout {
+                                    alignment: center;
+                                    SvgIcon {
+                                        commands: "M13 5l7 7-7 7M5 5l7 7-7 7";
+                                        stroke_color: touch_expand.has-hover ? Theme.accent : Theme.text_muted;
+                                        size: 15px;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1519,10 +1851,10 @@ export component MainWindow inherits Window {
                         height: 46px;
                         border-radius: 12px;
                         background: root.active_tab == 0
-                            ? #2563eb
+                            ? Theme.accent
                             : (touch_nav_0.has-hover ? (Theme.is_dark ? #ffffff0d : #0000000a) : transparent);
                         drop-shadow-blur: root.active_tab == 0 ? 14px : 0px;
-                        drop-shadow-color: root.active_tab == 0 ? #2563eb55 : transparent;
+                        drop-shadow-color: root.active_tab == 0 ? Theme.accent_glow : transparent;
                         drop-shadow-offset-y: 4px;
                         animate background { duration: 150ms; }
 
@@ -1539,9 +1871,9 @@ export component MainWindow inherits Window {
                         }
 
                         HorizontalLayout {
-                            padding-left: 16px;
-                            spacing: 12px;
-                            alignment: start;
+                            padding-left: root.sidebar_collapsed ? 0px : 16px;
+                            spacing: root.sidebar_collapsed ? 0px : 12px;
+                            alignment: root.sidebar_collapsed ? center : start;
                             VerticalLayout {
                                 alignment: center;
                                 SvgIcon {
@@ -1550,12 +1882,13 @@ export component MainWindow inherits Window {
                                     size: 18px;
                                 }
                             }
-                            Text {
-                                text: "My Courses";
+                            if !root.sidebar_collapsed : Text {
+                                text: I18n.t("components.sidebar.courses", "My Courses");
                                 color: root.active_tab == 0 ? #ffffff : Theme.text_secondary;
                                 font-size: 14px;
                                 font-weight: root.active_tab == 0 ? 700 : 500;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
@@ -1565,10 +1898,10 @@ export component MainWindow inherits Window {
                         height: 46px;
                         border-radius: 12px;
                         background: root.active_tab == 1
-                            ? #2563eb
+                            ? Theme.accent
                             : (touch_nav_1.has-hover ? (Theme.is_dark ? #ffffff0d : #0000000a) : transparent);
                         drop-shadow-blur: root.active_tab == 1 ? 14px : 0px;
-                        drop-shadow-color: root.active_tab == 1 ? #2563eb55 : transparent;
+                        drop-shadow-color: root.active_tab == 1 ? Theme.accent_glow : transparent;
                         drop-shadow-offset-y: 4px;
                         animate background { duration: 150ms; }
 
@@ -1580,16 +1913,21 @@ export component MainWindow inherits Window {
                                     root.show_unsaved_dialog = true;
                                 } else {
                                     root.active_tab = 1;
+                                    if (root.downloads_subtab == 1) {
+                                        root.scan_offline_library();
+                                    }
                                 }
                             }
                         }
 
                         HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            alignment: space-between;
+                            padding-left: root.sidebar_collapsed ? 0px : 16px;
+                            padding-right: root.sidebar_collapsed ? 0px : 16px;
+                            alignment: root.sidebar_collapsed ? center : space-between;
+
                             HorizontalLayout {
-                                spacing: 12px;
+                                spacing: root.sidebar_collapsed ? 0px : 12px;
+                                alignment: center;
                                 VerticalLayout {
                                     alignment: center;
                                     SvgIcon {
@@ -1598,21 +1936,23 @@ export component MainWindow inherits Window {
                                         size: 18px;
                                     }
                                 }
-                                Text {
-                                    text: "Downloads";
+                                if !root.sidebar_collapsed : Text {
+                                    text: I18n.t("components.sidebar.downloads", "Downloads");
                                     color: root.active_tab == 1 ? #ffffff : Theme.text_secondary;
                                     font-size: 14px;
                                     font-weight: root.active_tab == 1 ? 700 : 500;
                                     vertical-alignment: center;
+                                    overflow: elide;
                                 }
                             }
-                            if root.active_downloads_count > 0 : VerticalLayout {
+
+                            if !root.sidebar_collapsed && root.active_downloads_count > 0 : VerticalLayout {
                                 alignment: center;
                                 Rectangle {
                                     width: 22px;
                                     height: 22px;
                                     border-radius: 11px;
-                                    background: #a855f7;
+                                    background: root.active_tab == 1 ? #ffffff33 : Theme.accent;
                                     Text {
                                         text: "\{root.active_downloads_count}";
                                         color: #ffffff;
@@ -1624,6 +1964,24 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
+
+                        // Compact corner badge when collapsed
+                        if root.sidebar_collapsed && root.active_downloads_count > 0 : Rectangle {
+                            x: parent.width - 20px;
+                            y: 4px;
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 9px;
+                            background: root.active_tab == 1 ? #ffffff : Theme.accent;
+                            Text {
+                                text: "\{root.active_downloads_count}";
+                                color: root.active_tab == 1 ? Theme.accent : #ffffff;
+                                font-size: 10px;
+                                font-weight: 900;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
                     }
 
                     // Navigation Item: Settings
@@ -1631,10 +1989,10 @@ export component MainWindow inherits Window {
                         height: 46px;
                         border-radius: 12px;
                         background: root.active_tab == 2
-                            ? #2563eb
+                            ? Theme.accent
                             : (touch_nav_2.has-hover ? (Theme.is_dark ? #ffffff0d : #0000000a) : transparent);
                         drop-shadow-blur: root.active_tab == 2 ? 14px : 0px;
-                        drop-shadow-color: root.active_tab == 2 ? #2563eb55 : transparent;
+                        drop-shadow-color: root.active_tab == 2 ? Theme.accent_glow : transparent;
                         drop-shadow-offset-y: 4px;
                         animate background { duration: 150ms; }
 
@@ -1644,9 +2002,9 @@ export component MainWindow inherits Window {
                         }
 
                         HorizontalLayout {
-                            padding-left: 16px;
-                            spacing: 12px;
-                            alignment: start;
+                            padding-left: root.sidebar_collapsed ? 0px : 16px;
+                            spacing: root.sidebar_collapsed ? 0px : 12px;
+                            alignment: root.sidebar_collapsed ? center : start;
                             VerticalLayout {
                                 alignment: center;
                                 SvgIcon {
@@ -1655,12 +2013,13 @@ export component MainWindow inherits Window {
                                     size: 18px;
                                 }
                             }
-                            Text {
-                                text: "Settings";
+                            if !root.sidebar_collapsed : Text {
+                                text: I18n.t("components.sidebar.settings", "Settings");
                                 color: root.active_tab == 2 ? #ffffff : Theme.text_secondary;
                                 font-size: 14px;
                                 font-weight: root.active_tab == 2 ? 700 : 500;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
@@ -1670,10 +2029,10 @@ export component MainWindow inherits Window {
                         height: 46px;
                         border-radius: 12px;
                         background: root.active_tab == 3
-                            ? #2563eb
+                            ? Theme.accent
                             : (touch_nav_3.has-hover ? (Theme.is_dark ? #ffffff0d : #0000000a) : transparent);
                         drop-shadow-blur: root.active_tab == 3 ? 14px : 0px;
-                        drop-shadow-color: root.active_tab == 3 ? #2563eb55 : transparent;
+                        drop-shadow-color: root.active_tab == 3 ? Theme.accent_glow : transparent;
                         drop-shadow-offset-y: 4px;
                         animate background { duration: 150ms; }
 
@@ -1690,9 +2049,9 @@ export component MainWindow inherits Window {
                         }
 
                         HorizontalLayout {
-                            padding-left: 16px;
-                            spacing: 12px;
-                            alignment: start;
+                            padding-left: root.sidebar_collapsed ? 0px : 16px;
+                            spacing: root.sidebar_collapsed ? 0px : 12px;
+                            alignment: root.sidebar_collapsed ? center : start;
                             VerticalLayout {
                                 alignment: center;
                                 SvgIcon {
@@ -1701,12 +2060,13 @@ export component MainWindow inherits Window {
                                     size: 18px;
                                 }
                             }
-                            Text {
-                                text: "About";
+                            if !root.sidebar_collapsed : Text {
+                                text: I18n.t("components.sidebar.about", "About");
                                 color: root.active_tab == 3 ? #ffffff : Theme.text_secondary;
                                 font-size: 14px;
                                 font-weight: root.active_tab == 3 ? 700 : 500;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
@@ -1719,6 +2079,53 @@ export component MainWindow inherits Window {
                 // Bottom Sidebar Controls
                 VerticalLayout {
                     spacing: 10px;
+
+                    // Active Profile Indicator
+                    Rectangle {
+                        height: 48px;
+                        border-radius: 12px;
+                        background: Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            padding-left: root.sidebar_collapsed ? 0px : 12px;
+                            padding-right: root.sidebar_collapsed ? 0px : 12px;
+                            spacing: root.sidebar_collapsed ? 0px : 10px;
+                            alignment: root.sidebar_collapsed ? center : start;
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 14px;
+                                    background: Theme.logo_gradient;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SvgIcon {
+                                                commands: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z";
+                                                stroke_color: #ffffff;
+                                                size: 15px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !root.sidebar_collapsed : Text {
+                                horizontal-stretch: 1;
+                                text: root.user_name;
+                                color: Theme.text_primary;
+                                font-size: 13px;
+                                font-weight: 700;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
 
                     // Support Me Button
                     Rectangle {
@@ -1736,7 +2143,7 @@ export component MainWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: center;
-                            spacing: 8px;
+                            spacing: root.sidebar_collapsed ? 0px : 8px;
                             VerticalLayout {
                                 alignment: center;
                                 SvgIcon {
@@ -1746,12 +2153,13 @@ export component MainWindow inherits Window {
                                     size: 16px;
                                 }
                             }
-                            Text {
-                                text: "Support me";
+                            if !root.sidebar_collapsed : Text {
+                                text: I18n.t("components.sidebar.support", "Support me");
                                 color: touch_sidebar_sponsor.has-hover ? #ec4899 : Theme.text_primary;
                                 font-size: 13px;
                                 font-weight: 600;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
@@ -1772,28 +2180,31 @@ export component MainWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: center;
-                            spacing: 8px;
+                            spacing: root.sidebar_collapsed ? 0px : 8px;
                             VerticalLayout {
                                 alignment: center;
                                 SvgIcon {
                                     commands: root.is_dark_mode
                                         ? "M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"
                                         : "M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z";
-                                    stroke_color: root.is_dark_mode ? #fbbf24 : #3b82f6;
+                                    stroke_color: root.is_dark_mode ? #fbbf24 : Theme.accent;
                                     size: 16px;
                                 }
                             }
-                            Text {
-                                text: root.is_dark_mode ? "Light Mode" : "Dark Mode";
+                            if !root.sidebar_collapsed : Text {
+                                text: root.is_dark_mode
+                                    ? I18n.t("components.sidebar.lightMode", "Light Mode")
+                                    : I18n.t("components.sidebar.darkMode", "Dark Mode");
                                 color: Theme.text_primary;
                                 font-size: 13px;
                                 font-weight: 600;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
 
-                    // Logout Button
+                    // Switch Profile / Logout Button
                     Rectangle {
                         height: 44px;
                         border-radius: 12px;
@@ -1809,7 +2220,7 @@ export component MainWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: center;
-                            spacing: 8px;
+                            spacing: root.sidebar_collapsed ? 0px : 8px;
                             VerticalLayout {
                                 alignment: center;
                                 SvgIcon {
@@ -1818,12 +2229,13 @@ export component MainWindow inherits Window {
                                     size: 16px;
                                 }
                             }
-                            Text {
-                                text: "Logout";
+                            if !root.sidebar_collapsed : Text {
+                                text: I18n.t("components.sidebar.logout", "Switch Profile");
                                 color: touch_logout.has-hover ? #ffffff : #f87171;
                                 font-size: 13px;
                                 font-weight: 700;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
@@ -1838,505 +2250,1567 @@ export component MainWindow inherits Window {
 
             // Course Library View
             if root.active_tab == 0 : VerticalLayout {
-                padding: 32px;
+                padding: 28px;
                 spacing: 22px;
 
-                // Header Toolbar
+                // Top Header Row: Title + Course Count Pill + Refresh
                 HorizontalLayout {
                     alignment: space-between;
 
                     HorizontalLayout {
-                        spacing: 8px;
+                        spacing: 14px;
                         alignment: start;
-                        Text {
-                            text: "My Courses";
-                            color: Theme.text_primary;
-                            font-size: 28px;
-                            font-weight: 800;
-                            letter-spacing: -0.6px;
-                            vertical-alignment: center;
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: I18n.t("views.courses.title", "My Courses");
+                                color: Theme.text_primary;
+                                font-size: 28px;
+                                font-weight: 900;
+                                letter-spacing: -0.6px;
+                            }
+                            Text {
+                                text: root.library_status != ""
+                                    ? root.library_status
+                                    : I18n.t("views.courses.subtitle", "Browse your enrolled library or batch-download courses for offline viewing.");
+                                color: Theme.text_muted;
+                                font-size: 13px;
+                                font-weight: 500;
+                            }
                         }
-                        Text {
-                            text: "(\{root.courses.length})";
-                            color: Theme.text_muted;
-                            font-size: 20px;
-                            font-weight: 600;
-                            vertical-alignment: center;
+
+                        if root.courses.length > 0 : VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 28px;
+                                border-radius: 14px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: "\{root.courses.length}";
+                                        color: Theme.accent;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
                         }
                     }
 
+                    // Quick Refresh Pill
                     HorizontalLayout {
                         spacing: 10px;
+                        alignment: end;
 
-                        // Select All Button
-                        Rectangle {
-                            height: 42px;
-                            border-radius: 12px;
-                            background: touch_sel_all.has-hover
-                                ? (Theme.is_dark ? #ffffff18 : #e2e8f0)
-                                : (Theme.is_dark ? #ffffff0c : #ffffff);
-                            border-width: 1px;
-                            border-color: Theme.border_subtle;
-                            animate background { duration: 150ms; }
-                            touch_sel_all := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.select_all_courses(true); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                Text {
-                                    text: "Select All";
-                                    color: Theme.text_primary;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        // Search Input Pill
-                        Rectangle {
-                            width: 240px;
-                            height: 42px;
-                            border-radius: 12px;
-                            background: Theme.bg_input;
-                            border-width: 1.5px;
-                            border-color: search_input.has-focus ? #3b82f6 : Theme.border_input;
-
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                spacing: 8px;
-                                alignment: stretch;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    SvgIcon {
-                                        commands: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z";
-                                        stroke_color: Theme.text_muted;
-                                        size: 16px;
-                                    }
-                                }
-                                search_input := TextInput {
-                                    text <=> root.search_query;
-                                    color: Theme.text_primary;
-                                    font-size: 13px;
-                                    vertical-alignment: center;
-                                    edited => { root.search_query_changed(self.text); }
-                                }
-                            }
-
-                            if search_input.text == "" : HorizontalLayout {
-                                padding-left: 36px;
-                                alignment: stretch;
-                                Text {
-                                    text: "Search courses...";
-                                    color: Theme.text_muted;
-                                    font-size: 13px;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        // Refresh Button
-                        Rectangle {
-                            width: 42px;
-                            height: 42px;
-                            border-radius: 12px;
-                            background: touch_refresh.has-hover
-                                ? (Theme.is_dark ? #ffffff18 : #e2e8f0)
-                                : (Theme.is_dark ? #ffffff0c : #ffffff);
-                            border-width: 1px;
-                            border-color: Theme.border_subtle;
-                            animate background { duration: 150ms; }
-                            touch_refresh := TouchArea {
-                                mouse-cursor: pointer;
+                        VerticalLayout {
+                            alignment: center;
+                            PillButton {
+                                icon_commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
+                                icon_color: Theme.accent;
+                                text: root.is_loading_courses
+                                    ? I18n.t("views.courses.syncing", "Syncing...")
+                                    : I18n.t("views.courses.refresh", "Refresh");
                                 clicked => { root.refresh_courses(); }
                             }
-                            HorizontalLayout {
-                                alignment: center;
-                                VerticalLayout {
-                                    alignment: center;
-                                    SvgIcon {
-                                        commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
-                                        stroke_color: Theme.text_primary;
-                                        size: 18px;
-                                    }
-                                }
-                            }
-                        }
-
-                        // Download Selected Button
-                        Rectangle {
-                            height: 42px;
-                            border-radius: 12px;
-                            background: touch_dl_sel.has-hover
-                                ? @linear-gradient(90deg, #3b82f6 0%, #9333ea 100%)
-                                : @linear-gradient(90deg, #2563eb 0%, #7e22ce 100%);
-                            border-width: 1px;
-                            border-color: #ffffff25;
-                            drop-shadow-blur: 12px;
-                            drop-shadow-color: #2563eb55;
-                            drop-shadow-offset-y: 3px;
-                            animate background { duration: 150ms; }
-                            touch_dl_sel := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.download_selected_courses(); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                spacing: 8px;
-                                alignment: center;
-                                VerticalLayout {
-                                    alignment: center;
-                                    SvgIcon {
-                                        commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
-                                        stroke_color: #ffffff;
-                                        size: 16px;
-                                    }
-                                }
-                                Text {
-                                    text: "Download Selected";
-                                    color: #ffffff;
-                                    font-size: 13px;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                }
-                            }
                         }
                     }
                 }
 
-                if root.library_status != "" : Text {
-                    text: root.library_status;
-                    color: Theme.text_secondary;
-                    font-size: 12px;
-                    font-weight: 600;
-                }
+                // Unified Command Bar: Search + Select All + Batch Download
+                Rectangle {
+                    height: 68px;
+                    border-radius: 18px;
+                    background: Theme.bg_card;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 14px;
+                    drop-shadow-color: Theme.card_shadow_color;
+                    drop-shadow-offset-y: 4px;
 
-                // Responsive Course Cards Grid
-                ScrollView {
-                    vertical-stretch: 1;
-                    grid_box := Rectangle {
-                        property <int> cols: grid_box.width > 1100px ? 4 : (grid_box.width > 740px ? 3 : 2);
-                        property <length> col_width: (grid_box.width - (self.cols - 1) * 20px) / self.cols;
-                        property <length> thumb_height: self.col_width * 0.5625;
-                        property <length> row_height: self.thumb_height + 124px;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 12px;
+                        alignment: stretch;
 
-                        height: Math.ceil(root.courses.length / self.cols) * (self.row_height + 20px) + 24px;
-
-                        for course[i] in root.courses : Rectangle {
-                            x: Math.mod(i, grid_box.cols) * (grid_box.col_width + 20px);
-                            y: Math.floor(i / grid_box.cols) * (grid_box.row_height + 20px);
-                            width: grid_box.col_width;
-                            height: grid_box.row_height;
-                            border-radius: 18px;
-                            background: card_hover.has-hover ? Theme.bg_card_hover : Theme.bg_card;
-                            border-width: course.selected ? 2px : 1px;
-                            border-color: course.selected ? #2563eb : (card_hover.has-hover ? Theme.border_hover : Theme.border_subtle);
-                            drop-shadow-blur: card_hover.has-hover ? 24px : 14px;
-                            drop-shadow-color: Theme.card_shadow_color;
-                            drop-shadow-offset-y: card_hover.has-hover ? 8px : 4px;
-                            clip: true;
-
-                            card_hover := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.open_course_content(course.id); }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            CustomStyledInput {
+                                placeholder: I18n.t("views.courses.searchPlaceholder", "Search your courses by title...");
+                                text <=> root.search_query;
+                                icon_commands: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z";
+                                edited => { root.search_query_changed(root.search_query); }
                             }
+                        }
 
-                            VerticalLayout {
-                                alignment: stretch;
+                        // Select All / Deselect All Button
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 44px;
+                                border-radius: 12px;
+                                background: touch_sel_all.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: root.selected_courses_count > 0 ? Theme.accent : Theme.border_subtle;
 
-                                // Course Thumbnail Header (16:9 Aspect Ratio)
-                                Rectangle {
-                                    height: grid_box.thumb_height;
-                                    clip: true;
-
-                                    if course.thumb.width > 0 : Image {
-                                        source: course.thumb;
-                                        width: 100%;
-                                        height: 100%;
-                                        image-fit: cover;
+                                touch_sel_all := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.select_all_courses(root.selected_courses_count < root.courses.length);
                                     }
+                                }
 
-                                    if course.thumb.width == 0 : Rectangle {
-                                        width: 100%;
-                                        height: 100%;
-                                        background: @linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-                                        HorizontalLayout {
-                                            alignment: center;
-                                            VerticalLayout {
-                                                alignment: center;
-                                                SvgIcon {
-                                                    commands: "M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z";
-                                                    stroke_color: #64748b;
-                                                    size: 36px;
-                                                }
-                                            }
-                                        }
-                                    }
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    spacing: 8px;
+                                    alignment: center;
 
-                                    // Top-Left Selection Checkbox
-                                    Rectangle {
-                                        x: 12px;
-                                        y: 12px;
-                                        width: 30px;
-                                        height: 30px;
-                                        border-radius: 10px;
-                                        background: course.selected ? #2563eb : #00000077;
-                                        border-width: 1.5px;
-                                        border-color: course.selected ? #60a5fa : #ffffff55;
-
-                                        TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.toggle_course_selection(course.id);
-                                            }
-                                        }
-
-                                        if course.selected : SvgIcon {
-                                            commands: "M5 13l4 4L19 7";
-                                            stroke_color: #ffffff;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        SvgIcon {
+                                            commands: root.selected_courses_count > 0 && root.selected_courses_count == root.courses.length
+                                                ? "M6 18L18 6M6 6l12 12"
+                                                : "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z";
+                                            stroke_color: Theme.accent;
                                             size: 16px;
-                                            stroke_width: 3px;
-                                            x: 7px;
-                                            y: 7px;
                                         }
+                                    }
+                                    Text {
+                                        text: root.selected_courses_count > 0 && root.selected_courses_count == root.courses.length
+                                            ? I18n.t("views.courses.deselectAll", "Deselect All")
+                                            : I18n.t("views.courses.selectAll", "Select All");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
                                     }
                                 }
+                            }
+                        }
 
-                                // Course Card Body
-                                VerticalLayout {
-                                    padding: 16px;
-                                    spacing: 12px;
-                                    alignment: space-between;
+                        // Batch Download Selected Button
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 44px;
+                                border-radius: 12px;
+                                background: root.selected_courses_count > 0
+                                    ? Theme.logo_gradient
+                                    : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: root.selected_courses_count > 0 ? #ffffff30 : Theme.border_subtle;
+                                drop-shadow-blur: root.selected_courses_count > 0 ? 14px : 0px;
+                                drop-shadow-color: Theme.accent_glow;
 
-                                    Rectangle {
-                                        height: 40px;
-                                        clip: true;
-                                        Text {
-                                            width: 100%;
-                                            text: course.title;
-                                            color: card_hover.has-hover ? #3b82f6 : Theme.text_primary;
-                                            font-size: 14px;
-                                            font-weight: 700;
-                                            overflow: elide;
-                                            wrap: word-wrap;
+                                touch_dl_sel := TouchArea {
+                                    enabled: root.selected_courses_count > 0;
+                                    mouse-cursor: root.selected_courses_count > 0 ? pointer : default;
+                                    clicked => { root.download_selected_courses(); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 18px;
+                                    padding-right: 18px;
+                                    spacing: 8px;
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        SvgIcon {
+                                            commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                            stroke_color: root.selected_courses_count > 0 ? #ffffff : Theme.text_muted;
+                                            size: 16px;
                                         }
                                     }
-
-                                    // "View Content" Action Button
-                                    Rectangle {
-                                        height: 38px;
-                                        border-radius: 12px;
-                                        background: touch_view.has-hover || card_hover.has-hover
-                                            ? #2563eb
-                                            : (Theme.is_dark ? #0b0c14 : #f1f5f9);
-                                        border-width: 1px;
-                                        border-color: Theme.border_subtle;
-                                        animate background { duration: 150ms; }
-
-                                        touch_view := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.open_course_content(course.id);
-                                            }
-                                        }
-
-                                        HorizontalLayout {
-                                            alignment: center;
-                                            Text {
-                                                text: "View Content";
-                                                color: (touch_view.has-hover || card_hover.has-hover) ? #ffffff : Theme.text_secondary;
-                                                font-size: 13px;
-                                                font-weight: 600;
-                                                vertical-alignment: center;
-                                            }
-                                        }
+                                    Text {
+                                        text: root.selected_courses_count > 0
+                                            ? "\{I18n.t("views.courses.downloadSelected", "Download Selected")} (\{root.selected_courses_count})"
+                                            : I18n.t("views.courses.downloadSelected", "Download Selected");
+                                        color: root.selected_courses_count > 0 ? #ffffff : Theme.text_muted;
+                                        font-size: 13px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // Downloads Queue and History View
-            if root.active_tab == 1 : VerticalLayout {
-                padding: 32px;
-                alignment: start;
+                // Loading State
+                if root.is_loading_courses && root.courses.length == 0 : Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 24px;
+                    background: Theme.bg_card;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
 
-                HorizontalLayout {
-                    alignment: center;
                     VerticalLayout {
-                        max-width: 920px;
-                        horizontal-stretch: 1;
-                        spacing: 22px;
+                        alignment: center;
+                        spacing: 14px;
 
                         HorizontalLayout {
-                            alignment: space-between;
-                            VerticalLayout {
-                                spacing: 4px;
-                                Text {
-                                    text: "Queue & Downloads";
-                                    font-size: 28px;
-                                    font-weight: 800;
-                                    letter-spacing: -0.6px;
-                                    color: Theme.text_primary;
-                                }
-                                Text {
-                                    text: "Monitor active transfers and manage background download workers.";
-                                    font-size: 13px;
-                                    color: Theme.text_muted;
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Rectangle {
-                                    height: 42px;
-                                    border-radius: 12px;
-                                    background: touch_pause.has-hover ? #eab308 : #eab30822;
-                                    border-width: 1px;
-                                    border-color: #eab30855;
-                                    touch_pause := TouchArea { mouse-cursor: pointer; clicked => { root.pause_all_downloads(); } }
-                                    HorizontalLayout {
-                                        padding-left: 16px;
-                                        padding-right: 16px;
-                                        spacing: 8px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            SvgIcon {
-                                                commands: "M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z";
-                                                stroke_color: touch_pause.has-hover ? #ffffff : #eab308;
-                                                size: 16px;
-                                            }
-                                        }
-                                        Text { text: "Pause All"; color: touch_pause.has-hover ? #ffffff : #eab308; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-                                    }
-                                }
-
-                                Rectangle {
-                                    height: 42px;
-                                    border-radius: 12px;
-                                    background: touch_resume.has-hover ? #22c55e : #22c55e22;
-                                    border-width: 1px;
-                                    border-color: #22c55e55;
-                                    touch_resume := TouchArea { mouse-cursor: pointer; clicked => { root.resume_all_downloads(); } }
-                                    HorizontalLayout {
-                                        padding-left: 16px;
-                                        padding-right: 16px;
-                                        spacing: 8px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            SvgIcon {
-                                                commands: "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
-                                                stroke_color: touch_resume.has-hover ? #ffffff : #22c55e;
-                                                size: 16px;
-                                            }
-                                        }
-                                        Text { text: "Resume All"; color: touch_resume.has-hover ? #ffffff : #22c55e; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-                                    }
-                                }
-                            }
+                            alignment: center;
+                            BrandMark { size: 68px; }
                         }
+                        Text {
+                            text: I18n.t("views.courses.loadingTitle", "Loading your Udemy library...");
+                            color: Theme.text_primary;
+                            font-size: 18px;
+                            font-weight: 800;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: I18n.t("views.courses.loadingSub", "Fetching enrolled, subscribed, and archived courses.");
+                            color: Theme.text_muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
 
-                        if root.downloads.length == 0 : Rectangle {
-                            height: 280px;
-                            background: Theme.bg_card;
-                            border-radius: 28px;
-                            border-width: 1px;
-                            border-color: Theme.border_subtle;
-                            drop-shadow-blur: 16px;
-                            drop-shadow-color: Theme.card_shadow_color;
+                // Empty State
+                if !root.is_loading_courses && root.courses.length == 0 : Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 24px;
+                    background: Theme.bg_card;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
 
-                            VerticalLayout {
-                                alignment: center;
-                                spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 64px;
+                                height: 64px;
+                                border-radius: 20px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
                                 HorizontalLayout {
                                     alignment: center;
                                     VerticalLayout {
                                         alignment: center;
                                         SvgIcon {
-                                            commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
-                                            stroke_color: Theme.text_muted;
-                                            size: 44px;
+                                            commands: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253";
+                                            stroke_color: Theme.accent;
+                                            size: 28px;
                                         }
                                     }
                                 }
-                                Text { text: "No active downloads"; color: Theme.text_primary; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
-                                Text { text: "Open any course in My Courses and click 'View Content' to start downloading."; color: Theme.text_muted; font-size: 13px; horizontal-alignment: center; }
                             }
                         }
 
-                        if root.downloads.length > 0 : ScrollView {
-                            height: 540px;
-                            VerticalLayout {
+                        Text {
+                            text: root.search_query != ""
+                                ? I18n.t("views.courses.noSearchMatches", "No courses match your search")
+                                : I18n.t("views.courses.noCourses", "No courses found yet");
+                            color: Theme.text_primary;
+                            font-size: 18px;
+                            font-weight: 800;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: root.search_query != ""
+                                ? I18n.t("views.courses.tryDifferentQuery", "Try clearing your search filter or checking the spelling.")
+                                : I18n.t("views.courses.clickRefreshHint", "Click Refresh to sync your Udemy account library.");
+                            color: Theme.text_muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                // Responsive Multi-Column Course Grid (Hidden Scrollbar)
+                if root.courses.length > 0 : Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: grid.total_height;
+
+                    grid := Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        property <length> gap: 20px;
+                        property <int> cols: self.width > 1320px ? 4 : (self.width > 960px ? 3 : (self.width > 620px ? 2 : 1));
+                        property <length> card_w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+                        property <length> card_h: 286px;
+                        property <int> row_count: Math.floor((root.courses.length - 1) / self.cols) + 1;
+                        property <length> total_height: self.row_count * (self.card_h + self.gap) + 16px;
+                        height: self.total_height;
+
+                        for course[idx] in root.courses : CourseCard {
+                            x: Math.mod(idx, parent.cols) * (parent.card_w + parent.gap);
+                            y: Math.floor(idx / parent.cols) * (parent.card_h + parent.gap);
+                            width: parent.card_w;
+                            height: parent.card_h;
+                            course: course;
+                            toggle_select => { root.toggle_course_selection(course.id); }
+                            open_contents => { root.open_course_content(course.id); }
+                            download_now => { root.download_single_course(course.id); }
+                        }
+                    }
+                }
+            }
+
+            // Downloads Queue and Offline Library View
+            if root.active_tab == 1 : VerticalLayout {
+                padding: 28px;
+                spacing: 18px;
+                alignment: start;
+
+                // Header Row: Title and View Switcher
+                HorizontalLayout {
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: I18n.t("views.downloads.title", "Downloads & Library");
+                            font-size: 28px;
+                            font-weight: 900;
+                            letter-spacing: -0.6px;
+                            color: Theme.text_primary;
+                        }
+                        Text {
+                            text: root.downloads_subtab == 0
+                                ? I18n.t("views.downloads.queueSub", "Monitor active transfers and manage background download workers.")
+                                : I18n.t("views.downloads.librarySub", "Browse courses saved on disk for the active profile.");
+                            font-size: 13px;
+                            color: Theme.text_muted;
+                        }
+                    }
+
+                    // View Mode Switcher: Active Queue | Offline Library
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 44px;
+                            border-radius: 14px;
+                            background: Theme.bg_card;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+
+                                // Active Queue Tab
+                                Rectangle {
+                                    height: 36px;
+                                    border-radius: 10px;
+                                    background: root.downloads_subtab == 0
+                                        ? Theme.accent
+                                        : (touch_sub_0.has-hover ? Theme.bg_card_hover : transparent);
+                                    animate background { duration: 140ms; }
+
+                                    touch_sub_0 := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.downloads_subtab = 0; }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 8px;
+                                        alignment: center;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SvgIcon {
+                                                commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                                stroke_color: root.downloads_subtab == 0 ? #ffffff : Theme.text_secondary;
+                                                size: 15px;
+                                            }
+                                        }
+                                        Text {
+                                            text: "\{I18n.t("views.downloads.tabQueue", "Queue")} (\{root.downloads.length})";
+                                            color: root.downloads_subtab == 0 ? #ffffff : Theme.text_secondary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                // Offline Library Tab
+                                Rectangle {
+                                    height: 36px;
+                                    border-radius: 10px;
+                                    background: root.downloads_subtab == 1
+                                        ? Theme.accent
+                                        : (touch_sub_1.has-hover ? Theme.bg_card_hover : transparent);
+                                    animate background { duration: 140ms; }
+
+                                    touch_sub_1 := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.downloads_subtab = 1;
+                                            root.scan_offline_library();
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 8px;
+                                        alignment: center;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SvgIcon {
+                                                commands: "M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4";
+                                                stroke_color: root.downloads_subtab == 1 ? #ffffff : Theme.text_secondary;
+                                                size: 15px;
+                                            }
+                                        }
+                                        Text {
+                                            text: "\{I18n.t("views.downloads.tabLibrary", "Offline Library")} (\{root.offline_courses.length})";
+                                            color: root.downloads_subtab == 1 ? #ffffff : Theme.text_secondary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Active Download Queue View
+                if root.downloads_subtab == 0 : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 14px;
+                    alignment: start;
+
+                    // Row 1: 4-Column Telemetry Strip
+                    HorizontalLayout {
+                        spacing: 14px;
+
+                        // Stat: Active Transfers
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 74px;
+                            border-radius: 18px;
+                            background: Theme.bg_card;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            HorizontalLayout {
+                                padding: 14px;
                                 spacing: 12px;
-                                for item in root.downloads : Rectangle {
-                                    height: 88px;
-                                    background: Theme.bg_card;
-                                    border-radius: 18px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: Theme.accent_glow;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M13 10V3L4 14h7v7l9-11h-7z";
+                                                    stroke_color: Theme.accent;
+                                                    size: 18px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: I18n.t("views.downloads.statActive", "Active"); color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                                    Text { text: "\{root.active_downloads_count}"; color: Theme.text_primary; font-size: 20px; font-weight: 900; }
+                                }
+                            }
+                        }
+
+                        // Stat: Live Speed
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 74px;
+                            border-radius: 18px;
+                            background: Theme.bg_card;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: #06b6d422;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                                    stroke_color: #06b6d4;
+                                                    size: 18px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: I18n.t("views.downloads.statSpeed", "Speed"); color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                                    Text { text: root.total_download_speed; color: Theme.text_primary; font-size: 20px; font-weight: 900; }
+                                }
+                            }
+                        }
+
+                        // Stat: Completed
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 74px;
+                            border-radius: 18px;
+                            background: Theme.bg_card;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: #22c55e22;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M5 13l4 4L19 7";
+                                                    stroke_color: #22c55e;
+                                                    size: 18px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: I18n.t("views.downloads.statCompleted", "Completed"); color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                                    Text { text: "\{root.completed_downloads_count}"; color: #4ade80; font-size: 20px; font-weight: 900; }
+                                }
+                            }
+                        }
+
+                        // Stat: Failed
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 74px;
+                            border-radius: 18px;
+                            background: Theme.bg_card;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: #ef444422;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z";
+                                                    stroke_color: #f87171;
+                                                    size: 18px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: I18n.t("views.downloads.statFailed", "Failed"); color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                                    Text { text: "\{root.failed_downloads_count}"; color: root.failed_downloads_count > 0 ? #f87171 : Theme.text_primary; font-size: 20px; font-weight: 900; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Row 2: Dedicated Queue Controls Toolbar
+                    Rectangle {
+                        height: 58px;
+                        border-radius: 16px;
+                        background: Theme.bg_card;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            alignment: space-between;
+
+                            // Left: Pause, Resume, Clear Finished
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 36px;
+                                        border-radius: 10px;
+                                        background: touch_pause.has-hover ? #eab308 : #eab30820;
+                                        border-width: 1px;
+                                        border-color: #eab30855;
+                                        animate background { duration: 140ms; }
+                                        touch_pause := TouchArea { mouse-cursor: pointer; clicked => { root.pause_all_downloads(); } }
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 7px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z";
+                                                    stroke_color: touch_pause.has-hover ? #ffffff : #eab308;
+                                                    size: 15px;
+                                                }
+                                            }
+                                            Text { text: I18n.t("views.downloads.pauseAll", "Pause All"); color: touch_pause.has-hover ? #ffffff : #eab308; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 36px;
+                                        border-radius: 10px;
+                                        background: touch_resume.has-hover ? #22c55e : #22c55e20;
+                                        border-width: 1px;
+                                        border-color: #22c55e55;
+                                        animate background { duration: 140ms; }
+                                        touch_resume := TouchArea { mouse-cursor: pointer; clicked => { root.resume_all_downloads(); } }
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 7px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
+                                                    stroke_color: touch_resume.has-hover ? #ffffff : #22c55e;
+                                                    size: 15px;
+                                                }
+                                            }
+                                            Text { text: I18n.t("views.downloads.resumeAll", "Resume All"); color: touch_resume.has-hover ? #ffffff : #22c55e; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 36px;
+                                        border-radius: 10px;
+                                        background: touch_clear_done.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: touch_clear_done.has-hover ? Theme.accent : Theme.border_subtle;
+                                        animate background, border-color { duration: 140ms; }
+                                        touch_clear_done := TouchArea { mouse-cursor: pointer; clicked => { root.clear_completed_downloads(); } }
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 7px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16";
+                                                    stroke_color: touch_clear_done.has-hover ? Theme.accent : Theme.text_secondary;
+                                                    size: 15px;
+                                                }
+                                            }
+                                            Text { text: I18n.t("views.downloads.clearFinished", "Clear Finished"); color: Theme.text_primary; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Right: Vault Status Badge + Open Download Folder
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: end;
+
+                                if root.setting_vault_mode : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 32px;
+                                        border-radius: 10px;
+                                        background: Theme.accent_glow;
+                                        border-width: 1px;
+                                        border-color: Theme.accent;
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            spacing: 6px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z";
+                                                    stroke_color: Theme.accent;
+                                                    size: 14px;
+                                                }
+                                            }
+                                            Text { text: "AES-256 Vault"; color: Theme.text_primary; font-size: 11px; font-weight: 800; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 36px;
+                                        border-radius: 10px;
+                                        background: touch_open_root_q.has-hover ? Theme.accent : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: touch_open_root_q.has-hover ? Theme.accent : Theme.border_subtle;
+                                        animate background, border-color { duration: 140ms; }
+                                        touch_open_root_q := TouchArea { mouse-cursor: pointer; clicked => { root.open_download_root(); } }
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 7px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z";
+                                                    stroke_color: touch_open_root_q.has-hover ? #ffffff : Theme.text_secondary;
+                                                    size: 15px;
+                                                }
+                                            }
+                                            Text { text: I18n.t("views.downloads.openFolder", "Open Folder"); color: touch_open_root_q.has-hover ? #ffffff : Theme.text_primary; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Empty Queue State
+                    if root.downloads.length == 0 : Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.bg_card;
+                        border-radius: 24px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 14px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 68px;
+                                    height: 68px;
+                                    border-radius: 22px;
+                                    background: Theme.bg_card_secondary;
                                     border-width: 1px;
                                     border-color: Theme.border_subtle;
-                                    drop-shadow-blur: 12px;
-                                    drop-shadow-color: Theme.card_shadow_color;
-
-                                    VerticalLayout {
-                                        padding: 16px;
-                                        spacing: 10px;
-
-                                        HorizontalLayout {
-                                            alignment: space-between;
-                                            Text {
-                                                text: "\{item.course_title}  •  \{item.lecture_title}";
-                                                color: Theme.text_primary;
-                                                font-size: 13px;
-                                                font-weight: 700;
-                                                overflow: elide;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SvgIcon {
+                                                commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                                stroke_color: Theme.accent;
+                                                size: 30px;
                                             }
-                                            HorizontalLayout {
-                                                spacing: 12px;
+                                        }
+                                    }
+                                }
+                            }
+                            Text { text: I18n.t("views.downloads.emptyTitle", "No active downloads"); color: Theme.text_primary; font-size: 18px; font-weight: 800; horizontal-alignment: center; }
+                            Text { text: I18n.t("views.downloads.emptySub", "Select courses in My Courses and click Download to queue them here."); color: Theme.text_muted; font-size: 13px; horizontal-alignment: center; }
+                        }
+                    }
+
+                    // Active Queue List (Top-Anchored, Hidden Scrollbar)
+                    if root.downloads.length > 0 : Flickable {
+                        vertical-stretch: 1;
+                        content-width: self.width;
+                        content-height: queue_list.preferred-height + 16px;
+
+                        queue_list := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: self.preferred-height;
+                            alignment: start;
+                            spacing: 12px;
+
+                            for item in root.downloads : Rectangle {
+                                height: 92px;
+                                background: Theme.bg_card;
+                                border-radius: 18px;
+                                border-width: 1px;
+                                border-color: item.status_text == "Downloading" ? Theme.accent : Theme.border_subtle;
+                                drop-shadow-blur: 12px;
+                                drop-shadow-color: Theme.card_shadow_color;
+
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        spacing: 12px;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: "\{item.course_title}  •  \{item.lecture_title}";
+                                            color: Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Rectangle {
+                                                height: 26px;
+                                                border-radius: 8px;
+                                                background: item.status_text == "Completed"
+                                                    ? #22c55e22
+                                                    : (item.status_text == "Failed" ? #ef444422 : Theme.bg_card_secondary);
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    padding-right: 10px;
+                                                    Text {
+                                                        text: item.status_text;
+                                                        color: item.status_text == "Completed"
+                                                            ? #4ade80
+                                                            : (item.status_text == "Downloading"
+                                                                ? Theme.accent
+                                                                : (item.status_text == "Failed" ? #f87171 : Theme.text_muted));
+                                                        font-size: 11px;
+                                                        font-weight: 800;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                            if item.is_active : Rectangle {
+                                                width: 68px;
+                                                height: 26px;
+                                                border-radius: 8px;
+                                                background: touch_c_dl.has-hover ? #ef4444 : #ef444422;
+                                                border-width: 1px;
+                                                border-color: #ef444455;
+                                                touch_c_dl := TouchArea { mouse-cursor: pointer; clicked => { root.cancel_download(item.lecture_id); } }
                                                 Text {
-                                                    text: item.status_text;
-                                                    color: item.status_text == "Completed" ? #4ade80 : (item.status_text == "Downloading" ? #c084fc : Theme.text_muted);
-                                                    font-size: 12px;
+                                                    text: I18n.t("words.cancel", "Cancel");
+                                                    color: touch_c_dl.has-hover ? #ffffff : #fca5a5;
+                                                    font-size: 11px;
                                                     font-weight: 700;
+                                                    horizontal-alignment: center;
                                                     vertical-alignment: center;
                                                 }
-                                                if item.is_active : Rectangle {
-                                                    width: 64px;
-                                                    height: 26px;
-                                                    border-radius: 8px;
-                                                    background: #ef444422;
-                                                    border-width: 1px;
-                                                    border-color: #ef444455;
-                                                    TouchArea { mouse-cursor: pointer; clicked => { root.cancel_download(item.lecture_id); } }
-                                                    Text { text: "Cancel"; color: #fca5a5; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 7px;
+                                        border-radius: 3.5px;
+                                        background: Theme.is_dark ? #1e293b : #e2e8f0;
+                                        Rectangle {
+                                            x: 0px;
+                                            y: 0px;
+                                            width: parent.width * Math.max(0.0, Math.min(1.0, item.progress));
+                                            height: 100%;
+                                            border-radius: 3.5px;
+                                            background: item.status_text == "Completed" ? #22c55e : Theme.logo_gradient;
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text { text: item.progress_text; color: Theme.text_muted; font-size: 11px; font-weight: 600; }
+                                        Text { text: "\{item.speed_text}  •  ETA: \{item.eta_text}"; color: Theme.text_muted; font-size: 11px; font-weight: 600; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Offline Library Browser View
+                if root.downloads_subtab == 1 : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 16px;
+                    alignment: start;
+
+                    // Library Health & Storage Summary Bar
+                    Rectangle {
+                        height: 74px;
+                        border-radius: 18px;
+                        background: Theme.bg_card;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 16px;
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                spacing: 26px;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: I18n.t("views.downloads.libCourses", "Downloaded Courses"); color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                                    Text { text: "\{root.offline_courses.length}"; color: Theme.text_primary; font-size: 20px; font-weight: 900; }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle { width: 1px; height: 34px; background: Theme.border_subtle; }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: I18n.t("views.downloads.libFiles", "Total Files"); color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                                    Text { text: "\{root.library_total_files}"; color: Theme.text_primary; font-size: 20px; font-weight: 900; }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle { width: 1px; height: 34px; background: Theme.border_subtle; }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: I18n.t("views.downloads.libSize", "Disk Usage"); color: Theme.text_muted; font-size: 11px; font-weight: 700; }
+                                    Text { text: root.library_total_size_text; color: Theme.accent; font-size: 20px; font-weight: 900; }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: end;
+
+                                if root.offline_courses.length > 0 : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: touch_rm_all.has-hover ? #ef4444 : #ef44441a;
+                                        border-width: 1px;
+                                        border-color: #ef444444;
+                                        animate background { duration: 140ms; }
+                                        touch_rm_all := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.show_delete_all_modal = true; }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 7px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16";
+                                                    stroke_color: touch_rm_all.has-hover ? #ffffff : #f87171;
+                                                    size: 15px;
+                                                }
+                                            }
+                                            Text {
+                                                text: I18n.t("views.downloads.removeAll", "Remove All");
+                                                color: touch_rm_all.has-hover ? #ffffff : #f87171;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    PillButton {
+                                        icon_commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
+                                        icon_color: Theme.accent;
+                                        text: root.is_scanning_library
+                                            ? I18n.t("views.downloads.scanning", "Scanning...")
+                                            : I18n.t("views.downloads.refreshDisk", "Refresh Disk");
+                                        clicked => { root.scan_offline_library(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Main Library Browser Card (Breadcrumbs + Go Back + Drill-Down List)
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: 24px;
+                        background: Theme.bg_card;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+                        clip: true;
+
+                        VerticalLayout {
+                            padding: 22px;
+                            spacing: 14px;
+                            alignment: start;
+
+                            // Breadcrumb Row: Library > Course > Chapter
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 12px;
+
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    // Breadcrumb Root: Library
+                                    Rectangle {
+                                        height: 34px;
+                                        border-radius: 10px;
+                                        background: touch_bc_root.has-hover ? Theme.bg_card_secondary : transparent;
+                                        touch_bc_root := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.reset_offline_navigation(); }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 10px;
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6";
+                                                    stroke_color: root.active_offline_course_path == "" ? Theme.accent : Theme.text_muted;
+                                                    size: 18px;
+                                                }
+                                            }
+                                            Text {
+                                                text: I18n.t("views.downloads.libraryCrumb", "Library");
+                                                color: root.active_offline_course_path == "" ? Theme.text_primary : Theme.text_muted;
+                                                font-size: 16px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    // Breadcrumb: Active Course
+                                    if root.active_offline_course_path != "" : HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SvgIcon {
+                                                commands: "M9 5l7 7-7 7";
+                                                stroke_color: Theme.text_muted;
+                                                size: 15px;
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 34px;
+                                            max-width: 280px;
+                                            border-radius: 10px;
+                                            background: touch_bc_course.has-hover ? Theme.bg_card_secondary : transparent;
+                                            touch_bc_course := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.active_offline_chapter_path = "";
+                                                    root.active_offline_chapter_title = "";
+                                                    root.offline_player_status = "";
+                                                    root.active_offline_lessons = [];
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 10px;
+                                                Text {
+                                                    text: root.active_offline_course_title;
+                                                    color: root.active_offline_chapter_path == "" ? Theme.text_primary : Theme.text_muted;
+                                                    font-size: 15px;
+                                                    font-weight: 700;
+                                                    overflow: elide;
+                                                    vertical-alignment: center;
                                                 }
                                             }
                                         }
+                                    }
 
-                                        Rectangle {
-                                            height: 6px;
-                                            border-radius: 3px;
-                                            background: Theme.is_dark ? #1e293b : #e2e8f0;
-                                            Rectangle {
-                                                x: 0px;
-                                                y: 0px;
-                                                width: parent.width * Math.max(0.0, Math.min(1.0, item.progress));
-                                                height: 100%;
-                                                border-radius: 3px;
-                                                background: @linear-gradient(90deg, #3b82f6 0%, #9333ea 100%);
+                                    // Breadcrumb: Active Chapter
+                                    if root.active_offline_chapter_path != "" : HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SvgIcon {
+                                                commands: "M9 5l7 7-7 7";
+                                                stroke_color: Theme.text_muted;
+                                                size: 15px;
                                             }
+                                        }
+                                        Text {
+                                            max-width: 280px;
+                                            text: root.active_offline_chapter_title;
+                                            color: Theme.text_primary;
+                                            font-size: 15px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                if root.offline_player_status != "" : Text {
+                                    text: root.offline_player_status;
+                                    color: Theme.accent;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Go Back Row (Shown when inside a Course or Chapter)
+                            if root.active_offline_course_path != "" : Rectangle {
+                                height: 42px;
+                                border-radius: 12px;
+                                background: touch_go_back.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: touch_go_back.has-hover ? Theme.accent : Theme.border_subtle;
+                                animate background, border-color { duration: 140ms; }
+
+                                touch_go_back := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.navigate_offline_back(); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    spacing: 10px;
+                                    alignment: start;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        SvgIcon {
+                                            commands: "M10 19l-7-7m0 0l7-7m-7 7h18";
+                                            stroke_color: touch_go_back.has-hover ? Theme.accent : Theme.text_secondary;
+                                            size: 16px;
+                                        }
+                                    }
+                                    Text {
+                                        text: I18n.t("views.downloads.goBack", "Go Back");
+                                        color: touch_go_back.has-hover ? Theme.text_primary : Theme.text_secondary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // Empty Library State
+                            if root.active_offline_course_path == "" && root.offline_courses.length == 0 : VerticalLayout {
+                                vertical-stretch: 1;
+                                alignment: center;
+                                spacing: 10px;
+                                Text {
+                                    text: I18n.t("views.downloads.libEmptyTitle", "No downloaded courses yet");
+                                    color: Theme.text_primary;
+                                    font-size: 16px;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: I18n.t("views.downloads.libEmptySub", "Downloaded course folders in your configured directory will appear here automatically.");
+                                    color: Theme.text_muted;
+                                    font-size: 13px;
+                                    horizontal-alignment: center;
+                                }
+                            }
+
+                            // Offline Courses List
+                            if root.active_offline_course_path == "" && root.offline_courses.length > 0 : Flickable {
+                                vertical-stretch: 1;
+                                content-width: self.width;
+                                content-height: courses_list.preferred-height + 8px;
+
+                                courses_list := VerticalLayout {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    height: self.preferred-height;
+                                    alignment: start;
+                                    spacing: 10px;
+
+                                    for folder in root.offline_courses : Rectangle {
+                                        height: 68px;
+                                        border-radius: 14px;
+                                        background: touch_c_row.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: touch_c_row.has-hover ? Theme.accent : Theme.border_subtle;
+                                        animate background, border-color { duration: 140ms; }
+
+                                        touch_c_row := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open_offline_course(folder.path, folder.title); }
                                         }
 
                                         HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 16px;
                                             alignment: space-between;
-                                            Text { text: item.progress_text; color: Theme.text_muted; font-size: 11px; font-weight: 500; }
-                                            Text { text: "\{item.speed_text}  •  ETA: \{item.eta_text}"; color: Theme.text_muted; font-size: 11px; font-weight: 500; }
+                                            spacing: 14px;
+
+                                            HorizontalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 12px;
+                                                alignment: start;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Rectangle {
+                                                        width: 40px;
+                                                        height: 40px;
+                                                        border-radius: 11px;
+                                                        background: Theme.accent_glow;
+                                                        HorizontalLayout {
+                                                            alignment: center;
+                                                            VerticalLayout {
+                                                                alignment: center;
+                                                                SvgIcon {
+                                                                    commands: "M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z";
+                                                                    stroke_color: Theme.accent;
+                                                                    size: 20px;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    alignment: center;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: folder.title;
+                                                        color: Theme.text_primary;
+                                                        font-size: 14px;
+                                                        font-weight: 700;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: "\{folder.file_count} files  •  \{folder.size_text}";
+                                                        color: Theme.text_muted;
+                                                        font-size: 11px;
+                                                        font-weight: 500;
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M9 5l7 7-7 7";
+                                                    stroke_color: touch_c_row.has-hover ? Theme.accent : Theme.text_muted;
+                                                    size: 18px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Course Chapters List
+                            if root.active_offline_course_path != "" && root.active_offline_chapter_path == "" : Flickable {
+                                vertical-stretch: 1;
+                                content-width: self.width;
+                                content-height: chapters_list.preferred-height + 8px;
+
+                                chapters_list := VerticalLayout {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    height: self.preferred-height;
+                                    alignment: start;
+                                    spacing: 10px;
+
+                                    for chapter in root.active_offline_chapters : Rectangle {
+                                        height: 64px;
+                                        border-radius: 14px;
+                                        background: touch_ch_row.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: touch_ch_row.has-hover ? Theme.accent : Theme.border_subtle;
+                                        animate background, border-color { duration: 140ms; }
+
+                                        touch_ch_row := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open_offline_chapter(chapter.path, chapter.title); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 16px;
+                                            alignment: space-between;
+                                            spacing: 14px;
+
+                                            HorizontalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 12px;
+                                                alignment: start;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Rectangle {
+                                                        width: 38px;
+                                                        height: 38px;
+                                                        border-radius: 10px;
+                                                        background: Theme.accent_glow;
+                                                        HorizontalLayout {
+                                                            alignment: center;
+                                                            VerticalLayout {
+                                                                alignment: center;
+                                                                SvgIcon {
+                                                                    commands: "M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z";
+                                                                    stroke_color: Theme.accent;
+                                                                    size: 18px;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    alignment: center;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: chapter.title;
+                                                        color: Theme.text_primary;
+                                                        font-size: 14px;
+                                                        font-weight: 700;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: "\{chapter.file_count} files  •  \{chapter.size_text}";
+                                                        color: Theme.text_muted;
+                                                        font-size: 11px;
+                                                        font-weight: 500;
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M9 5l7 7-7 7";
+                                                    stroke_color: touch_ch_row.has-hover ? Theme.accent : Theme.text_muted;
+                                                    size: 18px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Chapter Lessons List
+                            if root.active_offline_chapter_path != "" : Flickable {
+                                vertical-stretch: 1;
+                                content-width: self.width;
+                                content-height: lessons_list.preferred-height + 8px;
+
+                                lessons_list := VerticalLayout {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    height: self.preferred-height;
+                                    alignment: start;
+                                    spacing: 10px;
+
+                                    for lesson in root.active_offline_lessons : Rectangle {
+                                        height: 66px;
+                                        border-radius: 14px;
+                                        background: touch_les_row.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: touch_les_row.has-hover ? Theme.accent : Theme.border_subtle;
+                                        animate background, border-color { duration: 140ms; }
+
+                                        touch_les_row := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open_offline_lesson(lesson.path, lesson.is_encrypted); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 14px;
+                                            alignment: space-between;
+                                            spacing: 14px;
+
+                                            HorizontalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 12px;
+                                                alignment: start;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Rectangle {
+                                                        width: 38px;
+                                                        height: 38px;
+                                                        border-radius: 10px;
+                                                        background: lesson.file_type == "Video"
+                                                            ? Theme.accent_glow
+                                                            : (lesson.file_type == "Article" ? #10b98122 : Theme.bg_card);
+                                                        HorizontalLayout {
+                                                            alignment: center;
+                                                            VerticalLayout {
+                                                                alignment: center;
+                                                                SvgIcon {
+                                                                    commands: lesson.file_type == "Video"
+                                                                        ? "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
+                                                                        : "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z";
+                                                                    stroke_color: lesson.file_type == "Video"
+                                                                        ? Theme.accent
+                                                                        : (lesson.file_type == "Article" ? #10b981 : Theme.text_secondary);
+                                                                    size: 18px;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    alignment: center;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: lesson.title;
+                                                        color: Theme.text_primary;
+                                                        font-size: 13px;
+                                                        font-weight: 700;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: "\{lesson.file_type}  •  \{lesson.size_text}";
+                                                        color: Theme.text_muted;
+                                                        font-size: 11px;
+                                                        font-weight: 500;
+                                                    }
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 8px;
+
+                                                if lesson.is_encrypted : VerticalLayout {
+                                                    alignment: center;
+                                                    Rectangle {
+                                                        height: 26px;
+                                                        border-radius: 8px;
+                                                        background: Theme.accent_glow;
+                                                        border-width: 1px;
+                                                        border-color: Theme.accent;
+                                                        HorizontalLayout {
+                                                            padding-left: 8px;
+                                                            padding-right: 8px;
+                                                            spacing: 4px;
+                                                            VerticalLayout {
+                                                                alignment: center;
+                                                                SvgIcon {
+                                                                    commands: "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z";
+                                                                    stroke_color: Theme.accent;
+                                                                    size: 12px;
+                                                                }
+                                                            }
+                                                            Text { text: "Vault"; color: Theme.text_primary; font-size: 10px; font-weight: 800; vertical-alignment: center; }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Play Video / Read Content Button
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Rectangle {
+                                                        height: 34px;
+                                                        border-radius: 10px;
+                                                        background: touch_play_les.has-hover ? Theme.logo_gradient : Theme.accent;
+                                                        touch_play_les := TouchArea {
+                                                            mouse-cursor: pointer;
+                                                            clicked => { root.open_offline_lesson(lesson.path, lesson.is_encrypted); }
+                                                        }
+                                                        HorizontalLayout {
+                                                            padding-left: 14px;
+                                                            padding-right: 14px;
+                                                            Text {
+                                                                text: lesson.file_type == "Video"
+                                                                    ? I18n.t("views.downloads.playVideo", "Play Video")
+                                                                    : I18n.t("views.downloads.readContent", "Read Content");
+                                                                color: #ffffff;
+                                                                font-size: 12px;
+                                                                font-weight: 700;
+                                                                vertical-alignment: center;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Delete Single File Button
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Rectangle {
+                                                        width: 34px;
+                                                        height: 34px;
+                                                        border-radius: 10px;
+                                                        background: touch_del_les.has-hover ? #ef4444 : #ef44441a;
+                                                        border-width: 1px;
+                                                        border-color: #ef444444;
+                                                        animate background { duration: 140ms; }
+                                                        touch_del_les := TouchArea {
+                                                            mouse-cursor: pointer;
+                                                            clicked => { root.delete_offline_file(lesson.path); }
+                                                        }
+                                                        HorizontalLayout {
+                                                            alignment: center;
+                                                            VerticalLayout {
+                                                                alignment: center;
+                                                                SvgIcon {
+                                                                    commands: "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16";
+                                                                    stroke_color: touch_del_les.has-hover ? #ffffff : #f87171;
+                                                                    size: 15px;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2933,7 +4407,7 @@ export component MainWindow inherits Window {
 
                         PrimaryGradientButton {
                             icon_commands: "M5 13l4 4L19 7";
-                            text: root.settings_save_status != ""
+                            text: !root.has_unsaved_settings && root.settings_save_status != ""
                                 ? root.settings_save_status
                                 : I18n.t("views.settings.buttons.saveAll", "Save All Settings");
                             clicked => { root.save_settings(); }
@@ -2978,44 +4452,25 @@ export component MainWindow inherits Window {
 
                                 HorizontalLayout {
                                     alignment: center;
-                                    Rectangle {
-                                        width: 84px;
-                                        height: 84px;
-                                        border-radius: 24px;
-                                        background: @linear-gradient(135deg, #2563eb 0%, #9333ea 100%);
-                                        drop-shadow-blur: 24px;
-                                        drop-shadow-color: #9333ea66;
-                                        drop-shadow-offset-y: 8px;
-                                        HorizontalLayout {
-                                            alignment: center;
-                                            VerticalLayout {
-                                                alignment: center;
-                                                SvgIcon {
-                                                    commands: "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
-                                                    stroke_color: #ffffff;
-                                                    size: 42px;
-                                                }
-                                            }
-                                        }
-                                    }
+                                    BrandMark { size: 84px; }
                                 }
 
                                 HorizontalLayout {
                                     alignment: center;
                                     spacing: 8px;
                                     Text {
-                                        text: "Udeler";
+                                        text: "UDELER";
                                         font-size: 30px;
                                         font-weight: 900;
-                                        letter-spacing: -0.6px;
+                                        letter-spacing: 1.5px;
                                         color: Theme.text_primary;
                                     }
                                     Text {
-                                        text: "Reborn";
+                                        text: "REBORN";
                                         font-size: 30px;
                                         font-weight: 900;
-                                        letter-spacing: -0.6px;
-                                        color: @linear-gradient(90deg, #3b82f6 0%, #a855f7 100%);
+                                        letter-spacing: 1.5px;
+                                        color: Theme.text_gradient;
                                     }
                                 }
 
@@ -3357,7 +4812,7 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             alignment: center;
                             spacing: 12px;
-                            for badge_text in ["RUST 2024", "SLINT V1.9", "TOKIO ASYNC", "REQWEST", "WRY NATIVE"] : Rectangle {
+                            for badge_text in ["RUST 2024", "SLINT V1.9", "TOKIO ASYNC", "REQWEST", "CHROME CDP"] : Rectangle {
                                 height: 34px;
                                 border-radius: 17px;
                                 background: Theme.is_dark ? #ffffff08 : #00000008;
@@ -3376,6 +4831,85 @@ export component MainWindow inherits Window {
         }
     }
 
+    // Floating Global Download Mini-Widget (Visible on other tabs when downloading)
+    if root.is_logged_in && root.active_tab != 1 && root.active_downloads_count > 0 : Rectangle {
+        x: parent.width - 284px;
+        y: parent.height - 84px;
+        width: 256px;
+        height: 58px;
+        border-radius: 16px;
+        background: Theme.bg_card;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: Theme.accent_glow;
+        drop-shadow-offset-y: 6px;
+
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.downloads_subtab = 0;
+                root.active_tab = 1;
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 12px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 11px;
+                        background: Theme.logo_gradient;
+                        HorizontalLayout {
+                            alignment: center;
+                            VerticalLayout {
+                                alignment: center;
+                                SvgIcon {
+                                    commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                    stroke_color: #ffffff;
+                                    size: 16px;
+                                }
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "\{root.active_downloads_count} \{I18n.t("views.downloads.downloading", "Downloading")}";
+                        color: Theme.text_primary;
+                        font-size: 12px;
+                        font-weight: 800;
+                    }
+                    Text {
+                        text: root.total_download_speed;
+                        color: Theme.accent;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                SvgIcon {
+                    commands: "M9 5l7 7-7 7";
+                    stroke_color: Theme.text_muted;
+                    size: 16px;
+                }
+            }
+        }
+    }
+
     // Viewport Modal Dialogs and Overlays
 
     // Localization Dropdown Overlay
@@ -3389,7 +4923,7 @@ export component MainWindow inherits Window {
             x: 32px;
             y: 78px;
             width: 240px;
-            height: I18n.locales.length * 44px + 16px;
+            height: Math.min(320px, I18n.locales.length * 44px + 16px);
             background: Theme.bg_card;
             border-radius: 16px;
             border-width: 1px;
@@ -3397,38 +4931,50 @@ export component MainWindow inherits Window {
             drop-shadow-blur: 24px;
             drop-shadow-color: Theme.card_shadow_color;
             drop-shadow-offset-y: 8px;
+            clip: true;
 
-            VerticalLayout {
-                padding: 8px;
-                spacing: 4px;
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: lang_list.preferred-height;
 
-                for loc in I18n.locales : Rectangle {
-                    height: 40px;
-                    border-radius: 10px;
-                    background: I18n.current_code == loc.code
-                        ? Theme.accent
-                        : (touch_lang_item.has-hover ? Theme.bg_card_hover : transparent);
-                    touch_lang_item := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.select_language(loc.code); }
-                    }
-                    HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 14px;
-                        alignment: space-between;
-                        Text {
-                            text: "\{loc.name} (\{loc.country_code})";
-                            color: I18n.current_code == loc.code ? #ffffff : Theme.text_primary;
-                            font-size: 13px;
-                            font-weight: I18n.current_code == loc.code ? 700 : 500;
-                            vertical-alignment: center;
+                lang_list := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    padding: 8px;
+                    spacing: 4px;
+
+                    for loc in I18n.locales : Rectangle {
+                        height: 40px;
+                        border-radius: 10px;
+                        background: I18n.current_code == loc.code
+                            ? Theme.accent
+                            : (touch_lang_item.has-hover ? Theme.bg_card_hover : transparent);
+                        touch_lang_item := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select_language(loc.code); }
                         }
-                        if I18n.current_code == loc.code : Text {
-                            text: "✓";
-                            color: #ffffff;
-                            font-size: 14px;
-                            font-weight: 800;
-                            vertical-alignment: center;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            alignment: space-between;
+                            Text {
+                                text: "\{loc.name} (\{loc.country_code})";
+                                color: I18n.current_code == loc.code ? #ffffff : Theme.text_primary;
+                                font-size: 13px;
+                                font-weight: I18n.current_code == loc.code ? 700 : 500;
+                                vertical-alignment: center;
+                            }
+                            if I18n.current_code == loc.code : Text {
+                                text: "✓";
+                                color: #ffffff;
+                                font-size: 14px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }
@@ -3472,16 +5018,16 @@ export component MainWindow inherits Window {
                                     width: 46px;
                                     height: 46px;
                                     border-radius: 14px;
-                                    background: #3b82f620;
+                                    background: Theme.bg_card_secondary;
                                     border-width: 1px;
-                                    border-color: #3b82f640;
+                                    border-color: Theme.accent;
                                     HorizontalLayout {
                                         alignment: center;
                                         VerticalLayout {
                                             alignment: center;
                                             SvgIcon {
                                                 commands: "M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z";
-                                                stroke_color: #3b82f6;
+                                                stroke_color: Theme.accent;
                                                 size: 22px;
                                             }
                                         }
@@ -3490,13 +5036,13 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     spacing: 2px;
                                     Text {
-                                        text: "Locate Your Token";
+                                        text: I18n.t("components.helpModal.locateToken", "Locate Your Token");
                                         color: Theme.text_primary;
                                         font-size: 20px;
                                         font-weight: 800;
                                     }
                                     Text {
-                                        text: "Follow these 4 steps in your browser to link your account.";
+                                        text: I18n.t("components.helpModal.followSteps", "Follow these 4 steps in your browser to link your account.");
                                         color: Theme.text_muted;
                                         font-size: 12px;
                                     }
@@ -3541,12 +5087,12 @@ export component MainWindow inherits Window {
                                         width: 28px;
                                         height: 28px;
                                         border-radius: 14px;
-                                        background: #3b82f625;
-                                        Text { text: "1"; color: #3b82f6; font-size: 13px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                                        background: Theme.accent_glow;
+                                        Text { text: "1"; color: Theme.accent; font-size: 13px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
                                     }
                                     Text {
                                         horizontal-stretch: 1;
-                                        text: "Open your web browser and log in to your Udemy account.";
+                                        text: I18n.t("components.helpModal.step1", "Open your web browser and log in to your Udemy account.");
                                         color: Theme.text_secondary;
                                         font-size: 13px;
                                         font-weight: 500;
@@ -3568,12 +5114,12 @@ export component MainWindow inherits Window {
                                         width: 28px;
                                         height: 28px;
                                         border-radius: 14px;
-                                        background: #3b82f625;
-                                        Text { text: "2"; color: #3b82f6; font-size: 13px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                                        background: Theme.accent_glow;
+                                        Text { text: "2"; color: Theme.accent; font-size: 13px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
                                     }
                                     Text {
                                         horizontal-stretch: 1;
-                                        text: "Press F12 (or right-click and select 'Inspect') to open Developer Tools.";
+                                        text: I18n.t("components.helpModal.step2", "Press F12 (or right-click and select 'Inspect') to open Developer Tools.");
                                         color: Theme.text_secondary;
                                         font-size: 13px;
                                         font-weight: 500;
@@ -3595,12 +5141,12 @@ export component MainWindow inherits Window {
                                         width: 28px;
                                         height: 28px;
                                         border-radius: 14px;
-                                        background: #3b82f625;
-                                        Text { text: "3"; color: #3b82f6; font-size: 13px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                                        background: Theme.accent_glow;
+                                        Text { text: "3"; color: Theme.accent; font-size: 13px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
                                     }
                                     Text {
                                         horizontal-stretch: 1;
-                                        text: "Navigate to the Application tab (Chrome/Edge) or Storage tab (Firefox).";
+                                        text: I18n.t("components.helpModal.step3", "Navigate to the Application tab (Chrome/Edge) or Storage tab (Firefox).");
                                         color: Theme.text_secondary;
                                         font-size: 13px;
                                         font-weight: 500;
@@ -3611,10 +5157,10 @@ export component MainWindow inherits Window {
                             }
 
                             Rectangle {
-                                background: Theme.is_dark ? #1e3a8a30 : #dbeafe;
+                                background: Theme.bg_card_secondary;
                                 border-radius: 14px;
-                                border-width: 1px;
-                                border-color: #3b82f655;
+                                border-width: 1.5px;
+                                border-color: Theme.accent;
                                 HorizontalLayout {
                                     padding: 14px;
                                     spacing: 14px;
@@ -3622,13 +5168,13 @@ export component MainWindow inherits Window {
                                         width: 28px;
                                         height: 28px;
                                         border-radius: 14px;
-                                        background: #2563eb;
+                                        background: Theme.accent;
                                         Text { text: "4"; color: #ffffff; font-size: 13px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
                                     }
                                     Text {
                                         horizontal-stretch: 1;
-                                        text: "Expand Cookies -> click https://www.udemy.com -> copy the value of access_token.";
-                                        color: Theme.is_dark ? #bfdbfe : #1e40af;
+                                        text: I18n.t("components.helpModal.step4", "Expand Cookies -> click https://www.udemy.com -> copy the value of access_token.");
+                                        color: Theme.text_primary;
                                         font-size: 13px;
                                         font-weight: 600;
                                         wrap: word-wrap;
@@ -3639,7 +5185,7 @@ export component MainWindow inherits Window {
                         }
 
                         SecondaryDarkButton {
-                            text: "I've got my token";
+                            text: I18n.t("components.helpModal.gotToken", "I've got my token");
                             clicked => { root.show_token_help_modal = false; }
                         }
                     }
@@ -3710,7 +5256,7 @@ export component MainWindow inherits Window {
                                     }
                                     Text {
                                         text: "Course Curriculum";
-                                        color: #3b82f6;
+                                        color: Theme.accent;
                                         font-size: 13px;
                                         font-weight: 600;
                                     }
@@ -3722,11 +5268,11 @@ export component MainWindow inherits Window {
                                 Rectangle {
                                     height: 40px;
                                     border-radius: 12px;
-                                    background: touch_dl_all.has-hover ? #3b82f6 : #2563eb;
+                                    background: touch_dl_all.has-hover ? Theme.logo_gradient : Theme.accent;
                                     border-width: 1px;
                                     border-color: #ffffff25;
                                     drop-shadow-blur: 12px;
-                                    drop-shadow-color: #2563eb55;
+                                    drop-shadow-color: Theme.accent_glow;
                                     touch_dl_all := TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => {
@@ -3787,13 +5333,13 @@ export component MainWindow inherits Window {
                                     alignment: center;
                                     SvgIcon {
                                         commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
-                                        stroke_color: #3b82f6;
+                                        stroke_color: Theme.accent;
                                         size: 36px;
                                     }
                                 }
                             }
                             Text {
-                                text: "Decrypting Course Curriculum...";
+                                text: "Loading Course Curriculum...";
                                 color: Theme.text_secondary;
                                 font-size: 14px;
                                 font-weight: 600;
@@ -3833,7 +5379,7 @@ export component MainWindow inherits Window {
                                                     border-radius: 10px;
                                                     background: item.item_type == "quiz"
                                                         ? #a855f722
-                                                        : (item.asset_type == "Article" ? #10b98122 : #3b82f622);
+                                                        : (item.asset_type == "Article" ? #10b98122 : Theme.accent_glow);
                                                     HorizontalLayout {
                                                         alignment: center;
                                                         VerticalLayout {
@@ -3846,7 +5392,7 @@ export component MainWindow inherits Window {
                                                                         : "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z M21 12a9 9 0 11-18 0 9 9 0 0118 0z");
                                                                 stroke_color: item.item_type == "quiz"
                                                                     ? #a855f7
-                                                                    : (item.asset_type == "Article" ? #10b981 : #3b82f6);
+                                                                    : (item.asset_type == "Article" ? #10b981 : Theme.accent);
                                                                 size: 16px;
                                                             }
                                                         }
@@ -3888,7 +5434,7 @@ export component MainWindow inherits Window {
                                                 Rectangle {
                                                     height: 32px;
                                                     border-radius: 10px;
-                                                    background: touch_dl_item.has-hover ? #2563eb : (Theme.is_dark ? #ffffff12 : #e2e8f0);
+                                                    background: touch_dl_item.has-hover ? Theme.accent : (Theme.is_dark ? #ffffff12 : #e2e8f0);
                                                     touch_dl_item := TouchArea {
                                                         mouse-cursor: pointer;
                                                         clicked => {
@@ -3908,7 +5454,7 @@ export component MainWindow inherits Window {
                                                             }
                                                         }
                                                         Text {
-                                                            text: "Download";
+                                                            text: I18n.t("views.courses.download", "Download");
                                                             color: touch_dl_item.has-hover ? #ffffff : Theme.text_secondary;
                                                             font-size: 12px;
                                                             font-weight: 600;
@@ -3977,14 +5523,14 @@ export component MainWindow inherits Window {
                         }
 
                         Text {
-                            text: "Unsaved Changes";
+                            text: I18n.t("views.settings.unsavedModal.title", "Unsaved Changes");
                             font-size: 20px;
                             font-weight: 800;
                             color: Theme.text_primary;
                             horizontal-alignment: center;
                         }
                         Text {
-                            text: "You have unsaved changes in Settings. Do you want to discard them and switch tabs?";
+                            text: I18n.t("views.settings.unsavedModal.message", "You have unsaved changes in Settings. Do you want to discard them and switch tabs?");
                             color: Theme.text_secondary;
                             font-size: 13px;
                             wrap: word-wrap;
@@ -4001,7 +5547,7 @@ export component MainWindow inherits Window {
                                 border-width: 1px;
                                 border-color: Theme.border_subtle;
                                 TouchArea { mouse-cursor: pointer; clicked => { root.cancel_discard_settings(); } }
-                                HorizontalLayout { alignment: center; Text { text: "Keep Editing"; color: Theme.text_primary; font-size: 13px; font-weight: 600; vertical-alignment: center; } }
+                                HorizontalLayout { alignment: center; Text { text: I18n.t("views.settings.unsavedModal.stay", "Keep Editing"); color: Theme.text_primary; font-size: 13px; font-weight: 600; vertical-alignment: center; } }
                             }
                             Rectangle {
                                 horizontal-stretch: 1;
@@ -4011,7 +5557,124 @@ export component MainWindow inherits Window {
                                 drop-shadow-blur: 10px;
                                 drop-shadow-color: #ef444455;
                                 TouchArea { mouse-cursor: pointer; clicked => { root.confirm_discard_settings(); } }
-                                HorizontalLayout { alignment: center; Text { text: "Discard & Switch"; color: #ffffff; font-size: 13px; font-weight: 700; vertical-alignment: center; } }
+                                HorizontalLayout { alignment: center; Text { text: I18n.t("views.settings.unsavedModal.discardAndLeave", "Discard & Switch"); color: #ffffff; font-size: 13px; font-weight: 700; vertical-alignment: center; } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Delete All Offline Downloads Confirmation Dialog
+    if root.show_delete_all_modal : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000b3;
+        TouchArea {
+            clicked => {
+                if (!root.is_deleting_all_downloads) {
+                    root.show_delete_all_modal = false;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: Math.min(440px, root.width - 48px);
+                    background: Theme.bg_card;
+                    border-radius: 28px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 36px;
+                    drop-shadow-color: #000000aa;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 18px;
+                        alignment: center;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 56px;
+                                height: 56px;
+                                border-radius: 18px;
+                                background: #ef444422;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        SvgIcon {
+                                            commands: "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16";
+                                            stroke_color: #ef4444;
+                                            size: 28px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: I18n.t("views.downloads.deleteAllTitle", "Delete All Downloaded Files?");
+                            font-size: 20px;
+                            font-weight: 800;
+                            color: Theme.text_primary;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "\{I18n.t("views.downloads.deleteAllDesc", "This will permanently delete all")} \{root.library_total_files} \{I18n.t("views.downloads.filesFromDisk", "downloaded files from your disk.")}";
+                            color: Theme.text_secondary;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 42px;
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+                                TouchArea {
+                                    enabled: !root.is_deleting_all_downloads;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show_delete_all_modal = false; }
+                                }
+                                HorizontalLayout { alignment: center; Text { text: I18n.t("words.cancel", "Cancel"); color: Theme.text_primary; font-size: 13px; font-weight: 600; vertical-alignment: center; } }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 42px;
+                                border-radius: 12px;
+                                background: #ef4444;
+                                drop-shadow-blur: 10px;
+                                drop-shadow-color: #ef444455;
+                                TouchArea {
+                                    enabled: !root.is_deleting_all_downloads;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.delete_all_offline_files(); }
+                                }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: root.is_deleting_all_downloads
+                                            ? I18n.t("views.downloads.deleting", "Deleting...")
+                                            : I18n.t("views.downloads.deleteAllBtn", "Delete All");
+                                        color: #ffffff;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
                         }
                     }
