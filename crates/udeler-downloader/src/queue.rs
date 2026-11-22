@@ -1,6 +1,4 @@
-use crate::downloader::{
-    DownloadError, DownloadItemRequest, DownloadProgressEvent, Downloader,
-};
+use crate::downloader::{DownloadError, DownloadItemRequest, DownloadProgressEvent, Downloader};
 use crate::throttle::BandwidthLimiter;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

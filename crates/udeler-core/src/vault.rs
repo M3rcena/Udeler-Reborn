@@ -88,10 +88,12 @@ impl Vault {
         let (nonce_bytes, ciphertext) = combined.split_at(12);
         let nonce = Nonce::from_slice(nonce_bytes);
 
-        let decrypted_bytes = self
-            .cipher
-            .decrypt(nonce, ciphertext)
-            .map_err(|e| format!("Decryption error (data may be corrupted or from another machine): {}", e))?;
+        let decrypted_bytes = self.cipher.decrypt(nonce, ciphertext).map_err(|e| {
+            format!(
+                "Decryption error (data may be corrupted or from another machine): {}",
+                e
+            )
+        })?;
 
         String::from_utf8(decrypted_bytes).map_err(|e| format!("UTF-8 conversion error: {}", e))
     }

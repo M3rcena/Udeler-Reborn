@@ -168,7 +168,7 @@ fn scan_offline_course_chapters(course_dir: &std::path::Path) -> Vec<OfflineChap
         }
     }
 
-    chapters.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    chapters.sort_by_key(|a| a.title.to_lowercase());
     if root_files > 0 {
         chapters.insert(
             0,
@@ -193,7 +193,9 @@ fn scan_offline_chapter_lessons(chapter_dir: &std::path::Path) -> Vec<OfflineLes
                 continue;
             }
             let raw_name = entry.file_name().to_string_lossy().to_string();
-            if raw_name.starts_with('.') || raw_name.ends_with(".part") || raw_name.ends_with(".tmp")
+            if raw_name.starts_with('.')
+                || raw_name.ends_with(".part")
+                || raw_name.ends_with(".tmp")
             {
                 continue;
             }
@@ -239,7 +241,7 @@ fn scan_offline_chapter_lessons(chapter_dir: &std::path::Path) -> Vec<OfflineLes
         }
     }
 
-    lessons.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    lessons.sort_by_key(|a| a.title.to_lowercase());
     lessons
 }
 
@@ -270,7 +272,7 @@ fn scan_offline_library_dir(root: &std::path::Path) -> (Vec<OfflineCourseItem>, 
         }
     }
 
-    items.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    items.sort_by_key(|a| a.title.to_lowercase());
     (items, total_files, total_bytes)
 }
 
@@ -440,13 +442,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Populate initial settings & theme in UI
-    app_window.set_setting_download_path(
-        settings
-            .download_path
-            .to_string_lossy()
-            .to_string()
-            .into(),
-    );
+    app_window
+        .set_setting_download_path(settings.download_path.to_string_lossy().to_string().into());
     app_window.set_setting_storage_mode(settings.storage_mode.to_index());
     app_window.set_setting_video_quality(settings.video_quality.clone().into());
     app_window.set_setting_max_concurrency(settings.max_concurrent_downloads as i32);
@@ -606,7 +603,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         });
 
-                        if let Some(old) = s.queue_listener.replace(spawn_queue_listener(weak_window.clone(), qm)) {
+                        if let Some(old) = s
+                            .queue_listener
+                            .replace(spawn_queue_listener(weak_window.clone(), qm))
+                        {
                             old.abort();
                         }
 
@@ -759,7 +759,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
 
                         spawn_avatar_loader(weak_window.clone(), updated_profiles);
-                        if let Some(old) = s.queue_listener.replace(spawn_queue_listener(weak_window.clone(), qm)) {
+                        if let Some(old) = s
+                            .queue_listener
+                            .replace(spawn_queue_listener(weak_window.clone(), qm))
+                        {
                             old.abort();
                         }
 
@@ -905,7 +908,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
 
                         spawn_avatar_loader(weak_window.clone(), updated_profiles);
-                        if let Some(old) = s.queue_listener.replace(spawn_queue_listener(weak_window.clone(), qm)) {
+                        if let Some(old) = s
+                            .queue_listener
+                            .replace(spawn_queue_listener(weak_window.clone(), qm))
+                        {
                             old.abort();
                         }
 
@@ -973,10 +979,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
 
                 if let Some(base) = directories::BaseDirs::new() {
-                    let _ = tokio::fs::remove_dir_all(
-                        base.cache_dir().join("udeler").join("playback"),
-                    )
-                    .await;
+                    let _ =
+                        tokio::fs::remove_dir_all(base.cache_dir().join("udeler").join("playback"))
+                            .await;
                 }
 
                 let _ = slint::invoke_from_event_loop(move || {
@@ -1294,7 +1299,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .asset
                                     .as_ref()
                                     .and_then(|a| a.time_estimation)
-                                    .map(|secs| format!("{}m", (secs + 59) / 60))
+                                    .map(|secs| format!("{}m", secs.div_ceil(60)))
                                     .unwrap_or_default();
 
                                 CurriculumLecture {
@@ -1475,9 +1480,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let s = state.lock().await;
                     s.settings.resolve_effective_download_path()
                 };
-                let scanned = tokio::task::spawn_blocking(move || scan_offline_library_dir(&root_dir))
-                    .await
-                    .unwrap_or_else(|_| (Vec::new(), 0, 0));
+                let scanned =
+                    tokio::task::spawn_blocking(move || scan_offline_library_dir(&root_dir))
+                        .await
+                        .unwrap_or_else(|_| (Vec::new(), 0, 0));
 
                 let (items, total_files, total_bytes) = scanned;
                 let size_text = format_bytes(total_bytes);
@@ -2069,9 +2075,7 @@ async fn queue_course_downloads(
         for item in curriculum {
             if item._class == "chapter" {
                 chapter_title = item.title;
-            } else if item._class == "lecture"
-                || item._class == "quiz"
-                || item._class == "practice"
+            } else if item._class == "lecture" || item._class == "quiz" || item._class == "practice"
             {
                 let req = DownloadItemRequest {
                     course_id,

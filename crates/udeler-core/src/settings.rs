@@ -344,7 +344,7 @@ impl AppSettings {
         }
         match vault.encrypt(token.trim()) {
             Ok(encrypted) => fs::write(token_path, encrypted),
-            Err(e) => Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
+            Err(e) => Err(std::io::Error::other(e)),
         }
     }
 }
@@ -363,11 +363,20 @@ mod tests {
     #[test]
     fn test_storage_mode_effective_paths() {
         let vault = Vault::new();
-        let mut settings = AppSettings::default();
+        let mut settings = AppSettings {
+            download_path: PathBuf::from("/tmp/udeler_base"),
+            ..Default::default()
+        };
         settings.download_path = PathBuf::from("/tmp/udeler_base");
 
         let prof = settings
-            .upsert_profile(&vault, "Work Account".into(), Some("acme".into()), None, "tok_123")
+            .upsert_profile(
+                &vault,
+                "Work Account".into(),
+                Some("acme".into()),
+                None,
+                "tok_123",
+            )
             .expect("profile created");
 
         // Mode 0: SharedPool -> /tmp/udeler_base
@@ -431,10 +440,12 @@ mod tests {
 
     #[test]
     fn test_schedule_window_evaluation() {
-        let mut settings = AppSettings::default();
-        settings.schedule_enabled = true;
-        settings.schedule_start = "01:00".into();
-        settings.schedule_end = "06:00".into();
+        let mut settings = AppSettings {
+            schedule_enabled: true,
+            schedule_start: "01:00".into(),
+            schedule_end: "06:00".into(),
+            ..Default::default()
+        };
 
         assert!(settings.is_within_schedule_window(2, 30));
         assert!(!settings.is_within_schedule_window(14, 0));

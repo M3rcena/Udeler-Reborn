@@ -55,10 +55,7 @@ impl<'de> Deserialize<'de> for RawCourseWrapper {
         let raw = RawCourseItem::deserialize(deserializer)?;
         let inner = raw.course.as_deref();
 
-        let id = inner
-            .and_then(|c| c.id)
-            .or(raw.id)
-            .unwrap_or(0);
+        let id = inner.and_then(|c| c.id).or(raw.id).unwrap_or(0);
 
         let title = inner
             .and_then(|c| c.title.as_ref().or(c.published_title.as_ref()))

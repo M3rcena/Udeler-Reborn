@@ -103,7 +103,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
     let bytes = hex.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err("Invalid hex length".into());
     }
     let val = |b: u8| -> Result<u8, String> {
@@ -115,7 +115,7 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
         }
     };
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         out.push((val(pair[0])? << 4) | val(pair[1])?);
     }
     Ok(out)
@@ -145,9 +145,7 @@ pub async fn encrypt_file_in_place(plain_path: &Path) -> Result<PathBuf, Downloa
             break;
         }
         let hex_chunk = hex_encode(&buf[..n]);
-        let encrypted_line = vault
-            .encrypt(&hex_chunk)
-            .map_err(DownloadError::Vault)?;
+        let encrypted_line = vault.encrypt(&hex_chunk).map_err(DownloadError::Vault)?;
         dst.write_all(encrypted_line.as_bytes()).await?;
         dst.write_all(b"\n").await?;
     }
@@ -342,7 +340,9 @@ impl Downloader {
                 existing_bytes = 0;
                 let fresh = self.http_client.get(stream_url).send().await?;
                 if !fresh.status().is_success() {
-                    return Err(DownloadError::Network(fresh.error_for_status().unwrap_err()));
+                    return Err(DownloadError::Network(
+                        fresh.error_for_status().unwrap_err(),
+                    ));
                 }
                 let total = fresh.content_length();
                 (fresh, false, total)
@@ -594,13 +594,12 @@ impl Downloader {
         }
 
         // Resolve optimal video stream matching requested resolution
-        let (stream_url, ext) = Self::select_stream_url(&details, &req.video_quality).ok_or_else(
-            || {
+        let (stream_url, ext) =
+            Self::select_stream_url(&details, &req.video_quality).ok_or_else(|| {
                 DownloadError::AssetUnavailable(
                     "No stream URL available (possibly DRM-protected)".into(),
                 )
-            },
-        )?;
+            })?;
 
         let final_file_path = target_dir.join(format!("{}{}", clean_lecture, ext));
         let final_vault_path = PathBuf::from(format!("{}.udeler", final_file_path.display()));
@@ -625,11 +624,7 @@ impl Downloader {
         fs::create_dir_all(&blobs_dir).await?;
         let temp_file_path = blobs_dir.join(format!("temp_{}{}.part", req.lecture_id, ext));
 
-        let max_attempts = if req.auto_retry {
-            MAX_AUTO_RETRIES
-        } else {
-            1
-        };
+        let max_attempts = if req.auto_retry { MAX_AUTO_RETRIES } else { 1 };
 
         let mut last_err: Option<DownloadError> = None;
         for attempt in 1..=max_attempts {
@@ -703,7 +698,10 @@ mod tests {
         fs::write(&plain, &payload).await.unwrap();
 
         let enc = encrypt_file_in_place(&plain).await.unwrap();
-        assert!(!plain.exists(), "plaintext must be removed after encryption");
+        assert!(
+            !plain.exists(),
+            "plaintext must be removed after encryption"
+        );
         assert!(enc.exists(), "encrypted .udeler file must exist");
 
         let enc_bytes = fs::read(&enc).await.unwrap();

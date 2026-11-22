@@ -91,7 +91,10 @@ impl AuthCredentials {
         let cookie_val = format!("access_token={}", self.token);
         headers.insert(COOKIE, HeaderValue::from_str(&cookie_val)?);
 
-        headers.insert(ACCEPT, HeaderValue::from_static("application/json, text/plain, */*"));
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("application/json, text/plain, */*"),
+        );
         headers.insert(
             USER_AGENT,
             HeaderValue::from_static("okhttp/4.12.0 UdemyAndroid/9.49.2 (499) (phone)"),

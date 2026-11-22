@@ -175,7 +175,13 @@ impl AuthService {
 
         #[cfg(target_os = "windows")]
         {
-            let candidates = ["chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe"];
+            let candidates = [
+                "chrome.exe",
+                "msedge.exe",
+                "brave.exe",
+                "vivaldi.exe",
+                "opera.exe",
+            ];
             for bin in candidates {
                 if let Some(p) = Self::find_in_path(bin) {
                     return Some(p);
@@ -190,13 +196,34 @@ impl AuthService {
 
             let paths = [
                 format!("{}\\Google\\Chrome\\Application\\chrome.exe", program_files),
-                format!("{}\\Google\\Chrome\\Application\\chrome.exe", program_files_x86),
-                format!("{}\\Google\\Chrome\\Application\\chrome.exe", local_app_data),
-                format!("{}\\Microsoft\\Edge\\Application\\msedge.exe", program_files_x86),
-                format!("{}\\Microsoft\\Edge\\Application\\msedge.exe", program_files),
-                format!("{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", program_files),
-                format!("{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", program_files_x86),
-                format!("{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", local_app_data),
+                format!(
+                    "{}\\Google\\Chrome\\Application\\chrome.exe",
+                    program_files_x86
+                ),
+                format!(
+                    "{}\\Google\\Chrome\\Application\\chrome.exe",
+                    local_app_data
+                ),
+                format!(
+                    "{}\\Microsoft\\Edge\\Application\\msedge.exe",
+                    program_files_x86
+                ),
+                format!(
+                    "{}\\Microsoft\\Edge\\Application\\msedge.exe",
+                    program_files
+                ),
+                format!(
+                    "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+                    program_files
+                ),
+                format!(
+                    "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+                    program_files_x86
+                ),
+                format!(
+                    "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+                    local_app_data
+                ),
                 format!("{}\\Vivaldi\\Application\\vivaldi.exe", program_files),
                 format!("{}\\Vivaldi\\Application\\vivaldi.exe", local_app_data),
                 format!("{}\\Programs\\Opera\\opera.exe", local_app_data),
@@ -387,9 +414,9 @@ impl AuthService {
         child: &mut tokio::process::Child,
         subdomain: Option<String>,
     ) -> Result<(String, UserProfile), LoginError> {
-        let (mut ws_stream, _) = connect_async(ws_endpoint)
-            .await
-            .map_err(|e| LoginError::WindowError(format!("CDP WebSocket connection error: {}", e)))?;
+        let (mut ws_stream, _) = connect_async(ws_endpoint).await.map_err(|e| {
+            LoginError::WindowError(format!("CDP WebSocket connection error: {}", e))
+        })?;
 
         let mut req_id = 1u64;
         let mut seen_invalid_tokens = std::collections::HashSet::new();
@@ -451,31 +478,36 @@ impl AuthService {
                                             && clean_val.len() > 10
                                             && clean_val != "deleted"
                                             && clean_val != "null"
+                                            && !seen_invalid_tokens.contains(&clean_val)
                                         {
-                                            if !seen_invalid_tokens.contains(&clean_val) {
-                                                let prefix: String = clean_val.chars().take(4).collect();
-                                                info!(
+                                            let prefix: String =
+                                                clean_val.chars().take(4).collect();
+                                            info!(
                                                     "Intercepted candidate token (domain: '{}', prefix: {}***, len: {}). Validating with Udemy...",
                                                     domain,
                                                     prefix,
                                                     clean_val.len()
                                                 );
 
-                                                match Self::validate_token(&clean_val, subdomain.clone()).await {
-                                                    Ok((creds, profile)) => {
-                                                        info!(
+                                            match Self::validate_token(
+                                                &clean_val,
+                                                subdomain.clone(),
+                                            )
+                                            .await
+                                            {
+                                                Ok((creds, profile)) => {
+                                                    info!(
                                                             "Token verified successfully for user: {:?}",
                                                             profile.title
                                                         );
-                                                        return Ok((creds.token, profile));
-                                                    }
-                                                    Err(e) => {
-                                                        info!(
+                                                    return Ok((creds.token, profile));
+                                                }
+                                                Err(e) => {
+                                                    info!(
                                                             "Candidate token not yet valid ({}). User may still be completing login. Continuing...",
                                                             e
                                                         );
-                                                        seen_invalid_tokens.insert(clean_val);
-                                                    }
+                                                    seen_invalid_tokens.insert(clean_val);
                                                 }
                                             }
                                         }
