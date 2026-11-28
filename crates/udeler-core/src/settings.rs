@@ -2,6 +2,18 @@ use crate::vault::Vault;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static PROFILE_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn generate_profile_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = PROFILE_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("prof_{}_{}", nanos, seq)
+}
 
 /// Controls how downloads are organized across multiple Udemy profiles
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -229,8 +241,22 @@ impl AppSettings {
         fs::write(path, json)
     }
 
+    fn storage_dir() -> PathBuf {
+        #[cfg(test)]
+        {
+            let dir = std::env::temp_dir().join(format!("udeler_core_test_{}", std::process::id()));
+            let _ = fs::create_dir_all(&dir);
+            dir
+        }
+
+        #[cfg(not(test))]
+        {
+            Vault::get_storage_path()
+        }
+    }
+
     fn settings_file_path() -> PathBuf {
-        Vault::get_storage_path().join("settings.json")
+        Self::storage_dir().join("settings.json")
     }
 
     pub fn upsert_profile(
@@ -266,11 +292,7 @@ impl AppSettings {
             return Err("Maximum of 5 accounts reached. Remove an existing profile first.".into());
         }
 
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let id = format!("prof_{}", seed);
+        let id = generate_profile_id();
         let color_index = self.profiles.len() % 5;
 
         let profile = SavedProfile {
@@ -300,11 +322,13 @@ impl AppSettings {
     }
 
     pub fn remove_profile(&mut self, profile_id: &str) {
-        self.profiles.retain(|p| p.id != profile_id);
-        if self.active_profile_id.as_deref() == Some(profile_id) {
-            self.active_profile_id = None;
+        if let Some(pos) = self.profiles.iter().position(|p| p.id == profile_id) {
+            self.profiles.remove(pos);
+            if self.active_profile_id.as_deref() == Some(profile_id) {
+                self.active_profile_id = None;
+            }
+            let _ = self.save();
         }
-        let _ = self.save();
     }
 
     pub fn decrypt_profile_token(
@@ -321,7 +345,7 @@ impl AppSettings {
     }
 
     pub fn load_saved_token(vault: &Vault) -> Option<String> {
-        let token_path = Vault::get_storage_path().join("token.vault");
+        let token_path = Self::storage_dir().join("token.vault");
         if token_path.exists() {
             if let Ok(encrypted) = fs::read_to_string(token_path) {
                 if let Ok(decrypted) = vault.decrypt(&encrypted) {
@@ -335,7 +359,7 @@ impl AppSettings {
     }
 
     pub fn save_token(vault: &Vault, token: &str) -> Result<(), std::io::Error> {
-        let token_path = Vault::get_storage_path().join("token.vault");
+        let token_path = Self::storage_dir().join("token.vault");
         if token.trim().is_empty() {
             if token_path.exists() {
                 let _ = fs::remove_file(token_path);
@@ -436,6 +460,38 @@ mod tests {
             settings.upsert_profile(&vault, "User 3".into(), None, None, "new_token_3");
         assert!(update_existing.is_ok());
         assert_eq!(settings.profiles.len(), 5);
+    }
+
+    #[test]
+    fn test_delete_single_profile_only_removes_one() {
+        let vault = Vault::new();
+        let mut settings = AppSettings::default();
+
+        for i in 1..=5 {
+            settings
+                .upsert_profile(
+                    &vault,
+                    format!("User {}", i),
+                    None,
+                    None,
+                    &format!("tok_{}", i),
+                )
+                .expect("should insert up to 5 profiles");
+        }
+        assert_eq!(settings.profiles.len(), 5);
+
+        let unique_ids: std::collections::HashSet<&str> =
+            settings.profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(unique_ids.len(), 5, "all profile IDs must be unique");
+
+        let target_id = settings.profiles[2].id.clone();
+        settings.remove_profile(&target_id);
+        assert_eq!(
+            settings.profiles.len(),
+            4,
+            "deleting 1 profile must leave 4"
+        );
+        assert!(!settings.profiles.iter().any(|p| p.id == target_id));
     }
 
     #[test]
