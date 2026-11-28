@@ -1903,11 +1903,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let tag = json.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
                             let html_url =
                                 json.get("html_url").and_then(|v| v.as_str()).unwrap_or("");
+                            let parse_ver = |s: &str| -> Vec<u32> {
+                                s.trim_start_matches('v')
+                                    .split('.')
+                                    .filter_map(|p| p.parse::<u32>().ok())
+                                    .collect()
+                            };
                             let current = "v4.0.0";
-                            if !tag.is_empty() && tag != current {
+                            let fetched_v = parse_ver(tag);
+                            let current_v = parse_ver(current);
+
+                            if !fetched_v.is_empty() && fetched_v > current_v {
                                 (
                                     format!("Udeler Reborn {} is available!", tag),
                                     true,
+                                    html_url.to_string(),
+                                )
+                            } else if !fetched_v.is_empty() && current_v > fetched_v {
+                                (
+                                    format!(
+                                        "Running pre-release {} (latest public: {}).",
+                                        current, tag
+                                    ),
+                                    false,
                                     html_url.to_string(),
                                 )
                             } else {
