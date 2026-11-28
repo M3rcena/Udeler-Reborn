@@ -37,6 +37,8 @@ const CaptionSchema = z
     file: z.string().optional().nullable(),
     url: z.string().optional().nullable(),
     locale: z.string().optional().nullable(),
+    locale_id: z.string().optional().nullable(),
+    video_label: z.string().optional().nullable(),
     title: z.string().optional().nullable()
   })
   .loose()
@@ -372,13 +374,19 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
   if (canceledDownloads.has(req.lectureId)) return 'USER_CANCELED'
 
   if (!req.skipSubtitles && asset.captions && asset.captions.length > 0) {
+    const usedNames = new Set<string>()
     for (const cap of asset.captions) {
       if (canceledDownloads.has(req.lectureId)) return 'USER_CANCELED'
       try {
         const subtitleUrl = cap.url || cap.file
 
-        let localeName = cap.locale || cap.title || 'unknown'
+        let localeName = cap.locale_id || cap.locale || cap.title || 'unknown'
         localeName = localeName.replace(/\.vtt$/i, '').replace(/[<>:"/\\|?*]+/g, '-')
+        // Same locale can appear twice (e.g. manual + auto); keep both instead of overwriting
+        const baseName = localeName
+        for (let n = 2; usedNames.has(localeName.toLowerCase()); n++)
+          localeName = `${baseName}_${n}`
+        usedNames.add(localeName.toLowerCase())
 
         if (!subtitleUrl) {
           console.warn(`No URL found for subtitle: ${localeName}`)
