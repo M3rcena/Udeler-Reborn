@@ -391,6 +391,309 @@ fn spawn_thumbnail_loader(weak_window: slint::Weak<MainWindow>, courses: Vec<Ude
     });
 }
 
+#[derive(Clone, Debug)]
+struct SearchDocument {
+    course_title: String,
+    chapter_title: String,
+    lecture_title: String,
+    lecture_id: u64,
+    text: String,
+    file_path: String,
+    is_encrypted: bool,
+}
+
+fn clean_lecture_title_from_filename(raw_name: &str) -> String {
+    let without_udeler = raw_name.strip_suffix(".udeler").unwrap_or(raw_name);
+    let stem = std::path::Path::new(without_udeler)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(without_udeler);
+
+    let without_id = if let Some(idx) = stem.rfind("[ID_") {
+        stem[..idx].trim()
+    } else {
+        stem
+    };
+
+    // Strip leading "01 - " index prefix if present
+    if let Some(pos) = without_id.find(" - ") {
+        if without_id[..pos].trim().chars().all(|c| c.is_ascii_digit()) {
+            return without_id[pos + 3..].trim().to_string();
+        }
+    }
+    without_id.to_string()
+}
+
+fn strip_vtt_to_text(content: &str) -> String {
+    let mut out = String::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("WEBVTT") || trimmed.contains("-->") {
+            continue;
+        }
+        // Strip inline HTML/VTT tags like <c> or <i>
+        let mut in_tag = false;
+        for ch in trimmed.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => out.push(ch),
+                _ => {}
+            }
+        }
+        out.push(' ');
+    }
+    out.to_lowercase()
+}
+
+fn strip_html_to_text(content: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    let mut prev_space = false;
+    for ch in content.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                if !prev_space {
+                    out.push(' ');
+                    prev_space = true;
+                }
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => {
+                if ch.is_whitespace() {
+                    if !prev_space {
+                        out.push(' ');
+                        prev_space = true;
+                    }
+                } else {
+                    out.push(ch);
+                    prev_space = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    out.to_lowercase()
+}
+
+fn rebuild_local_search_index(download_root: &std::path::Path) -> Vec<SearchDocument> {
+    let mut docs = Vec::new();
+    let Ok(courses) = std::fs::read_dir(download_root) else {
+        return docs;
+    };
+
+    for course_entry in courses.flatten() {
+        let course_path = course_entry.path();
+        if !course_path.is_dir() {
+            continue;
+        }
+        let course_title = course_entry.file_name().to_string_lossy().to_string();
+        if course_title.starts_with('.') {
+            continue;
+        }
+
+        let Ok(chapters) = std::fs::read_dir(&course_path) else {
+            continue;
+        };
+
+        for ch_entry in chapters.flatten() {
+            let ch_path = ch_entry.path();
+            if !ch_path.is_dir() {
+                continue;
+            }
+            let chapter_title = ch_entry.file_name().to_string_lossy().to_string();
+            if chapter_title.starts_with('.') {
+                continue;
+            }
+
+            let Ok(files) = std::fs::read_dir(&ch_path) else {
+                continue;
+            };
+            let mut lecture_map: std::collections::HashMap<u64, SearchDocument> =
+                std::collections::HashMap::new();
+
+            for file_entry in files.flatten() {
+                let file_path = file_entry.path();
+                if file_path.is_dir() {
+                    continue;
+                }
+                let raw_name = file_entry.file_name().to_string_lossy().to_string();
+                if raw_name.starts_with('.')
+                    || raw_name.ends_with(".part")
+                    || raw_name.ends_with(".tmp")
+                {
+                    continue;
+                }
+
+                let Some(start) = raw_name.rfind("[ID_") else {
+                    continue;
+                };
+                let rest = &raw_name[start + 4..];
+                let Some(end) = rest.find(']') else {
+                    continue;
+                };
+                let Ok(lecture_id) = rest[..end].parse::<u64>() else {
+                    continue;
+                };
+
+                let is_encrypted = raw_name.ends_with(".udeler");
+                let logical_name = raw_name.strip_suffix(".udeler").unwrap_or(&raw_name);
+                let file_path_str = file_path.to_string_lossy().to_string();
+
+                let doc = lecture_map.entry(lecture_id).or_insert_with(|| SearchDocument {
+                    course_title: course_title.clone(),
+                    chapter_title: chapter_title.clone(),
+                    lecture_title: clean_lecture_title_from_filename(&raw_name),
+                    lecture_id,
+                    text: String::new(),
+                    file_path: file_path_str.clone(),
+                    is_encrypted,
+                });
+
+                if logical_name.ends_with(".mp4")
+                    || logical_name.ends_with(".mkv")
+                    || logical_name.ends_with(".webm")
+                    || logical_name.ends_with(".html")
+                    || logical_name.ends_with(".pdf")
+                {
+                    doc.file_path = file_path_str;
+                    doc.is_encrypted = is_encrypted;
+                }
+
+                if !is_encrypted && raw_name.ends_with(".vtt") {
+                    if let Ok(content) = std::fs::read_to_string(&file_path) {
+                        doc.text.push(' ');
+                        doc.text.push_str(&strip_vtt_to_text(&content));
+                    }
+                } else if !is_encrypted && raw_name.ends_with(".html") {
+                    if let Ok(content) = std::fs::read_to_string(&file_path) {
+                        doc.text.push(' ');
+                        doc.text.push_str(&strip_html_to_text(&content));
+                    }
+                }
+            }
+
+            docs.extend(lecture_map.into_values());
+        }
+    }
+
+    docs
+}
+
+fn query_local_search(
+    docs: &[SearchDocument],
+    query: &str,
+) -> (
+    Vec<SearchResultItem>,
+    Vec<SearchResultItem>,
+    Vec<SearchResultItem>,
+) {
+    let trimmed = query.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let terms: Vec<&str> = trimmed.split_whitespace().collect();
+    if terms.is_empty() {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+
+    let mut scored: Vec<(i32, SearchResultItem)> = Vec::new();
+
+    for doc in docs {
+        let mut score = 0i32;
+        let mut matched_title = false;
+        let mut matched_transcript = false;
+        let mut first_match_byte: Option<usize> = None;
+
+        let course_l = doc.course_title.to_lowercase();
+        let chapter_l = doc.chapter_title.to_lowercase();
+        let lecture_l = doc.lecture_title.to_lowercase();
+
+        for term in &terms {
+            if course_l.contains(term) {
+                score += 2;
+            }
+            if chapter_l.contains(term) {
+                score += 3;
+            }
+            if lecture_l.contains(term) {
+                score += 10;
+                matched_title = true;
+            }
+            if let Some(pos) = doc.text.find(term) {
+                score += 5;
+                matched_transcript = true;
+                if first_match_byte.is_none() {
+                    first_match_byte = Some(pos);
+                }
+            }
+        }
+
+        if score > 0 {
+            let (match_type, snippet) = if matched_title {
+                ("title", String::new())
+            } else if matched_transcript {
+                if let Some(byte_idx) = first_match_byte {
+                    // Clamp slice boundaries to valid UTF-8 char boundaries
+                    let mut start = byte_idx.saturating_sub(40);
+                    while start > 0 && !doc.text.is_char_boundary(start) {
+                        start -= 1;
+                    }
+                    let mut end = (byte_idx + 80).min(doc.text.len());
+                    while end < doc.text.len() && !doc.text.is_char_boundary(end) {
+                        end += 1;
+                    }
+                    let mut s = doc.text[start..end].trim().to_string();
+                    if start > 0 {
+                        s = format!("...{}", s);
+                    }
+                    if end < doc.text.len() {
+                        s.push_str("...");
+                    }
+                    ("transcript", s)
+                } else {
+                    ("category", String::new())
+                }
+            } else {
+                ("category", String::new())
+            };
+
+            scored.push((
+                score,
+                SearchResultItem {
+                    lecture_id: doc.lecture_id as i32,
+                    course_title: doc.course_title.as_str().into(),
+                    chapter_title: doc.chapter_title.as_str().into(),
+                    lecture_title: doc.lecture_title.as_str().into(),
+                    text_snippet: snippet.into(),
+                    file_path: doc.file_path.as_str().into(),
+                    is_encrypted: doc.is_encrypted,
+                    match_type: match_type.into(),
+                },
+            ));
+        }
+    }
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.truncate(15);
+
+    let mut title_matches = Vec::new();
+    let mut category_matches = Vec::new();
+    let mut transcript_matches = Vec::new();
+    for (_, item) in scored {
+        if item.match_type == "transcript" {
+            transcript_matches.push(item);
+        } else if item.match_type == "category" {
+            category_matches.push(item);
+        } else {
+            title_matches.push(item);
+        }
+    }
+
+    (title_matches, category_matches, transcript_matches)
+}
+
 struct AppState {
     client: Option<Arc<UdemyClient>>,
     queue_manager: Option<DownloadQueueManager>,
@@ -398,6 +701,7 @@ struct AppState {
     limiter: BandwidthLimiter,
     settings: AppSettings,
     all_courses: Vec<UdemyCourse>,
+    search_index: Vec<SearchDocument>,
 }
 
 #[derive(Clone, Debug)]
@@ -845,6 +1149,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         limiter: limiter.clone(),
         settings: settings.clone(),
         all_courses: Vec::new(),
+        search_index: Vec::new(),
     }));
 
     // Theme mode, color palette presets, and dynamic localization event handlers
@@ -2460,6 +2765,69 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else if !rel.html_url.is_empty() {
                     let _ = open::that(&rel.html_url);
                 }
+            });
+        });
+    }
+
+    // Local Library & Transcript Search Modal handlers (Ctrl+K)
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_open_local_search(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            if let Some(ui) = weak_window.upgrade() {
+                ui.set_local_search_query("".into());
+                ui.set_search_title_results(ModelRc::new(VecModel::default()));
+                ui.set_search_category_results(ModelRc::new(VecModel::default()));
+                ui.set_search_transcript_results(ModelRc::new(VecModel::default()));
+                ui.set_is_searching_local(true);
+                ui.set_show_search_modal(true);
+            }
+
+            tokio::spawn(async move {
+                let dl_root = state.lock().await.settings.resolve_effective_download_path();
+                let docs =
+                    tokio::task::spawn_blocking(move || rebuild_local_search_index(&dl_root))
+                        .await
+                        .unwrap_or_default();
+                state.lock().await.search_index = docs;
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_is_searching_local(false);
+                        let q = ui.get_local_search_query().to_string();
+                        if !q.trim().is_empty() {
+                            ui.invoke_local_search_query_changed(q.into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_local_search_query_changed(move |query| {
+            let q = query.to_string();
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let (title_matches, category_matches, transcript_matches) = {
+                    let s = state.lock().await;
+                    query_local_search(&s.search_index, &q)
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_search_title_results(ModelRc::new(VecModel::from(title_matches)));
+                        ui.set_search_category_results(ModelRc::new(VecModel::from(
+                            category_matches,
+                        )));
+                        ui.set_search_transcript_results(ModelRc::new(VecModel::from(
+                            transcript_matches,
+                        )));
+                    }
+                });
             });
         });
     }

@@ -66,6 +66,17 @@ export struct CurriculumLecture {
     status: string, // "", "saved", "downloading", "drm", "error"
 }
 
+export struct SearchResultItem {
+    lecture_id: int,
+    course_title: string,
+    chapter_title: string,
+    lecture_title: string,
+    text_snippet: string,
+    file_path: string,
+    is_encrypted: bool,
+    match_type: string, // "title" or "transcript"
+}
+
 export struct LocaleOption {
     code: string,
     name: string,
@@ -1006,43 +1017,6 @@ component CourseCard {
                         }
                     }
                 }
-
-                // Top-Right Floating Downloaded Badge
-                if root.course.is_downloaded: Rectangle {
-                    x: parent.width - self.width - 12px;
-                    y: 12px;
-                    height: 26px;
-                    border-radius: 8px;
-                    background: #10b981dd;
-                    border-width: 1px;
-                    border-color: Theme.btn_top_light_border;
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 9px;
-                        spacing: 5px;
-                        alignment: center;
-
-                        VerticalLayout {
-                            alignment: center;
-
-                            SvgIcon {
-                                commands: "M5 13l4 4L19 7";
-                                stroke_color: #ffffff;
-                                size: 12px;
-                                stroke_width: 2.6px;
-                            }
-                        }
-
-                        Text {
-                            text: I18n.t("words.saved", "Saved");
-                            color: #ffffff;
-                            font-size: 11px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
             }
 
             // Card Body (Title + Action Buttons)
@@ -1248,6 +1222,14 @@ export component MainWindow inherits Window {
     in-out property <string> whats_new_body: "";
     in-out property <string> whats_new_url: "";
 
+    // Local Library Search Modal (Ctrl+K)
+    in-out property <bool> show_search_modal: false;
+    in-out property <string> local_search_query: "";
+    in-out property <bool> is_searching_local: false;
+    in-out property <[SearchResultItem]> search_title_results: [];
+    in-out property <[SearchResultItem]> search_category_results: [];
+    in-out property <[SearchResultItem]> search_transcript_results: [];
+
     // Callbacks to Rust
     callback select_theme_preset(int);
     callback select_language(string);
@@ -1289,6 +1271,26 @@ export component MainWindow inherits Window {
     callback open_offline_lesson(string, bool);
     callback delete_offline_file(string);
     callback delete_all_offline_files();
+    callback open_local_search();
+    callback local_search_query_changed(string);
+
+    // Global Keyboard Shortcut Handler (Ctrl+K to open search, Esc to close)
+    FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "k" || event.text == "K") && root.is_logged_in) {
+                root.open_local_search();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_search_modal) {
+                root.show_search_modal = false;
+                return accept;
+            }
+            reject
+        }
+    }
 
     // Authentication View (Profile Selection & Sign-In)
     if !root.is_logged_in: VerticalLayout {
@@ -2194,6 +2196,70 @@ export component MainWindow inherits Window {
                                 font-weight: root.active_tab == 3 ? 700 : 500;
                                 vertical-alignment: center;
                                 overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Action Item: Search Local Library (Ctrl+K)
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: touch_nav_search.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: touch_nav_search.has-hover ? Theme.accent : Theme.border_subtle;
+                        animate background, border-color { duration: 150ms; }
+
+                        touch_nav_search := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open_local_search(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: root.sidebar_collapsed ? 0px : 14px;
+                            padding-right: root.sidebar_collapsed ? 0px : 10px;
+                            spacing: root.sidebar_collapsed ? 0px : 10px;
+                            alignment: root.sidebar_collapsed ? center : space-between;
+
+                            HorizontalLayout {
+                                spacing: root.sidebar_collapsed ? 0px : 10px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z";
+                                        stroke_color: Theme.accent;
+                                        size: 16px;
+                                    }
+                                }
+
+                                if !root.sidebar_collapsed: Text {
+                                    text: I18n.t("words.search", "Search");
+                                    color: Theme.text_secondary;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            if !root.sidebar_collapsed: Rectangle {
+                                height: 20px;
+                                border-radius: 6px;
+                                background: Theme.is_dark ? #ffffff10 : #0000000a;
+
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+
+                                    Text {
+                                        text: "Ctrl+K";
+                                        color: Theme.text_muted;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
                         }
                     }
@@ -7822,6 +7888,390 @@ export component MainWindow inherits Window {
                                         font-weight: 700;
                                         vertical-alignment: center;
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Local Library & Transcript Search Modal (Ctrl+K)
+    if root.show_search_modal: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000099;
+
+        TouchArea {
+            clicked => { root.show_search_modal = false; }
+        }
+
+        VerticalLayout {
+            padding-top: 84px;
+            alignment: start;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 640px;
+                    height: 520px;
+                    background: Theme.bg_card;
+                    border-radius: 20px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 32px;
+                    drop-shadow-color: #000000aa;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        // Top Search Input Bar
+                        Rectangle {
+                            height: 58px;
+                            background: transparent;
+
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z";
+                                        stroke_color: Theme.accent;
+                                        size: 20px;
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 100%;
+                                    clip: true;
+
+                                    if root.local_search_query == "": Text {
+                                        x: 0px;
+                                        width: 100%;
+                                        height: 100%;
+                                        text: I18n.t("components.search.placeholder", "Search transcripts, courses, and lectures...");
+                                        color: Theme.text_muted;
+                                        font-size: 14px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    search_modal_input := TextInput {
+                                        x: 0px;
+                                        width: 100%;
+                                        height: 100%;
+                                        text <=> root.local_search_query;
+                                        font-size: 15px;
+                                        color: Theme.text_primary;
+                                        vertical-alignment: center;
+                                        single-line: true;
+
+                                        init => {
+                                            self.focus();
+                                        }
+
+                                        edited => {
+                                            root.local_search_query_changed(self.text);
+                                        }
+
+                                        key-pressed(event) => {
+                                            if (event.text == Key.Escape) {
+                                                root.show_search_modal = false;
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 28px;
+                                        height: 28px;
+                                        border-radius: 8px;
+                                        background: touch_srch_close.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+
+                                        touch_srch_close := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.show_search_modal = false; }
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SvgIcon {
+                                                    commands: "M6 18L18 6M6 6l12 12";
+                                                    stroke_color: Theme.text_secondary;
+                                                    size: 14px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        // Scrollable Results Area
+                        ScrollView {
+                            vertical-stretch: 1;
+
+                            VerticalLayout {
+                                alignment: start;
+
+                                if root.local_search_query != "" && root.search_title_results.length == 0 && root.search_category_results.length == 0 && root.search_transcript_results.length == 0 && !root.is_searching_local: VerticalLayout {
+                                    padding: 40px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: "\{I18n.t("components.search.noResultsPrefix", "No results found for")} \"\{root.local_search_query}\"";
+                                        color: Theme.text_muted;
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+
+                                if root.local_search_query == "": VerticalLayout {
+                                    padding: 40px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("components.search.hint", "Type to search downloaded course titles, chapters, lectures, and subtitles.");
+                                        color: Theme.text_muted;
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                // Title Matches Section
+                                if root.search_title_results.length > 0: Rectangle {
+                                    height: 32px;
+                                    background: Theme.bg_card_secondary;
+
+                                    HorizontalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+
+                                        Text {
+                                            text: I18n.t("components.search.titleMatches", "TITLE MATCHES");
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            letter-spacing: 1px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                for res in root.search_title_results: Rectangle {
+                                    height: 62px;
+                                    background: touch_res_t.has-hover ? Theme.bg_card_hover : transparent;
+
+                                    touch_res_t := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show_search_modal = false;
+                                            root.open_offline_lesson(res.file_path, res.is_encrypted);
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        alignment: center;
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: res.lecture_title;
+                                            color: touch_res_t.has-hover ? Theme.accent : Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "\{res.course_title}  /  \{res.chapter_title}";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+
+                                // Course & Section Matches Section
+                                if root.search_category_results.length > 0: Rectangle {
+                                    height: 32px;
+                                    background: Theme.bg_card_secondary;
+
+                                    HorizontalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+
+                                        Text {
+                                            text: I18n.t("components.search.categoryMatches", "COURSE & SECTION MATCHES");
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            letter-spacing: 1px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                for res in root.search_category_results: Rectangle {
+                                    height: 62px;
+                                    background: touch_res_cat.has-hover ? Theme.bg_card_hover : transparent;
+
+                                    touch_res_cat := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show_search_modal = false;
+                                            root.open_offline_lesson(res.file_path, res.is_encrypted);
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        alignment: center;
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: res.lecture_title;
+                                            color: touch_res_cat.has-hover ? Theme.accent : Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "\{res.course_title}  /  \{res.chapter_title}";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+
+                                // Transcript Matches Section
+                                if root.search_transcript_results.length > 0: Rectangle {
+                                    height: 32px;
+                                    background: Theme.bg_card_secondary;
+
+                                    HorizontalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+
+                                        Text {
+                                            text: I18n.t("components.search.transcriptMatches", "TRANSCRIPT MATCHES");
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            letter-spacing: 1px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                for res in root.search_transcript_results: Rectangle {
+                                    background: touch_res_tr.has-hover ? Theme.bg_card_hover : transparent;
+
+                                    touch_res_tr := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show_search_modal = false;
+                                            root.open_offline_lesson(res.file_path, res.is_encrypted);
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        padding-top: 10px;
+                                        padding-bottom: 10px;
+                                        spacing: 4px;
+
+                                        Text {
+                                            text: res.lecture_title;
+                                            color: touch_res_tr.has-hover ? Theme.accent : Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "\{res.course_title}  /  \{res.chapter_title}";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+
+                                        if res.text_snippet != "": Rectangle {
+                                            background: Theme.bg_card_secondary;
+                                            border-radius: 8px;
+                                            border-width: 1px;
+                                            border-color: Theme.border_subtle;
+
+                                            VerticalLayout {
+                                                padding: 8px;
+
+                                                Text {
+                                                    text: "\"\{res.text_snippet}\"";
+                                                    color: Theme.text_secondary;
+                                                    font-size: 11px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        // Footer Bar
+                        Rectangle {
+                            height: 34px;
+                            background: Theme.bg_card_secondary;
+
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: I18n.t("components.search.customEngine", "Local Library & Transcript Search");
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: I18n.t("components.search.closeKey", "ESC to close");
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
                                 }
                             }
                         }
