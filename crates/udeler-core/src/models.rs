@@ -126,6 +126,7 @@ fn default_title() -> String {
 pub struct AssetSummary {
     pub asset_type: Option<String>,
     pub time_estimation: Option<u64>,
+    pub course_is_drmed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

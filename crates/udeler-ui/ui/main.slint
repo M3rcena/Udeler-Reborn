@@ -19,6 +19,7 @@ export struct CourseItem {
     thumb: image,
     url: string,
     selected: bool,
+    is_downloaded: bool,
 }
 
 export struct DownloadRow {
@@ -62,6 +63,7 @@ export struct CurriculumLecture {
     item_type: string, // "chapter", "lecture", "quiz", "practice"
     asset_type: string, // "Video", "Article", "Quiz"
     duration_text: string,
+    status: string, // "", "saved", "downloading", "drm", "error"
 }
 
 export struct LocaleOption {
@@ -104,6 +106,23 @@ export global Theme {
         : (root.preset == 3 ? #e11d4855
         : (root.preset == 4 ? #f59e0b55 : #b400ff55)));
 
+    out property <color> accent_hover: root.preset == 1 ? #1d4ed8
+        : (root.preset == 2 ? #059669
+        : (root.preset == 3 ? #be123c
+        : (root.preset == 4 ? #d97706 : #7e22ce)));
+
+    out property <color> btn_bg: root.preset == 1 ? #1d4ed8
+        : (root.preset == 2 ? #059669
+        : (root.preset == 3 ? #be123c
+        : (root.preset == 4 ? #d97706 : #7e22ce)));
+
+    out property <color> btn_bg_hover: root.preset == 1 ? #1e40af
+        : (root.preset == 2 ? #047857
+        : (root.preset == 3 ? #9f1239
+        : (root.preset == 4 ? #b45309 : #6b21a8)));
+
+    out property <brush> btn_top_light_border: @linear-gradient(180deg, #ffffff66 0%, #ffffff18 45%, #ffffff05 100%);
+
     // Dynamic vector emblem gradients with theme palette adaptation
     out property <brush> logo_gradient: root.preset == 1
         ? @linear-gradient(90deg, #00e5ff 0%, #2563eb 100%)
@@ -125,30 +144,13 @@ export global Theme {
         ? @linear-gradient(90deg, #fbbf24 0%, #ea580c 100%)
         : @linear-gradient(90deg, #2563eb 0%, #a855f7 100%))));
 
-    // Application background surfaces derived from active theme preset
-    out property <color> bg_app: root.is_dark
-        ? (root.preset == 1 ? #050914 : (root.preset == 2 ? #040d0a : (root.preset == 3 ? #0f0508 : (root.preset == 4 ? #0f0a04 : #07060e))))
-        : (root.preset == 1 ? #f0f7ff : (root.preset == 2 ? #f0fdf6 : (root.preset == 3 ? #fff1f2 : (root.preset == 4 ? #fffbeb : #faf5ff))));
-
-    out property <color> bg_sidebar: root.is_dark
-        ? (root.preset == 1 ? #080e1e : (root.preset == 2 ? #071510 : (root.preset == 3 ? #16080d : (root.preset == 4 ? #161006 : #0b0916))))
-        : #ffffff;
-
-    out property <color> bg_card: root.is_dark
-        ? (root.preset == 1 ? #0d162c : (root.preset == 2 ? #0b1f18 : (root.preset == 3 ? #210d14 : (root.preset == 4 ? #211709 : #120f24))))
-        : #ffffff;
-
-    out property <color> bg_card_hover: root.is_dark
-        ? (root.preset == 1 ? #13203d : (root.preset == 2 ? #102a21 : (root.preset == 3 ? #2d121c : (root.preset == 4 ? #2d200d : #191530))))
-        : #f8fafc;
-
-    out property <color> bg_card_secondary: root.is_dark
-        ? (root.preset == 1 ? #111c36 : (root.preset == 2 ? #0e261d : (root.preset == 3 ? #281018 : (root.preset == 4 ? #281c0b : #16132b))))
-        : #f1f5f9;
-
-    out property <color> bg_input: root.is_dark
-        ? (root.preset == 1 ? #070c18 : (root.preset == 2 ? #06110d : (root.preset == 3 ? #12060a : (root.preset == 4 ? #120d05 : #090812))))
-        : #ffffff;
+    // Neutral application background surfaces (theme preset accents buttons, text, and highlights)
+    out property <color> bg_app: root.is_dark ? #0b0c10 : #f8fafc;
+    out property <color> bg_sidebar: root.is_dark ? #111216 : #ffffff;
+    out property <color> bg_card: root.is_dark ? #16171c : #ffffff;
+    out property <color> bg_card_hover: root.is_dark ? #1e2027 : #f1f5f9;
+    out property <color> bg_card_secondary: root.is_dark ? #1c1e24 : #f1f5f9;
+    out property <color> bg_input: root.is_dark ? #0f1014 : #ffffff;
 
     out property <color> border_subtle: root.is_dark ? #ffffff18 : #e2e8f0;
     out property <color> border_hover: root.accent;
@@ -352,9 +354,9 @@ component PrimaryGradientButton {
         border-radius: 16px;
         background: !root.enabled
             ? (Theme.is_dark ? #ffffff12 : #cbd5e1)
-            : Theme.logo_gradient;
+            : (touch.has-hover ? Theme.btn_bg_hover : Theme.btn_bg);
         border-width: 1px;
-        border-color: #ffffff30;
+        border-color: root.enabled ? Theme.btn_top_light_border : #ffffff18;
         drop-shadow-blur: touch.has-hover && root.enabled ? 22px : 14px;
         drop-shadow-color: root.enabled ? Theme.accent_glow : transparent;
         drop-shadow-offset-y: 4px;
@@ -946,7 +948,7 @@ component CourseCard {
 
                 // Fallback placeholder while thumbnail loads
                 if root.course.thumb.width == 0: Rectangle {
-                    background: @linear-gradient(135deg, Theme.bg_card_secondary 0%, Theme.bg_card 100%);
+                    background: Theme.bg_card_secondary;
 
                     HorizontalLayout {
                         alignment: center;
@@ -1001,6 +1003,43 @@ component CourseCard {
                                 size: 15px;
                                 stroke_width: 2.6px;
                             }
+                        }
+                    }
+                }
+
+                // Top-Right Floating Downloaded Badge
+                if root.course.is_downloaded: Rectangle {
+                    x: parent.width - self.width - 12px;
+                    y: 12px;
+                    height: 26px;
+                    border-radius: 8px;
+                    background: #10b981dd;
+                    border-width: 1px;
+                    border-color: Theme.btn_top_light_border;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 9px;
+                        spacing: 5px;
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            SvgIcon {
+                                commands: "M5 13l4 4L19 7";
+                                stroke_color: #ffffff;
+                                size: 12px;
+                                stroke_width: 2.6px;
+                            }
+                        }
+
+                        Text {
+                            text: I18n.t("words.saved", "Saved");
+                            color: #ffffff;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
                         }
                     }
                 }
@@ -1070,7 +1109,9 @@ component CourseCard {
                         horizontal-stretch: 1;
                         height: 36px;
                         border-radius: 10px;
-                        background: touch_dl.has-hover ? Theme.logo_gradient : Theme.accent;
+                        background: touch_dl.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                        border-width: 1px;
+                        border-color: Theme.btn_top_light_border;
                         drop-shadow-blur: touch_dl.has-hover ? 12px : 0px;
                         drop-shadow-color: Theme.accent_glow;
 
@@ -2245,9 +2286,9 @@ export component MainWindow inherits Window {
                 if root.sidebar_collapsed: Rectangle {
                     height: 44px;
                     border-radius: 12px;
-                    background: touch_sidebar_sponsor_c.has-hover ? Theme.logo_gradient : Theme.bg_card_secondary;
+                    background: touch_sidebar_sponsor_c.has-hover ? Theme.accent : Theme.bg_card_secondary;
                     border-width: 1px;
-                    border-color: touch_sidebar_sponsor_c.has-hover ? Theme.accent : Theme.border_subtle;
+                    border-color: touch_sidebar_sponsor_c.has-hover ? Theme.btn_top_light_border : Theme.border_subtle;
                     drop-shadow-blur: touch_sidebar_sponsor_c.has-hover ? 14px : 0px;
                     drop-shadow-color: Theme.accent_glow;
                     animate border-color, drop-shadow-blur { duration: 150ms; }
@@ -2650,10 +2691,10 @@ export component MainWindow inherits Window {
                                 height: 44px;
                                 border-radius: 12px;
                                 background: root.selected_courses_count > 0
-                                    ? Theme.logo_gradient
+                                    ? (touch_dl_sel.has-hover ? Theme.btn_bg_hover : Theme.btn_bg)
                                     : Theme.bg_card_secondary;
                                 border-width: 1px;
-                                border-color: root.selected_courses_count > 0 ? #ffffff30 : Theme.border_subtle;
+                                border-color: root.selected_courses_count > 0 ? Theme.btn_top_light_border : Theme.border_subtle;
                                 drop-shadow-blur: root.selected_courses_count > 0 ? 14px : 0px;
                                 drop-shadow-color: Theme.accent_glow;
 
@@ -4317,7 +4358,9 @@ export component MainWindow inherits Window {
                                                     Rectangle {
                                                         height: 34px;
                                                         border-radius: 10px;
-                                                        background: touch_play_les.has-hover ? Theme.logo_gradient : Theme.accent;
+                                                        background: touch_play_les.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                                        border-width: 1px;
+                                                        border-color: Theme.btn_top_light_border;
 
                                                         touch_play_les := TouchArea {
                                                             mouse-cursor: pointer;
@@ -4462,9 +4505,9 @@ export component MainWindow inherits Window {
                             Rectangle {
                                 height: 42px;
                                 border-radius: 13px;
-                                background: Theme.logo_gradient;
+                                background: touch_save_top.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
                                 border-width: 1px;
-                                border-color: #ffffff30;
+                                border-color: Theme.btn_top_light_border;
                                 drop-shadow-blur: touch_save_top.has-hover ? 20px : 12px;
                                 drop-shadow-color: Theme.accent_glow;
                                 drop-shadow-offset-y: 4px;
@@ -5843,7 +5886,7 @@ export component MainWindow inherits Window {
                                     height: 42px;
                                     border-radius: 12px;
                                     background: root.update_available
-                                        ? Theme.logo_gradient
+                                        ? (touch_upd_card.has-hover ? Theme.btn_bg_hover : Theme.btn_bg)
                                         : (touch_upd_card.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
                                     border-width: 1px;
                                     border-color: root.update_available
@@ -6404,9 +6447,9 @@ export component MainWindow inherits Window {
                                 Rectangle {
                                     height: 40px;
                                     border-radius: 12px;
-                                    background: Theme.logo_gradient;
+                                    background: touch_sponsors.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
                                     border-width: 1px;
-                                    border-color: #ffffff30;
+                                    border-color: Theme.btn_top_light_border;
                                     drop-shadow-blur: touch_sponsors.has-hover ? 18px : 10px;
                                     drop-shadow-color: Theme.accent_glow;
 
@@ -6965,9 +7008,9 @@ export component MainWindow inherits Window {
                                 Rectangle {
                                     height: 40px;
                                     border-radius: 12px;
-                                    background: touch_dl_all.has-hover ? Theme.logo_gradient : Theme.accent;
+                                    background: touch_dl_all.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
                                     border-width: 1px;
-                                    border-color: #ffffff25;
+                                    border-color: Theme.btn_top_light_border;
                                     drop-shadow-blur: 12px;
                                     drop-shadow-color: Theme.accent_glow;
 
@@ -7201,10 +7244,25 @@ export component MainWindow inherits Window {
                                                         Rectangle {
                                                             height: 32px;
                                                             border-radius: 10px;
-                                                            background: touch_dl_item.has-hover ? Theme.accent : (Theme.is_dark ? #ffffff12 : #e2e8f0);
+                                                            background: item.status == "saved"
+                                                                ? #10b98122
+                                                                : (item.status == "drm"
+                                                                ? (Theme.is_dark ? #ffffff0c : #e2e8f0)
+                                                                : (item.status == "downloading"
+                                                                ? Theme.accent_glow
+                                                                : (item.status == "error"
+                                                                ? (touch_dl_item.has-hover ? #ef4444 : #ef444422)
+                                                                : (touch_dl_item.has-hover ? Theme.accent : (Theme.is_dark ? #ffffff12 : #e2e8f0)))));
+                                                            border-width: 1px;
+                                                            border-color: item.status == "saved"
+                                                                ? #10b98144
+                                                                : (item.status == "" && touch_dl_item.has-hover
+                                                                ? Theme.btn_top_light_border
+                                                                : Theme.border_subtle);
 
                                                             touch_dl_item := TouchArea {
-                                                                mouse-cursor: pointer;
+                                                                enabled: item.status == "" || item.status == "error";
+                                                                mouse-cursor: (item.status == "" || item.status == "error") ? pointer : default;
                                                                 clicked => {
                                                                     root.download_lecture_item(root.curriculum_course_id, item.id);
                                                                 }
@@ -7219,15 +7277,43 @@ export component MainWindow inherits Window {
                                                                     alignment: center;
 
                                                                     SvgIcon {
-                                                                        commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
-                                                                        stroke_color: touch_dl_item.has-hover ? #ffffff : Theme.text_secondary;
+                                                                        commands: item.status == "saved"
+                                                                            ? "M5 13l4 4L19 7"
+                                                                            : (item.status == "drm"
+                                                                            ? "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                                                                            : "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4");
+                                                                        stroke_color: item.status == "saved"
+                                                                            ? #10b981
+                                                                            : (item.status == "drm"
+                                                                            ? Theme.text_muted
+                                                                            : (item.status == "downloading"
+                                                                            ? Theme.accent
+                                                                            : (item.status == "error"
+                                                                            ? (touch_dl_item.has-hover ? #ffffff : #ef4444)
+                                                                            : (touch_dl_item.has-hover ? #ffffff : Theme.text_secondary))));
                                                                         size: 14px;
                                                                     }
                                                                 }
 
                                                                 Text {
-                                                                    text: I18n.t("views.courses.download", "Download");
-                                                                    color: touch_dl_item.has-hover ? #ffffff : Theme.text_secondary;
+                                                                    text: item.status == "saved"
+                                                                        ? I18n.t("words.saved", "Saved")
+                                                                        : (item.status == "drm"
+                                                                        ? I18n.t("words.drmProtected", "DRM Protected")
+                                                                        : (item.status == "downloading"
+                                                                        ? I18n.t("words.downloading", "Downloading...")
+                                                                        : (item.status == "error"
+                                                                        ? I18n.t("words.retry", "Retry")
+                                                                        : I18n.t("views.courses.download", "Download"))));
+                                                                    color: item.status == "saved"
+                                                                        ? #10b981
+                                                                        : (item.status == "drm"
+                                                                        ? Theme.text_muted
+                                                                        : (item.status == "downloading"
+                                                                        ? Theme.accent
+                                                                        : (item.status == "error"
+                                                                        ? (touch_dl_item.has-hover ? #ffffff : #ef4444)
+                                                                        : (touch_dl_item.has-hover ? #ffffff : Theme.text_secondary))));
                                                                     font-size: 12px;
                                                                     font-weight: 600;
                                                                     vertical-alignment: center;

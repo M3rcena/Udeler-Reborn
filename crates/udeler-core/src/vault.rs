@@ -98,6 +98,53 @@ impl Vault {
         String::from_utf8(decrypted_bytes).map_err(|e| format!("UTF-8 conversion error: {}", e))
     }
 
+    /// Generates a 4-byte per-file salt for binary chunk nonces.
+    pub fn random_file_salt() -> [u8; 4] {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let pid = std::process::id();
+        let mixed = (nanos as u32) ^ ((nanos >> 32) as u32) ^ pid;
+        mixed.to_le_bytes()
+    }
+
+    /// Encrypts a raw binary chunk using AES-256-GCM without hex/base64 overhead.
+    /// Returns `(nonce_12_bytes, ciphertext_with_tag)`.
+    pub fn encrypt_chunk(
+        &self,
+        plaintext: &[u8],
+        file_salt: [u8; 4],
+        chunk_index: u64,
+    ) -> Result<([u8; 12], Vec<u8>), String> {
+        let mut nonce_bytes = [0u8; 12];
+        nonce_bytes[..4].copy_from_slice(&file_salt);
+        nonce_bytes[4..].copy_from_slice(&chunk_index.to_le_bytes());
+
+        let nonce = Nonce::from_slice(&nonce_bytes);
+        let ciphertext = self
+            .cipher
+            .encrypt(nonce, plaintext)
+            .map_err(|e| format!("Encryption error: {}", e))?;
+
+        Ok((nonce_bytes, ciphertext))
+    }
+
+    /// Decrypts a raw binary chunk encrypted by `encrypt_chunk`.
+    pub fn decrypt_chunk(
+        &self,
+        nonce_bytes: &[u8; 12],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        let nonce = Nonce::from_slice(nonce_bytes);
+        self.cipher.decrypt(nonce, ciphertext).map_err(|e| {
+            format!(
+                "Decryption error (data may be corrupted or from another machine): {}",
+                e
+            )
+        })
+    }
+
     /// Returns standard storage path for Udeler configuration
     pub fn get_storage_path() -> PathBuf {
         if let Some(proj_dirs) = directories::ProjectDirs::from("com", "udeler", "Udeler-Reborn") {

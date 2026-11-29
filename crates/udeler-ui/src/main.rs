@@ -276,7 +276,51 @@ fn scan_offline_library_dir(root: &std::path::Path) -> (Vec<OfflineCourseItem>, 
     (items, total_files, total_bytes)
 }
 
-fn to_course_items(courses: &[UdemyCourse]) -> Vec<CourseItem> {
+fn scan_course_downloaded_lecture_ids(
+    course_dir: &std::path::Path,
+) -> std::collections::HashSet<u64> {
+    let mut ids = std::collections::HashSet::new();
+    let Ok(chapters) = std::fs::read_dir(course_dir) else {
+        return ids;
+    };
+    for ch in chapters.flatten() {
+        let ch_path = ch.path();
+        if !ch_path.is_dir() {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(&ch_path) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let name = file.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name.ends_with(".part") || name.ends_with(".tmp") {
+                continue;
+            }
+            // Skip standalone subtitle tracks so main lecture existence reflects the lesson itself.
+            let logical = name.strip_suffix(".udeler").unwrap_or(&name);
+            if logical.ends_with(".vtt") || logical.ends_with(".srt") {
+                continue;
+            }
+            if let Some(start) = name.rfind("[ID_") {
+                let rest = &name[start + 4..];
+                if let Some(end) = rest.find(']') {
+                    if let Ok(id) = rest[..end].parse::<u64>() {
+                        ids.insert(id);
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn course_has_downloaded_files(download_root: &std::path::Path, course_title: &str) -> bool {
+    let clean = udeler_downloader::downloader::sanitize_filename(course_title);
+    let course_dir = download_root.join(clean);
+    course_dir.is_dir() && !scan_course_downloaded_lecture_ids(&course_dir).is_empty()
+}
+
+fn to_course_items(courses: &[UdemyCourse], download_root: &std::path::Path) -> Vec<CourseItem> {
     courses
         .iter()
         .map(|c| CourseItem {
@@ -286,6 +330,7 @@ fn to_course_items(courses: &[UdemyCourse]) -> Vec<CourseItem> {
             thumb: slint::Image::default(),
             url: c.url.as_str().into(),
             selected: false,
+            is_downloaded: course_has_downloaded_files(download_root, &c.title),
         })
         .collect()
 }
@@ -613,6 +658,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Ok(courses) = client.fetch_subscribed_courses().await {
                             let count = courses.len();
                             s.all_courses = courses.clone();
+                            let dl_root = s.settings.resolve_effective_download_path();
                             let weak_c = weak_window.clone();
                             let courses_for_ui = courses.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -622,7 +668,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ui.set_library_status(
                                         format!("Loaded {} courses", count).into(),
                                     );
-                                    let course_items = to_course_items(&courses_for_ui);
+                                    let course_items = to_course_items(&courses_for_ui, &dl_root);
                                     ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                                 }
                             });
@@ -769,6 +815,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Ok(courses) = client.fetch_subscribed_courses().await {
                             let count = courses.len();
                             s.all_courses = courses.clone();
+                            let dl_root = s.settings.resolve_effective_download_path();
                             let weak_c = weak_window.clone();
                             let courses_for_ui = courses.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -778,7 +825,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ui.set_library_status(
                                         format!("Loaded {} courses", count).into(),
                                     );
-                                    let course_items = to_course_items(&courses_for_ui);
+                                    let course_items = to_course_items(&courses_for_ui, &dl_root);
                                     ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                                 }
                             });
@@ -918,6 +965,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Ok(courses) = client.fetch_subscribed_courses().await {
                             let count = courses.len();
                             s.all_courses = courses.clone();
+                            let dl_root = s.settings.resolve_effective_download_path();
                             let weak_c = weak_window.clone();
                             let courses_for_ui = courses.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -927,7 +975,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ui.set_library_status(
                                         format!("Loaded {} courses", count).into(),
                                     );
-                                    let course_items = to_course_items(&courses_for_ui);
+                                    let course_items = to_course_items(&courses_for_ui, &dl_root);
                                     ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                                 }
                             });
@@ -1038,6 +1086,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 let mut s = state.lock().await;
                                 s.all_courses = courses.clone();
                             }
+                            let dl_root = state.lock().await.settings.resolve_effective_download_path();
                             let weak_inner = weak_window.clone();
                             let courses_for_ui = courses.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -1047,7 +1096,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ui.set_library_status(
                                         format!("Loaded {} courses", count).into(),
                                     );
-                                    let course_items = to_course_items(&courses_for_ui);
+                                    let course_items = to_course_items(&courses_for_ui, &dl_root);
                                     ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                                 }
                             });
@@ -1079,7 +1128,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let state = state.clone();
             let weak_window = weak_window.clone();
             tokio::spawn(async move {
-                let all = state.lock().await.all_courses.clone();
+                let (all, dl_root) = {
+                    let s = state.lock().await;
+                    (
+                        s.all_courses.clone(),
+                        s.settings.resolve_effective_download_path(),
+                    )
+                };
                 let filtered: Vec<UdemyCourse> = if q.is_empty() {
                     all
                 } else {
@@ -1094,7 +1149,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(ui) = weak_inner.upgrade() {
                         ui.set_selected_courses_count(0);
                         ui.set_library_status(format!("Showing {} courses", count).into());
-                        let course_items = to_course_items(&filtered_clone);
+                        let course_items = to_course_items(&filtered_clone, &dl_root);
                         ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                     }
                 });
@@ -1279,12 +1334,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             tokio::spawn(async move {
-                let client_opt = {
+                let (client_opt, qm_opt, dl_root, course_title) = {
                     let s = state.lock().await;
-                    s.client.clone()
+                    let title = s
+                        .all_courses
+                        .iter()
+                        .find(|c| c.id == course_id as u64)
+                        .map(|c| c.title.clone())
+                        .unwrap_or_default();
+                    (
+                        s.client.clone(),
+                        s.queue_manager.clone(),
+                        s.settings.resolve_effective_download_path(),
+                        title,
+                    )
                 };
                 if let Some(client) = client_opt {
                     if let Ok(curriculum) = client.fetch_course_curriculum(course_id as u64).await {
+                        let course_dir = dl_root
+                            .join(udeler_downloader::downloader::sanitize_filename(&course_title));
+                        let downloaded_ids = tokio::task::spawn_blocking(move || {
+                            scan_course_downloaded_lecture_ids(&course_dir)
+                        })
+                        .await
+                        .unwrap_or_default();
+
+                        let mut queue_status_map: std::collections::HashMap<u64, &'static str> =
+                            std::collections::HashMap::new();
+                        if let Some(qm) = qm_opt {
+                            for snap in qm.get_snapshots().await {
+                                let st = match &snap.status {
+                                    QueueStatus::Pending
+                                    | QueueStatus::Downloading
+                                    | QueueStatus::Paused => "downloading",
+                                    QueueStatus::Completed => "saved",
+                                    QueueStatus::Failed(err) => {
+                                        if err.to_lowercase().contains("drm") {
+                                            "drm"
+                                        } else {
+                                            "error"
+                                        }
+                                    }
+                                    QueueStatus::Canceled => "",
+                                };
+                                if !st.is_empty() {
+                                    queue_status_map.insert(snap.lecture_id, st);
+                                }
+                            }
+                        }
+
                         let lectures: Vec<CurriculumLecture> = curriculum
                             .into_iter()
                             .map(|item| {
@@ -1303,6 +1401,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .and_then(|a| a.time_estimation)
                                     .map(|secs| format!("{}m", (secs + 59) / 60))
                                     .unwrap_or_default();
+                                let is_drmed = item
+                                    .asset
+                                    .as_ref()
+                                    .and_then(|a| a.course_is_drmed)
+                                    .unwrap_or(false);
+
+                                let status = if item_type == "chapter" {
+                                    ""
+                                } else if downloaded_ids.contains(&item.id) {
+                                    "saved"
+                                } else if is_drmed {
+                                    "drm"
+                                } else if let Some(&q_st) = queue_status_map.get(&item.id) {
+                                    q_st
+                                } else {
+                                    ""
+                                };
 
                                 CurriculumLecture {
                                     id: item.id as i32,
@@ -1311,6 +1426,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     item_type: item_type.into(),
                                     asset_type: asset_type.into(),
                                     duration_text: duration_text.into(),
+                                    status: status.into(),
                                 }
                             })
                             .collect();
@@ -2002,6 +2118,26 @@ fn spawn_queue_listener(
                 format!("{:.0} KB/s", total_bps / 1024.0)
             };
 
+            let mut lecture_status_map: std::collections::HashMap<i32, &'static str> =
+                std::collections::HashMap::new();
+            for s in &snapshots {
+                let st = match &s.status {
+                    QueueStatus::Pending | QueueStatus::Downloading | QueueStatus::Paused => {
+                        "downloading"
+                    }
+                    QueueStatus::Completed => "saved",
+                    QueueStatus::Failed(err) => {
+                        if err.to_lowercase().contains("drm") {
+                            "drm"
+                        } else {
+                            "error"
+                        }
+                    }
+                    QueueStatus::Canceled => "",
+                };
+                lecture_status_map.insert(s.lecture_id as i32, st);
+            }
+
             let rows: Vec<DownloadRow> = snapshots
                 .into_iter()
                 .map(|s| {
@@ -2074,6 +2210,24 @@ fn spawn_queue_listener(
                     ui.set_failed_downloads_count(failed_count);
                     ui.set_total_download_speed(total_speed_text.into());
                     ui.set_downloads(ModelRc::new(VecModel::from(rows)));
+
+                    if ui.get_show_curriculum_modal() && !lecture_status_map.is_empty() {
+                        let model = ui.get_curriculum_items();
+                        for i in 0..model.row_count() {
+                            if let Some(mut item) = model.row_data(i) {
+                                if item.item_type != "chapter" {
+                                    if let Some(&new_st) = lecture_status_map.get(&item.id) {
+                                        if item.status.as_str() != new_st
+                                            && item.status.as_str() != "saved"
+                                        {
+                                            item.status = new_st.into();
+                                            model.set_row_data(i, item);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             });
         }

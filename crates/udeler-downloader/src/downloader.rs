@@ -5,16 +5,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use thiserror::Error;
-use tokio::fs::{self, File, OpenOptions};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::fs::{self, OpenOptions};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::UnboundedSender;
 
 use udeler_core::api::UdemyClient;
 use udeler_core::models::{DownloadUrl, LectureDetailResponse};
 use udeler_core::vault::Vault;
 
-const VAULT_HEADER: &str = "UDELER_VAULT_V1\n";
-const VAULT_CHUNK_SIZE: usize = 256 * 1024; // 256 KB streaming chunks
+const VAULT_HEADER_V1: &str = "UDELER_VAULT_V1\n";
+const VAULT_HEADER_V2: &[u8] = b"UDELER_VAULT_V2\n";
+const VAULT_CHUNK_SIZE: usize = 1024 * 1024; // 1 MB streaming chunks
 const MAX_AUTO_RETRIES: u32 = 5;
 
 #[derive(Error, Debug)]
@@ -91,16 +92,6 @@ pub fn sanitize_filename(name: &str) -> String {
     sanitized.trim().to_string()
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
-
 fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
     let bytes = hex.as_bytes();
     if !bytes.len().is_multiple_of(2) {
@@ -121,82 +112,138 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Encrypts a file on disk into `<path>.udeler` using streaming chunks via `Vault`
-/// and deletes the plaintext original once atomically finalized.
-pub async fn encrypt_file_in_place(plain_path: &Path) -> Result<PathBuf, DownloadError> {
-    let enc_path = PathBuf::from(format!("{}.udeler", plain_path.display()));
-    let tmp_enc_path = PathBuf::from(format!("{}.udeler.tmp", plain_path.display()));
+/// Encrypts `src_path` into `enc_path` using the fast binary V2 streaming format
+/// on a blocking thread with large buffered I/O, then removes `src_path`.
+pub async fn encrypt_file_to_vault(src_path: &Path, enc_path: &Path) -> Result<PathBuf, DownloadError> {
+    let src_owned = src_path.to_path_buf();
+    let enc_owned = enc_path.to_path_buf();
 
-    let vault = Vault::new();
-    let mut src = File::open(plain_path).await?;
-    let mut dst = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&tmp_enc_path)
-        .await?;
+    tokio::task::spawn_blocking(move || -> Result<PathBuf, DownloadError> {
+        use std::io::{BufReader, BufWriter, Read, Write};
 
-    dst.write_all(VAULT_HEADER.as_bytes()).await?;
+        let tmp_enc_path = PathBuf::from(format!("{}.tmp", enc_owned.display()));
+        let vault = Vault::new();
+        let file_salt = Vault::random_file_salt();
 
-    let mut buf = vec![0u8; VAULT_CHUNK_SIZE];
-    loop {
-        let n = src.read(&mut buf).await?;
-        if n == 0 {
-            break;
+        let src_file = std::fs::File::open(&src_owned)?;
+        let mut reader = BufReader::with_capacity(VAULT_CHUNK_SIZE, src_file);
+
+        let dst_file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp_enc_path)?;
+        let mut writer = BufWriter::with_capacity(VAULT_CHUNK_SIZE, dst_file);
+
+        writer.write_all(VAULT_HEADER_V2)?;
+
+        let mut buf = vec![0u8; VAULT_CHUNK_SIZE];
+        let mut chunk_index: u64 = 0;
+
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            let (nonce, ciphertext) = vault
+                .encrypt_chunk(&buf[..n], file_salt, chunk_index)
+                .map_err(DownloadError::Vault)?;
+            chunk_index += 1;
+
+            let len_bytes = (ciphertext.len() as u32).to_le_bytes();
+            writer.write_all(&len_bytes)?;
+            writer.write_all(&nonce)?;
+            writer.write_all(&ciphertext)?;
         }
-        let hex_chunk = hex_encode(&buf[..n]);
-        let encrypted_line = vault.encrypt(&hex_chunk).map_err(DownloadError::Vault)?;
-        dst.write_all(encrypted_line.as_bytes()).await?;
-        dst.write_all(b"\n").await?;
-    }
 
-    dst.flush().await?;
-    dst.sync_all().await?;
-    drop(dst);
-    drop(src);
+        writer.flush()?;
+        drop(writer);
+        drop(reader);
 
-    fs::rename(&tmp_enc_path, &enc_path).await?;
-    let _ = fs::remove_file(plain_path).await;
-    Ok(enc_path)
+        std::fs::rename(&tmp_enc_path, &enc_owned)?;
+        let _ = std::fs::remove_file(&src_owned);
+        Ok(enc_owned)
+    })
+    .await
+    .map_err(|e| DownloadError::Vault(format!("Vault task failed: {}", e)))?
 }
 
-/// Decrypts a `.udeler` vault file back to `dest_path`.
+/// Encrypts a file on disk into `<path>.udeler` and deletes the plaintext original.
+pub async fn encrypt_file_in_place(plain_path: &Path) -> Result<PathBuf, DownloadError> {
+    let enc_path = PathBuf::from(format!("{}.udeler", plain_path.display()));
+    encrypt_file_to_vault(plain_path, &enc_path).await
+}
+
+/// Decrypts a `.udeler` vault file (supporting both V2 binary and legacy V1 text formats)
+/// back to `dest_path`.
 pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(), DownloadError> {
-    let vault = Vault::new();
-    let src = File::open(enc_path).await?;
-    let mut reader = BufReader::new(src);
-    let mut header = String::new();
-    reader.read_line(&mut header).await?;
-    if header != VAULT_HEADER {
-        return Err(DownloadError::Vault("Invalid vault file header".into()));
-    }
+    let enc_owned = enc_path.to_path_buf();
+    let dest_owned = dest_path.to_path_buf();
 
-    let mut dst = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(dest_path)
-        .await?;
+    tokio::task::spawn_blocking(move || -> Result<(), DownloadError> {
+        use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 
-    let mut line = String::new();
-    loop {
-        line.clear();
-        let n = reader.read_line(&mut line).await?;
-        if n == 0 {
-            break;
+        let vault = Vault::new();
+        let src_file = std::fs::File::open(&enc_owned)?;
+        let mut reader = BufReader::with_capacity(VAULT_CHUNK_SIZE, src_file);
+
+        let mut header_buf = [0u8; 16];
+        reader.read_exact(&mut header_buf)?;
+
+        let dst_file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&dest_owned)?;
+        let mut writer = BufWriter::with_capacity(VAULT_CHUNK_SIZE, dst_file);
+
+        if &header_buf == VAULT_HEADER_V2 {
+            let mut len_buf = [0u8; 4];
+            let mut nonce_buf = [0u8; 12];
+            let mut ct_buf = Vec::new();
+
+            loop {
+                match reader.read_exact(&mut len_buf) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    Err(e) => return Err(DownloadError::Io(e)),
+                }
+
+                let ct_len = u32::from_le_bytes(len_buf) as usize;
+                reader.read_exact(&mut nonce_buf)?;
+                ct_buf.resize(ct_len, 0);
+                reader.read_exact(&mut ct_buf)?;
+
+                let plain = vault
+                    .decrypt_chunk(&nonce_buf, &ct_buf)
+                    .map_err(DownloadError::Vault)?;
+                writer.write_all(&plain)?;
+            }
+        } else if header_buf == VAULT_HEADER_V1.as_bytes() {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                let n = reader.read_line(&mut line)?;
+                if n == 0 {
+                    break;
+                }
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let decrypted_hex = vault.decrypt(trimmed).map_err(DownloadError::Vault)?;
+                let raw_bytes = hex_decode(&decrypted_hex).map_err(DownloadError::Vault)?;
+                writer.write_all(&raw_bytes)?;
+            }
+        } else {
+            return Err(DownloadError::Vault("Invalid vault file header".into()));
         }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let decrypted_hex = vault.decrypt(trimmed).map_err(DownloadError::Vault)?;
-        let raw_bytes = hex_decode(&decrypted_hex).map_err(DownloadError::Vault)?;
-        dst.write_all(&raw_bytes).await?;
-    }
 
-    dst.flush().await?;
-    dst.sync_all().await?;
-    Ok(())
+        writer.flush()?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| DownloadError::Vault(format!("Vault task failed: {}", e)))?
 }
 
 pub struct Downloader {
@@ -660,16 +707,17 @@ impl Downloader {
             return Err(err);
         }
 
-        // Move verified file from staging to final destination (fallback to copy+remove across filesystems)
-        if fs::rename(&temp_file_path, &final_file_path).await.is_err() {
-            fs::copy(&temp_file_path, &final_file_path).await?;
-            let _ = fs::remove_file(&temp_file_path).await;
-        }
-
-        // Encrypt on disk when Vault Mode is enabled
-        let output_path = self
-            .finalize_with_optional_vault(final_file_path, req.vault_mode)
-            .await?;
+        // Encrypt directly from staging to final .udeler path when Vault Mode is enabled,
+        // avoiding an intermediate rename/copy of the plaintext file.
+        let output_path = if req.vault_mode {
+            encrypt_file_to_vault(&temp_file_path, &final_vault_path).await?
+        } else {
+            if fs::rename(&temp_file_path, &final_file_path).await.is_err() {
+                fs::copy(&temp_file_path, &final_file_path).await?;
+                let _ = fs::remove_file(&temp_file_path).await;
+            }
+            final_file_path
+        };
 
         if let Some(tx) = &progress_tx {
             let _ = tx.send(DownloadProgressEvent::Completed {
