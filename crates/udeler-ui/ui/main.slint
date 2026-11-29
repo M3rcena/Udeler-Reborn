@@ -125,7 +125,7 @@ export global Theme {
         ? @linear-gradient(90deg, #fbbf24 0%, #ea580c 100%)
         : @linear-gradient(90deg, #2563eb 0%, #a855f7 100%))));
 
-    // Application background surface gradients derived from active theme preset
+    // Application background surfaces derived from active theme preset
     out property <color> bg_app: root.is_dark
         ? (root.preset == 1 ? #050914 : (root.preset == 2 ? #040d0a : (root.preset == 3 ? #0f0508 : (root.preset == 4 ? #0f0a04 : #07060e))))
         : (root.preset == 1 ? #f0f7ff : (root.preset == 2 ? #f0fdf6 : (root.preset == 3 ? #fff1f2 : (root.preset == 4 ? #fffbeb : #faf5ff))));
@@ -1241,25 +1241,6 @@ export component MainWindow inherits Window {
     callback delete_offline_file(string);
     callback delete_all_offline_files();
 
-    // Ambient background gradient illumination
-    Rectangle {
-        x: -140px;
-        y: -140px;
-        width: 620px;
-        height: 620px;
-        border-radius: 310px;
-        background: @radial-gradient(circle, Theme.accent_glow 0%, transparent 70%);
-    }
-
-    Rectangle {
-        x: parent.width - 460px;
-        y: parent.height - 460px;
-        width: 620px;
-        height: 620px;
-        border-radius: 310px;
-        background: @radial-gradient(circle, Theme.accent_glow 0%, transparent 70%);
-    }
-
     // Authentication View (Profile Selection & Sign-In)
     if !root.is_logged_in: VerticalLayout {
         width: 100%;
@@ -2186,25 +2167,6 @@ export component MainWindow inherits Window {
                     clip: true;
                     animate background, border-color, drop-shadow-blur { duration: 160ms; }
 
-                    // Top theme-gradient accent strip
-                    Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        width: 100%;
-                        height: 3px;
-                        background: Theme.logo_gradient;
-                    }
-
-                    // Soft corner theme glow
-                    Rectangle {
-                        x: parent.width - 70px;
-                        y: -30px;
-                        width: 110px;
-                        height: 110px;
-                        border-radius: 55px;
-                        background: @radial-gradient(circle, Theme.accent_glow 0%, transparent 72%);
-                    }
-
                     touch_sidebar_sponsor := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.open_external_url("https://github.com/sponsors/M3rcena"); }
@@ -2865,10 +2827,10 @@ export component MainWindow inherits Window {
             if root.active_tab == 1: VerticalLayout {
                 padding: 28px;
                 spacing: 18px;
-                alignment: start;
 
                 // Header Row: Title and View Switcher
                 HorizontalLayout {
+                    vertical-stretch: 0;
                     alignment: space-between;
 
                     VerticalLayout {
@@ -2997,7 +2959,6 @@ export component MainWindow inherits Window {
                 if root.downloads_subtab == 0: VerticalLayout {
                     vertical-stretch: 1;
                     spacing: 14px;
-                    alignment: start;
 
                     // Row 1: 4-Column Telemetry Strip
                     HorizontalLayout {
@@ -3663,7 +3624,6 @@ export component MainWindow inherits Window {
                 if root.downloads_subtab == 1: VerticalLayout {
                     vertical-stretch: 1;
                     spacing: 16px;
-                    alignment: start;
 
                     // Library Health & Storage Summary Bar
                     Rectangle {
@@ -3833,10 +3793,10 @@ export component MainWindow inherits Window {
                         VerticalLayout {
                             padding: 22px;
                             spacing: 14px;
-                            alignment: start;
 
                             // Breadcrumb Row: Library > Course > Chapter
                             HorizontalLayout {
+                                vertical-stretch: 0;
                                 alignment: space-between;
                                 spacing: 12px;
 
@@ -5687,12 +5647,10 @@ export component MainWindow inherits Window {
 
             // About and Credits View
             if root.active_tab == 3: VerticalLayout {
-                width: 100%;
-                height: 100%;
                 padding: 26px;
                 spacing: 20px;
 
-                // TOP HERO BANNER (Centered, with integrated Tech Stack pills)
+                // TOP HERO BANNER
                 Rectangle {
                     vertical-stretch: 0;
                     background: Theme.bg_card;
@@ -5703,25 +5661,6 @@ export component MainWindow inherits Window {
                     drop-shadow-color: Theme.card_shadow_color;
                     drop-shadow-offset-y: 5px;
                     clip: true;
-
-                    // Top theme-gradient bar
-                    Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        width: 100%;
-                        height: 3px;
-                        background: Theme.logo_gradient;
-                    }
-
-                    // Soft top-center ambient glow
-                    Rectangle {
-                        x: (parent.width - 360px) / 2;
-                        y: -150px;
-                        width: 360px;
-                        height: 260px;
-                        border-radius: 180px;
-                        background: @radial-gradient(circle, Theme.accent_glow 0%, transparent 72%);
-                    }
 
                     VerticalLayout {
                         padding: 24px;
@@ -5814,39 +5753,17 @@ export component MainWindow inherits Window {
                     vertical-stretch: 0;
                     spacing: 20px;
 
-                    // LEFT CARD: Version & Updates (Cleanly Centered, No Extra Rings)
+                    // LEFT CARD: Version & Updates
                     Rectangle {
                         horizontal-stretch: 1;
                         background: Theme.bg_card;
                         border-radius: 22px;
                         border-width: 1px;
-                        border-color: root.update_available ? #f59e0b55 : Theme.border_subtle;
+                        border-color: Theme.border_subtle;
                         drop-shadow-blur: 14px;
                         drop-shadow-color: Theme.card_shadow_color;
                         drop-shadow-offset-y: 4px;
                         clip: true;
-
-                        // Subtle ambient corner glows
-                        Rectangle {
-                            x: -60px;
-                            y: -60px;
-                            width: 240px;
-                            height: 240px;
-                            border-radius: 120px;
-                            background: root.update_available
-                                ? @radial-gradient(circle, #f59e0b28 0%, transparent 70%)
-                                : @radial-gradient(circle, Theme.accent_glow 0%, transparent 70%);
-                        }
-
-                        Rectangle {
-                            x: parent.width - 160px;
-                            y: parent.height - 160px;
-                            width: 220px;
-                            height: 220px;
-                            border-radius: 110px;
-                            background: @radial-gradient(circle, Theme.accent_glow 0%, transparent 72%);
-                            opacity: 0.45;
-                        }
 
                         VerticalLayout {
                             padding: 28px;
@@ -5861,9 +5778,9 @@ export component MainWindow inherits Window {
                                     width: 72px;
                                     height: 72px;
                                     border-radius: 36px;
-                                    background: root.update_available ? #f59e0b22 : #22c55e22;
+                                    background: root.update_available ? #f59e0b1a : #22c55e1a;
                                     border-width: 1.5px;
-                                    border-color: root.update_available ? #fbbf2477 : #22c55e77;
+                                    border-color: root.update_available ? #fbbf2466 : #22c55e66;
 
                                     HorizontalLayout {
                                         alignment: center;
@@ -6325,41 +6242,13 @@ export component MainWindow inherits Window {
                     border-radius: 22px;
                     border-width: 1px;
                     border-color: touch_sponsors.has-hover ? Theme.accent : Theme.border_subtle;
-                    drop-shadow-blur: touch_sponsors.has-hover ? 24px : 14px;
-                    drop-shadow-color: touch_sponsors.has-hover ? Theme.accent_glow : Theme.card_shadow_color;
+                    drop-shadow-blur: 14px;
+                    drop-shadow-color: Theme.card_shadow_color;
                     drop-shadow-offset-y: 4px;
                     clip: true;
-                    animate border-color, drop-shadow-blur { duration: 180ms; }
+                    animate border-color { duration: 180ms; }
 
-                    // Top theme-gradient accent bar
-                    Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        width: 100%;
-                        height: 3px;
-                        background: Theme.logo_gradient;
-                    }
-
-                    // Soft ambient glows
-                    Rectangle {
-                        x: -60px;
-                        y: -50px;
-                        width: 240px;
-                        height: 240px;
-                        border-radius: 120px;
-                        background: @radial-gradient(circle, Theme.accent_glow 0%, transparent 70%);
-                    }
-
-                    Rectangle {
-                        x: parent.width - 220px;
-                        y: -50px;
-                        width: 260px;
-                        height: 260px;
-                        border-radius: 130px;
-                        background: @radial-gradient(circle, Theme.accent_glow 0%, transparent 72%);
-                    }
-
-                    // Decorative particle dots
+                    // Subtle decorative particle dots
                     Path {
                         x: parent.width * 0.42;
                         y: 8px;
@@ -6368,7 +6257,7 @@ export component MainWindow inherits Window {
                         viewbox-width: 240;
                         viewbox-height: 104;
                         fill: Theme.logo_gradient;
-                        opacity: 0.24;
+                        opacity: 0.2;
                         commands: "M 20 22 A 3 3 0 1 0 20 28 A 3 3 0 1 0 20 22 Z " +
                             "M 72 14 A 2 2 0 1 0 72 18 A 2 2 0 1 0 72 14 Z " +
                             "M 126 34 A 3.5 3.5 0 1 0 126 41 A 3.5 3.5 0 1 0 126 34 Z " +
@@ -6384,7 +6273,7 @@ export component MainWindow inherits Window {
                         x: parent.width - 155px;
                         y: -24px;
                         size: 168px;
-                        opacity: 0.13;
+                        opacity: 0.1;
                     }
 
                     // Foreground Content
@@ -6407,8 +6296,6 @@ export component MainWindow inherits Window {
                                     height: 50px;
                                     border-radius: 15px;
                                     background: Theme.logo_gradient;
-                                    drop-shadow-blur: 16px;
-                                    drop-shadow-color: Theme.accent_glow;
 
                                     HorizontalLayout {
                                         alignment: center;
