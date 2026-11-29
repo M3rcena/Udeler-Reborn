@@ -1287,19 +1287,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Ok(curriculum) = client.fetch_course_curriculum(course_id as u64).await {
                         let lectures: Vec<CurriculumLecture> = curriculum
                             .into_iter()
-                            .filter(|item| item._class != "chapter")
                             .map(|item| {
                                 let item_type = item._class;
-                                let asset_type = item
-                                    .asset
-                                    .as_ref()
-                                    .and_then(|a| a.asset_type.clone())
-                                    .unwrap_or_else(|| "Video".into());
+                                let asset_type = if item_type == "chapter" {
+                                    String::new()
+                                } else {
+                                    item.asset
+                                        .as_ref()
+                                        .and_then(|a| a.asset_type.clone())
+                                        .unwrap_or_else(|| "Video".into())
+                                };
                                 let duration_text = item
                                     .asset
                                     .as_ref()
                                     .and_then(|a| a.time_estimation)
-                                    .map(|secs| format!("{}m", secs.div_ceil(60)))
+                                    .map(|secs| format!("{}m", (secs + 59) / 60))
                                     .unwrap_or_default();
 
                                 CurriculumLecture {

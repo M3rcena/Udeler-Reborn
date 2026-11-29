@@ -288,7 +288,8 @@ impl UdemyClient {
             });
         }
 
-        items.sort_by_key(|item| item.sort_order);
+        // Sort descending by sort_order to preserve Udemy's top-to-bottom chapter and lecture order.
+        items.sort_by_key(|item| std::cmp::Reverse(item.sort_order));
         Ok(items)
     }
 
