@@ -400,10 +400,205 @@ struct AppState {
     all_courses: Vec<UdemyCourse>,
 }
 
+#[derive(Clone, Debug)]
+struct GithubReleaseInfo {
+    tag_name: String,
+    name: String,
+    body: String,
+    html_url: String,
+    download_asset_url: Option<String>,
+}
+
+fn parse_semver(s: &str) -> Vec<u32> {
+    s.trim_start_matches('v')
+        .split(['.', '-'])
+        .filter_map(|p| p.parse::<u32>().ok())
+        .collect()
+}
+
+fn cleanup_old_binary() {
+    if let Ok(exe) = std::env::current_exe() {
+        let old_path = exe.with_extension("old");
+        if old_path.exists() {
+            let _ = std::fs::remove_file(&old_path);
+        }
+        let old_exe_path = PathBuf::from(format!("{}.old", exe.display()));
+        if old_exe_path.exists() {
+            let _ = std::fs::remove_file(&old_exe_path);
+        }
+    }
+}
+
+fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String)> {
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    for asset in assets {
+        let Some(name) = asset.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(url) = asset
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
+        candidates.push((name.to_string(), url.to_string()));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        // Prefer AppImage or standalone linux binary for self-replacement
+        if let Some(found) = candidates.iter().find(|(n, _)| {
+            let l = n.to_lowercase();
+            l.ends_with(".appimage") || (l.contains("linux") && !l.ends_with(".deb") && !l.ends_with(".rpm") && !l.ends_with(".blockmap") && !l.ends_with(".yml") && !l.ends_with(".tar.gz") && !l.ends_with(".zip"))
+        }) {
+            return Some(found.clone());
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(found) = candidates.iter().find(|(n, _)| {
+            let l = n.to_lowercase();
+            l.ends_with(".exe") && !l.contains("setup") && !l.contains("installer")
+        }) {
+            return Some(found.clone());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(found) = candidates.iter().find(|(n, _)| {
+            let l = n.to_lowercase();
+            l.contains("macos") && !l.ends_with(".dmg") && !l.ends_with(".zip") && !l.ends_with(".tar.gz") && !l.ends_with(".blockmap")
+        }) {
+            return Some(found.clone());
+        }
+    }
+
+    None
+}
+
+async fn fetch_latest_github_release() -> Result<GithubReleaseInfo, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Udeler-Reborn")
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .get("https://api.github.com/repos/M3rcena/Udeler-Reborn/releases/latest")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let tag_name = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let name = json
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&tag_name)
+        .to_string();
+    let body = json
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let html_url = json
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let download_asset_url = json
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| select_platform_asset(arr))
+        .map(|(_, u)| u);
+
+    Ok(GithubReleaseInfo {
+        tag_name,
+        name,
+        body,
+        html_url,
+        download_asset_url,
+    })
+}
+
+async fn download_and_apply_self_update<F>(
+    url: &str,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: Fn(f32) + Send + Sync,
+{
+    use tokio::io::AsyncWriteExt;
+
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let parent_dir = current_exe
+        .parent()
+        .ok_or_else(|| "Cannot resolve executable directory".to_string())?;
+    let tmp_path = parent_dir.join(".udeler_update_tmp");
+    let old_path = PathBuf::from(format!("{}.old", current_exe.display()));
+
+    let client = reqwest::Client::builder()
+        .user_agent("Udeler-Reborn")
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Download failed: HTTP {}", resp.status()));
+    }
+
+    let total_bytes = resp.content_length().unwrap_or(0);
+    let mut downloaded: u64 = 0;
+    let mut file = tokio::fs::File::create(&tmp_path)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        downloaded += chunk.len() as u64;
+
+        if total_bytes > 0 {
+            on_progress((downloaded as f32) / (total_bytes as f32));
+        }
+    }
+
+    file.flush().await.map_err(|e| e.to_string())?;
+    drop(file);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(&tmp_path, perms).map_err(|e| e.to_string())?;
+    }
+
+    let _ = std::fs::remove_file(&old_path);
+    std::fs::rename(&current_exe, &old_path).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&tmp_path, &current_exe) {
+        let _ = std::fs::rename(&old_path, &current_exe);
+        return Err(e.to_string());
+    }
+
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
     info!("Starting Udeler Reborn v4 (Pure Rust)...");
+    cleanup_old_binary();
 
     let vault = Arc::new(Vault::new());
     let mut settings = AppSettings::load();
@@ -441,8 +636,139 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let current_version = env!("CARGO_PKG_VERSION");
+
+    // Discord-style startup updater splash window
+    let startup_release: Arc<TokioMutex<Option<GithubReleaseInfo>>> =
+        Arc::new(TokioMutex::new(None));
+    let startup_update_available = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let splash = SplashWindow::new()?;
+        splash.global::<Theme>().set_is_dark(settings.dark_mode);
+        splash
+            .global::<Theme>()
+            .set_preset(settings.theme_preset as i32);
+        splash.set_version_text(format!("v{}", current_version).into());
+        splash.set_status_text("Checking for updates...".into());
+
+        let splash_weak = splash.as_weak();
+        let rel_slot = startup_release.clone();
+        let upd_flag = startup_update_available.clone();
+
+        tokio::spawn(async move {
+            if let Ok(rel) = fetch_latest_github_release().await {
+                let fetched_v = parse_semver(&rel.tag_name);
+                let current_v = parse_semver(current_version);
+                let has_newer = !fetched_v.is_empty() && fetched_v > current_v;
+
+                *rel_slot.lock().await = Some(rel.clone());
+
+                if has_newer {
+                    if let Some(asset_url) = &rel.download_asset_url {
+                        let w = splash_weak.clone();
+                        let tag = rel.tag_name.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(s) = w.upgrade() {
+                                s.set_show_progress(true);
+                                s.set_status_text(
+                                    format!("Downloading update {}...", tag).into(),
+                                );
+                            }
+                        });
+
+                        let splash_prog = splash_weak.clone();
+                        if download_and_apply_self_update(asset_url, move |pct| {
+                            let w = splash_prog.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(s) = w.upgrade() {
+                                    s.set_progress(pct);
+                                }
+                            });
+                        })
+                        .await
+                        .is_ok()
+                        {
+                            let w2 = splash_weak.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(s) = w2.upgrade() {
+                                    s.set_progress(1.0);
+                                    s.set_status_text("Restarting Udeler Reborn...".into());
+                                }
+                            });
+                            tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = std::process::Command::new(exe).spawn();
+                            }
+                            std::process::exit(0);
+                        }
+                    }
+
+                    upd_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+
+            let w = splash_weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(s) = w.upgrade() {
+                    s.set_status_text("Starting Udeler Reborn...".into());
+                }
+            });
+            tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(s) = splash_weak.upgrade() {
+                    let _ = s.hide();
+                }
+            });
+        });
+
+        splash.run()?;
+    }
+
     let limiter = BandwidthLimiter::new(settings.speed_limit_kb);
     let app_window = MainWindow::new()?;
+
+    // Check if the app was just updated (or if a manual update is pending) to show What's New
+    {
+        let rel_opt = startup_release.lock().await.clone();
+        let update_pending = startup_update_available.load(std::sync::atomic::Ordering::Relaxed);
+        let prev_ver = settings.last_seen_version.clone();
+
+        if prev_ver.as_deref() != Some(current_version) {
+            settings.last_seen_version = Some(current_version.to_string());
+            let _ = settings.save();
+
+            if prev_ver.is_some() {
+                app_window.set_whats_new_version(current_version.into());
+                if let Some(rel) = &rel_opt {
+                    app_window.set_whats_new_title(
+                        if rel.name.trim().is_empty() {
+                            "What's New".into()
+                        } else {
+                            rel.name.clone().into()
+                        },
+                    );
+                    app_window.set_whats_new_body(rel.body.clone().into());
+                    app_window.set_whats_new_url(rel.html_url.clone().into());
+                }
+                app_window.set_show_whats_new_modal(true);
+            }
+        } else if update_pending {
+            if let Some(rel) = rel_opt {
+                app_window.set_update_available(true);
+                app_window.set_update_status_text(
+                    format!("Udeler Reborn {} is available!", rel.tag_name).into(),
+                );
+                app_window.set_update_release_url(rel.html_url.clone().into());
+                app_window.set_whats_new_version(rel.tag_name.trim_start_matches('v').into());
+                app_window.set_whats_new_title(
+                    format!("Update Available ({})", rel.tag_name).into(),
+                );
+                app_window.set_whats_new_body(rel.body.into());
+                app_window.set_whats_new_url(rel.html_url.into());
+                app_window.set_show_whats_new_modal(true);
+            }
+        }
+    }
 
     // Always start maximized
     app_window.window().set_maximized(true);
@@ -1996,76 +2322,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Release update check handler
     {
         let weak_window = app_window.as_weak();
+        let rel_cache = startup_release.clone();
         app_window.on_check_for_updates(move || {
             let weak_window = weak_window.clone();
+            let rel_cache = rel_cache.clone();
             if let Some(ui) = weak_window.upgrade() {
                 ui.set_is_checking_updates(true);
                 ui.set_update_status_text("Checking GitHub for updates...".into());
             }
 
             tokio::spawn(async move {
-                let client = reqwest::Client::builder()
-                    .user_agent("Udeler-Reborn")
-                    .timeout(std::time::Duration::from_secs(8))
-                    .build()
-                    .unwrap_or_default();
-
-                let res = client
-                    .get("https://api.github.com/repos/M3rcena/Udeler-Reborn/releases/latest")
-                    .send()
-                    .await;
-
-                let (status_text, is_available, release_url) = match res {
-                    Ok(resp) => {
-                        if let Ok(json) = resp.json::<serde_json::Value>().await {
-                            let tag = json.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
-                            let html_url =
-                                json.get("html_url").and_then(|v| v.as_str()).unwrap_or("");
-                            let parse_ver = |s: &str| -> Vec<u32> {
-                                s.trim_start_matches('v')
-                                    .split('.')
-                                    .filter_map(|p| p.parse::<u32>().ok())
-                                    .collect()
-                            };
-                            let current = "v4.0.0";
-                            let fetched_v = parse_ver(tag);
-                            let current_v = parse_ver(current);
+                let current_version = env!("CARGO_PKG_VERSION");
+                let (status_text, is_available, release_url) =
+                    match fetch_latest_github_release().await {
+                        Ok(rel) => {
+                            let fetched_v = parse_semver(&rel.tag_name);
+                            let current_v = parse_semver(current_version);
+                            let tag = rel.tag_name.clone();
+                            let html_url = rel.html_url.clone();
+                            *rel_cache.lock().await = Some(rel);
 
                             if !fetched_v.is_empty() && fetched_v > current_v {
-                                (
-                                    format!("Udeler Reborn {} is available!", tag),
-                                    true,
-                                    html_url.to_string(),
-                                )
+                                (format!("Udeler Reborn {} is available!", tag), true, html_url)
                             } else if !fetched_v.is_empty() && current_v > fetched_v {
                                 (
                                     format!(
-                                        "Running pre-release {} (latest public: {}).",
-                                        current, tag
+                                        "Running pre-release v{} (latest public: {}).",
+                                        current_version, tag
                                     ),
                                     false,
-                                    html_url.to_string(),
+                                    html_url,
                                 )
                             } else {
                                 (
                                     format!(
-                                        "Udeler Reborn {} is the latest version available.",
-                                        current
+                                        "Udeler Reborn v{} is the latest version available.",
+                                        current_version
                                     ),
                                     false,
-                                    html_url.to_string(),
+                                    html_url,
                                 )
                             }
-                        } else {
-                            (
-                                "Could not parse release information.".to_string(),
-                                false,
-                                String::new(),
-                            )
                         }
-                    }
-                    Err(e) => (format!("Update check failed: {}", e), false, String::new()),
-                };
+                        Err(e) => (format!("Update check failed: {}", e), false, String::new()),
+                    };
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak_window.upgrade() {
@@ -2075,6 +2375,91 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ui.set_update_release_url(release_url.into());
                     }
                 });
+            });
+        });
+    }
+
+    // Install available update handler (self-updates binary and restarts, or opens release page)
+    {
+        let weak_window = app_window.as_weak();
+        let rel_cache = startup_release.clone();
+        app_window.on_install_update(move || {
+            let weak_window = weak_window.clone();
+            let rel_cache = rel_cache.clone();
+
+            tokio::spawn(async move {
+                let rel_opt = match rel_cache.lock().await.clone() {
+                    Some(r) => Some(r),
+                    None => fetch_latest_github_release().await.ok(),
+                };
+
+                let Some(rel) = rel_opt else {
+                    return;
+                };
+
+                if let Some(asset_url) = rel.download_asset_url.clone() {
+                    let w_start = weak_window.clone();
+                    let tag = rel.tag_name.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = w_start.upgrade() {
+                            ui.set_is_checking_updates(true);
+                            ui.set_update_status_text(
+                                format!("Downloading update {}...", tag).into(),
+                            );
+                        }
+                    });
+
+                    let w_prog = weak_window.clone();
+                    let tag_prog = rel.tag_name.clone();
+                    match download_and_apply_self_update(&asset_url, move |pct| {
+                        let w = w_prog.clone();
+                        let t = tag_prog.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w.upgrade() {
+                                ui.set_update_status_text(
+                                    format!("Downloading update {} ({:.0}%)...", t, pct * 100.0)
+                                        .into(),
+                                );
+                            }
+                        });
+                    })
+                    .await
+                    {
+                        Ok(()) => {
+                            let w_done = weak_window.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = w_done.upgrade() {
+                                    ui.set_update_status_text(
+                                        "Restarting Udeler Reborn...".into(),
+                                    );
+                                }
+                            });
+                            tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = std::process::Command::new(exe).spawn();
+                            }
+                            std::process::exit(0);
+                        }
+                        Err(err) => {
+                            let w_err = weak_window.clone();
+                            let url = rel.html_url.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = w_err.upgrade() {
+                                    ui.set_is_checking_updates(false);
+                                    ui.set_update_status_text(
+                                        format!("Auto-update failed ({}). Opening release page...", err)
+                                            .into(),
+                                    );
+                                }
+                            });
+                            if !url.is_empty() {
+                                let _ = open::that(&url);
+                            }
+                        }
+                    }
+                } else if !rel.html_url.is_empty() {
+                    let _ = open::that(&rel.html_url);
+                }
             });
         });
     }

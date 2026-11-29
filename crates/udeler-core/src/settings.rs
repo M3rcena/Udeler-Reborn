@@ -88,6 +88,8 @@ pub struct AppSettings {
     pub profiles: Vec<SavedProfile>,
     #[serde(default)]
     pub active_profile_id: Option<String>,
+    #[serde(default)]
+    pub last_seen_version: Option<String>,
 }
 
 fn default_schedule_start() -> String {
@@ -124,6 +126,7 @@ impl Default for AppSettings {
             theme_preset: 0,
             profiles: Vec::new(),
             active_profile_id: None,
+            last_seen_version: None,
         }
     }
 }

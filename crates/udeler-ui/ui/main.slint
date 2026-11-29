@@ -1241,6 +1241,13 @@ export component MainWindow inherits Window {
     in-out property <bool> update_available: false;
     in-out property <string> update_release_url: "";
 
+    // Post-Update What's New Modal
+    in-out property <bool> show_whats_new_modal: false;
+    in-out property <string> whats_new_version: "4.0.0";
+    in-out property <string> whats_new_title: "What's New";
+    in-out property <string> whats_new_body: "";
+    in-out property <string> whats_new_url: "";
+
     // Callbacks to Rust
     callback select_theme_preset(int);
     callback select_language(string);
@@ -1271,6 +1278,7 @@ export component MainWindow inherits Window {
     callback confirm_discard_settings();
     callback cancel_discard_settings();
     callback check_for_updates();
+    callback install_update();
     callback open_external_url(string);
     callback scan_offline_library();
     callback open_download_root();
@@ -5900,8 +5908,8 @@ export component MainWindow inherits Window {
                                         enabled: !root.is_checking_updates;
                                         mouse-cursor: root.is_checking_updates ? default : pointer;
                                         clicked => {
-                                            if root.update_available && root.update_release_url != "" {
-                                                root.open_external_url(root.update_release_url);
+                                            if root.update_available {
+                                                root.install_update();
                                             } else {
                                                 root.check_for_updates();
                                             }
@@ -7601,6 +7609,324 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Post-Update What's New Modal
+    if root.show_whats_new_modal: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000099;
+
+        TouchArea {
+            clicked => { root.show_whats_new_modal = false; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 580px;
+                    height: 500px;
+                    background: Theme.bg_card;
+                    border-radius: 24px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 32px;
+                    drop-shadow-color: #000000aa;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 18px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                spacing: 12px;
+                                alignment: start;
+
+                                Rectangle {
+                                    width: 42px;
+                                    height: 42px;
+                                    border-radius: 12px;
+                                    background: Theme.btn_bg;
+                                    border-width: 1px;
+                                    border-color: Theme.btn_top_light_border;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SvgIcon {
+                                                commands: "M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z";
+                                                stroke_color: #ffffff;
+                                                size: 20px;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+
+                                        Text {
+                                            text: root.whats_new_title;
+                                            color: Theme.text_primary;
+                                            font-size: 18px;
+                                            font-weight: 800;
+                                            vertical-alignment: center;
+                                        }
+
+                                        Rectangle {
+                                            height: 22px;
+                                            border-radius: 6px;
+                                            background: Theme.accent_glow;
+
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+
+                                                Text {
+                                                    text: "v" + root.whats_new_version;
+                                                    color: Theme.accent;
+                                                    font-size: 11px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: I18n.t("modals.whatsNew.subtitle", "Udeler Reborn has been updated to the latest release.");
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 10px;
+                                background: touch_wn_close.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+
+                                touch_wn_close := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show_whats_new_modal = false; }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        SvgIcon {
+                                            commands: "M6 18L18 6M6 6l12 12";
+                                            stroke_color: Theme.text_secondary;
+                                            size: 16px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.bg_card_secondary;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+
+                            ScrollView {
+                                width: 100%;
+                                height: 100%;
+
+                                VerticalLayout {
+                                    padding: 16px;
+
+                                    Text {
+                                        text: root.whats_new_body != "" ? root.whats_new_body : "Bug fixes, performance improvements, and stability updates.";
+                                        color: Theme.text_secondary;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 12px;
+
+                            if root.whats_new_url != "": Rectangle {
+                                height: 40px;
+                                border-radius: 11px;
+                                background: touch_wn_gh.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_wn_gh := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open_external_url(root.whats_new_url); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("modals.whatsNew.viewRelease", "View Release Notes");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 40px;
+                                border-radius: 11px;
+                                background: touch_wn_ok.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                border-width: 1px;
+                                border-color: Theme.btn_top_light_border;
+
+                                touch_wn_ok := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show_whats_new_modal = false; }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 22px;
+                                    padding-right: 22px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("components.pathAlert.gotIt", "Got it");
+                                        color: #ffffff;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Discord-Style Startup Updater Splash Window
+export component SplashWindow inherits Window {
+    title: "Udeler Reborn";
+    width: 340px;
+    height: 380px;
+    no-frame: true;
+    background: transparent;
+
+    in-out property <string> status_text: "Checking for updates...";
+    in-out property <string> version_text: "v4.0.0";
+    in-out property <float> progress: 0.0;
+    in-out property <bool> show_progress: false;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg_card;
+        border-radius: 24px;
+        border-width: 1px;
+        border-color: Theme.btn_top_light_border;
+
+        VerticalLayout {
+            padding: 32px;
+            alignment: center;
+            spacing: 20px;
+
+            HorizontalLayout {
+                alignment: center;
+                BrandMark {
+                    size: 76px;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+
+                    Text {
+                        text: "UDELER";
+                        color: Theme.text_primary;
+                        font-size: 20px;
+                        font-weight: 900;
+                        letter-spacing: 1.5px;
+                    }
+
+                    Text {
+                        text: "REBORN";
+                        color: Theme.accent;
+                        font-size: 20px;
+                        font-weight: 900;
+                        letter-spacing: 1.5px;
+                    }
+                }
+
+                Text {
+                    text: root.version_text;
+                    color: Theme.text_muted;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 10px;
+                alignment: center;
+
+                if root.show_progress: Rectangle {
+                    width: 100%;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.bg_card_secondary;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width * Math.max(0.0, Math.min(1.0, root.progress));
+                        height: 100%;
+                        border-radius: 3px;
+                        background: Theme.accent;
+                    }
+                }
+
+                Text {
+                    text: root.status_text;
+                    color: Theme.text_secondary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
         }
