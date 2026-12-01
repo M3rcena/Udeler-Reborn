@@ -33,7 +33,7 @@ jobs:
 
       - name: Package Windows Debug Exe
         shell: bash
-        run: npx electron-builder --win --publish never
+        run: npx electron-builder --win nsis portable --x64 --publish never
 
       - name: Upload Windows Debug Exe
         uses: actions/upload-artifact@v4
