@@ -1,6 +1,7 @@
 import * as crypto from 'crypto'
 import { BrowserWindow, net } from 'electron'
 import * as fs from 'fs'
+import * as http from 'http'
 import type { ClientRequest, IncomingMessage } from 'http'
 import * as https from 'https'
 import * as path from 'path'
@@ -11,6 +12,7 @@ import { addReclaimedBytes, checkBlobExists, insertBlob, recordLectureLink } fro
 import { store } from './database/store'
 import { ThrottleStream } from './network/throttle'
 import { encryptAndWriteFileSync, getVaultKey, VaultEncryptStream } from './security/vault'
+import { getHeaders } from './udemy'
 
 const activeStreams = new Map<
   number,
@@ -24,8 +26,10 @@ const sanitizeName = (name: string): string => {
 
 const DownloadUrlSchema = z
   .object({
-    file: z.string(),
-    label: z.string().optional().nullable()
+    file: z.string().optional().nullable(),
+    src: z.string().optional().nullable(),
+    label: z.string().optional().nullable(),
+    type: z.string().optional().nullable()
   })
   .loose()
 
@@ -54,6 +58,16 @@ const UdemyAssetResponseSchema = z
           .loose()
           .optional()
           .nullable(),
+        stream_urls: z
+          .object({
+            Video: z.array(DownloadUrlSchema).optional().nullable(),
+            File: z.array(DownloadUrlSchema).optional().nullable(),
+            'E-Book': z.array(DownloadUrlSchema).optional().nullable()
+          })
+          .loose()
+          .optional()
+          .nullable(),
+        media_sources: z.array(DownloadUrlSchema).optional().nullable(),
         captions: z.array(CaptionSchema).optional().nullable()
       })
       .loose()
@@ -80,6 +94,92 @@ const UdemyAssetResponseSchema = z
   .loose()
 
 type UdemyAssetResponse = z.infer<typeof UdemyAssetResponseSchema>
+
+function requestJson<T>(
+  targetUrl: string,
+  headers: Record<string, string>,
+  redirectCount = 0
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > 5) return reject(new Error('Too many redirects'))
+    const urlObj = new URL(targetUrl)
+    const client = urlObj.protocol === 'http:' ? http : https
+    const req = client.get(
+      targetUrl,
+      {
+        headers,
+        agent: false
+      },
+      (res) => {
+        if (
+          res.statusCode &&
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location
+        ) {
+          const redirectUrl = new URL(res.headers.location, targetUrl).href
+          return requestJson<T>(redirectUrl, headers, redirectCount + 1).then(resolve, reject)
+        }
+        if (res.statusCode && (res.statusCode < 200 || res.statusCode >= 300)) {
+          return reject(new Error(`HTTP status: ${res.statusCode}`))
+        }
+        let data = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk) => {
+          data += chunk
+        })
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(data))
+          } catch (e) {
+            reject(e)
+          }
+        })
+      }
+    )
+    req.on('error', reject)
+  })
+}
+
+function requestText(
+  targetUrl: string,
+  headers: Record<string, string> = {},
+  redirectCount = 0
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > 5) return reject(new Error('Too many redirects'))
+    const urlObj = new URL(targetUrl)
+    const client = urlObj.protocol === 'http:' ? http : https
+    const req = client.get(
+      targetUrl,
+      {
+        headers,
+        agent: false
+      },
+      (res) => {
+        if (
+          res.statusCode &&
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location
+        ) {
+          const redirectUrl = new URL(res.headers.location, targetUrl).href
+          return requestText(redirectUrl, headers, redirectCount + 1).then(resolve, reject)
+        }
+        if (res.statusCode && (res.statusCode < 200 || res.statusCode >= 300)) {
+          return reject(new Error(`HTTP status: ${res.statusCode}`))
+        }
+        let data = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk) => {
+          data += chunk
+        })
+        res.on('end', () => resolve(data))
+      }
+    )
+    req.on('error', reject)
+  })
+}
 
 function downloadExtraFile(url: string, destPath: string): Promise<void> {
   return new Promise((resolve): void => {
@@ -116,6 +216,77 @@ function downloadExtraFile(url: string, destPath: string): Promise<void> {
   })
 }
 
+async function fetchLectureAsset(
+  req: DownloadRequest,
+  baseUrl: string,
+  headers: Record<string, string>
+): Promise<unknown> {
+  const primaryUrl = `${baseUrl}/api-2.0/users/me/subscribed-courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
+  const fallbackLectureUrl = `${baseUrl}/api-2.0/courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
+
+  // 1. Try net.fetch on primary URL
+  try {
+    const res = await net.fetch(primaryUrl, { method: 'GET', headers })
+    if (res.ok) {
+      return await res.json()
+    }
+    console.warn(`Primary lecture endpoint returned ${res.status} for lecture ${req.lectureId}`)
+    if (res.status === 403 || res.status === 404) {
+      // 2. Try fallback lecture URL (supported for subscription and standard courses)
+      const fbRes = await net.fetch(fallbackLectureUrl, { method: 'GET', headers })
+      if (fbRes.ok) {
+        return await fbRes.json()
+      }
+      console.warn(
+        `Fallback lecture endpoint returned ${fbRes.status} for lecture ${req.lectureId}`
+      )
+    }
+  } catch (netErr) {
+    console.warn(`net.fetch failed for lecture ${req.lectureId}:`, netErr)
+  }
+
+  // 3. Fallback to subscriber-curriculum-items query (covers all enrollment types, including subscription/Personal Plan)
+  try {
+    const curriculumUrl = `${baseUrl}/api-2.0/courses/${req.courseId}/subscriber-curriculum-items/?curriculum_types=lecture&page_size=200&fields[lecture]=title,object_index,asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
+    let nextUrl: string | null = curriculumUrl
+    while (nextUrl) {
+      const curRes = await net.fetch(nextUrl, { method: 'GET', headers })
+      if (!curRes.ok) break
+      const curData = (await curRes.json()) as {
+        results?: Array<{ id?: number; asset?: unknown; supplementary_assets?: unknown }>
+        next?: string | null
+      }
+      if (Array.isArray(curData.results)) {
+        const matching = curData.results.find((item) => item.id === req.lectureId)
+        if (matching && matching.asset) {
+          return {
+            asset: matching.asset,
+            supplementary_assets: matching.supplementary_assets || []
+          }
+        }
+      }
+      if (typeof curData.next === 'string' && curData.next.trim()) {
+        try {
+          nextUrl = new URL(curData.next, baseUrl).href
+        } catch {
+          nextUrl = null
+        }
+      } else {
+        nextUrl = null
+      }
+    }
+  } catch (curErr) {
+    console.warn(`Curriculum fallback search failed for lecture ${req.lectureId}:`, curErr)
+  }
+
+  // 4. Fallback to Node requestJson in case net.fetch had network issues
+  try {
+    return await requestJson<unknown>(primaryUrl, headers)
+  } catch {
+    return await requestJson<unknown>(fallbackLectureUrl, headers)
+  }
+}
+
 export async function processDownload(req: DownloadRequest): Promise<string> {
   logDiagnostic('INFO', 'processDownload started', {
     lectureId: req.lectureId,
@@ -149,11 +320,13 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
     fs.mkdirSync(targetDir, { recursive: true })
   }
 
+  const baseUrl = req.subdomain ? `https://${req.subdomain}.udemy.com` : 'https://www.udemy.com'
+
   if (req.type === 'Quiz') {
     const filePath = path.join(targetDir, `${cleanLecture}.html`)
     const htmlShortcut = `
       <html>
-        <head><meta http-equiv="refresh" content="0; url=https://www.udemy.com/course/${req.courseId}/learn/quiz/${req.lectureId}" /></head>
+        <head><meta http-equiv="refresh" content="0; url=${baseUrl}/course/${req.courseId}/learn/quiz/${req.lectureId}" /></head>
         <body>Redirecting to Udemy Quiz...</body>
       </html>
     `
@@ -166,36 +339,40 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
     return filePath
   }
 
-  const apiUrl = `https://www.udemy.com/api-2.0/users/me/subscribed-courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,external_url,body,filename,captions`
+  const apiHeaders = getHeaders(req.token, baseUrl)
 
-  let response: Response | null = null
+  let rawData: unknown = null
   let attempt = 0
   const maxAttempts = req.autoRetry ? 5 : 1
 
   while (attempt < maxAttempts) {
     if (canceledDownloads.has(req.lectureId)) return 'USER_CANCELED'
 
-    response = await net.fetch(apiUrl, {
-      headers: { Authorization: `Bearer ${req.token}` }
-    })
-
-    if (response.ok) break
-
-    if (response.status === 429 || response.status >= 500) {
+    try {
+      rawData = await fetchLectureAsset(req, baseUrl, apiHeaders)
+      if (rawData) break
+      throw new Error('Lecture details empty')
+    } catch (err: unknown) {
       attempt++
-      if (attempt >= maxAttempts)
-        throw new Error(`API failed after ${maxAttempts} retries: ${response.status}`)
+      const errMsg = err instanceof Error ? err.message : String(err)
+      console.warn(
+        `Lecture details fetch attempt ${attempt} failed for ${req.lectureId}: ${errMsg}`
+      )
+
+      if (attempt >= maxAttempts) {
+        throw new Error(`Failed to fetch lecture details after ${maxAttempts} attempts: ${errMsg}`)
+      }
 
       await new Promise<void>((resolve): void => {
         setTimeout(resolve, attempt * 2000)
       })
-      continue
     }
-
-    throw new Error(`Failed to fetch lecture details: ${response.status}`)
   }
 
-  const rawData = await response!.json()
+  if (!rawData) {
+    throw new Error('Failed to fetch lecture details: empty response')
+  }
+
   let data: UdemyAssetResponse
 
   try {
@@ -224,18 +401,29 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
           continue
         }
 
-        const capRes = await net.fetch(subtitleUrl)
-        if (capRes.ok) {
-          const capText = await capRes.text()
-          if (isVaultMode && vaultKey) {
-            encryptAndWriteFileSync(
-              path.join(targetDir, `${cleanLecture}_${localeName}.vtt`),
-              capText,
-              vaultKey
-            )
+        let capText: string
+        try {
+          const capRes = await net.fetch(subtitleUrl)
+          if (capRes.ok) {
+            capText = await capRes.text()
           } else {
-            fs.writeFileSync(path.join(targetDir, `${cleanLecture}_${localeName}.vtt`), capText)
+            throw new Error(`Subtitle HTTP status: ${capRes.status}`)
           }
+        } catch {
+          capText = await requestText(subtitleUrl, {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+          })
+        }
+
+        if (isVaultMode && vaultKey) {
+          encryptAndWriteFileSync(
+            path.join(targetDir, `${cleanLecture}_${localeName}.vtt`),
+            capText,
+            vaultKey
+          )
+        } else {
+          fs.writeFileSync(path.join(targetDir, `${cleanLecture}_${localeName}.vtt`), capText)
         }
       } catch (err) {
         console.warn(`Failed to download subtitle: ${cap.locale || cap.title}`, err)
@@ -246,9 +434,11 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
   if (!req.skipAttachments && data.supplementary_assets && data.supplementary_assets.length > 0) {
     for (const supp of data.supplementary_assets) {
       if (canceledDownloads.has(req.lectureId)) return 'USER_CANCELED'
-      const fileUrl = supp.download_urls?.File?.[0]?.file
+      const fileEntry = supp.download_urls?.File?.[0]
+      const fileUrl = fileEntry?.file || fileEntry?.src
       if (fileUrl && supp.filename) {
-        await downloadExtraFile(fileUrl, path.join(targetDir, supp.filename))
+        const safeSuppFilename = sanitizeName(supp.filename)
+        await downloadExtraFile(fileUrl, path.join(targetDir, safeSuppFilename))
       }
     }
   }
@@ -286,24 +476,33 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
   let downloadUrl = ''
   let fileExtension = '.mp4'
 
-  if (asset.download_urls) {
-    const videoUrls = asset.download_urls.Video
-    if (videoUrls && videoUrls.length > 0) {
-      const sortedVideos = [...videoUrls].sort(
-        (a, b) => parseInt(b.label || '0') - parseInt(a.label || '0')
-      )
+  const videoUrls = [
+    ...(asset.download_urls?.Video || []),
+    ...(asset.stream_urls?.Video || []),
+    ...(asset.media_sources || [])
+  ].filter((v) => Boolean(v.file || v.src))
 
-      if (req.videoQuality === 'Highest' || req.videoQuality === 'Auto') {
-        downloadUrl = sortedVideos[0].file
-      } else if (req.videoQuality === 'Lowest') {
-        downloadUrl = sortedVideos[sortedVideos.length - 1].file
-      } else {
-        const exactMatch = sortedVideos.find((v) => v.label === req.videoQuality)
-        downloadUrl = exactMatch ? exactMatch.file : sortedVideos[0].file
-      }
+  if (videoUrls.length > 0) {
+    const sortedVideos = [...videoUrls].sort(
+      (a, b) => parseInt(b.label || '0') - parseInt(a.label || '0')
+    )
+
+    let selectedVideo: (typeof videoUrls)[0] | undefined
+    if (req.videoQuality === 'Highest' || req.videoQuality === 'Auto') {
+      selectedVideo = sortedVideos[0]
+    } else if (req.videoQuality === 'Lowest') {
+      selectedVideo = sortedVideos[sortedVideos.length - 1]
     } else {
-      const otherUrls = asset.download_urls.File || asset.download_urls['E-Book']
-      if (otherUrls && otherUrls.length > 0) downloadUrl = otherUrls[0].file
+      const exactMatch = sortedVideos.find((v) => v.label === req.videoQuality)
+      selectedVideo = exactMatch || sortedVideos[0]
+    }
+    if (selectedVideo) {
+      downloadUrl = (selectedVideo.file || selectedVideo.src)!
+    }
+  } else if (asset.download_urls?.File || asset.download_urls?.['E-Book']) {
+    const other = asset.download_urls.File || asset.download_urls['E-Book']
+    if (other && other.length > 0) {
+      downloadUrl = (other[0].file || other[0].src)!
     }
   } else if (asset.external_url) {
     downloadUrl = asset.external_url

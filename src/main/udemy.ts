@@ -1,223 +1,328 @@
 import { net } from 'electron'
 import { z } from 'zod'
-import { Course, CurriculumItem } from '../preload/types/ipc-types'
 import { logDiagnostic } from './index'
 
-const CourseSchema = z
+export function sanitizeToken(token: string): string {
+  if (!token) return ''
+  let cleaned = token.trim()
+  cleaned = cleaned.replace(/^["']|["']$/g, '').trim()
+  cleaned = cleaned.replace(/^Bearer\s+/i, '').trim()
+  cleaned = cleaned.replace(/^access_token\s*=\s*/i, '').trim()
+  cleaned = cleaned.split(';')[0].trim()
+  cleaned = cleaned.replace(/[^\x20-\x7E]/g, '').trim()
+  return cleaned
+}
+
+const RawCourseSchema = z
   .object({
-    id: z.number(),
-    title: z.string(),
-    url: z.string().optional().default(''),
-    image_480x270: z.string().optional().default(''),
-    image_240x135: z.string().optional().default(''),
-    _class: z.string().optional()
+    id: z.coerce.number(),
+    title: z.string().optional().nullable(),
+    published_title: z.string().optional().nullable(),
+    url: z.string().optional().nullable(),
+    image_480x270: z.string().optional().nullable(),
+    image_240x135: z.string().optional().nullable(),
+    image_125_H: z.string().optional().nullable(),
+    course: z
+      .object({
+        id: z.coerce.number().optional().nullable(),
+        title: z.string().optional().nullable(),
+        published_title: z.string().optional().nullable(),
+        url: z.string().optional().nullable(),
+        image_480x270: z.string().optional().nullable(),
+        image_240x135: z.string().optional().nullable(),
+        image_125_H: z.string().optional().nullable()
+      })
+      .loose()
+      .optional()
+      .nullable()
   })
   .loose()
 
-const UdemyCourseResponseSchema = z
-  .object({
-    count: z.number().optional().default(0),
-    next: z.string().nullable().optional(),
-    previous: z.string().nullable().optional(),
-    results: z.array(CourseSchema).optional().default([])
-  })
-  .loose()
+export const UdemyCourseSchema = RawCourseSchema.transform((item) => {
+  const inner = item.course && typeof item.course === 'object' ? item.course : null
+  const id = inner?.id ?? item.id
+  const title =
+    inner?.title || inner?.published_title || item.title || item.published_title || `Course ${id}`
+  let url = inner?.url || item.url || `/course/${id}/`
+  if (!url.startsWith('http') && !url.startsWith('/')) {
+    url = `/${url}`
+  }
+  const image_480x270 =
+    inner?.image_480x270 ||
+    inner?.image_240x135 ||
+    inner?.image_125_H ||
+    item.image_480x270 ||
+    item.image_240x135 ||
+    item.image_125_H ||
+    null
 
-const CurriculumItemSchema = z
+  return {
+    id,
+    title,
+    url,
+    image_480x270
+  }
+})
+
+export type UdemyCourse = z.infer<typeof UdemyCourseSchema>
+
+export const CurriculumItemSchema = z
   .object({
-    _class: z.enum(['chapter', 'lecture', 'quiz', 'practice']),
-    id: z.number(),
-    title: z.string(),
+    _class: z.string(),
+    id: z.coerce.number(),
+    title: z.string().default('Untitled Lecture'),
+    object_index: z.coerce.number().optional().nullable(),
+    sort_order: z.coerce.number(),
+    is_free: z.boolean().optional().nullable(),
     asset: z
       .object({
-        asset_type: z.string(),
-        time_estimation: z.number().optional()
+        asset_type: z.string().optional().nullable(),
+        time_estimation: z.coerce.number().optional().nullable()
       })
       .loose()
       .optional()
   })
   .loose()
 
-const UdemyCurriculumResponseSchema = z
-  .object({
-    results: z.array(CurriculumItemSchema).optional()
-  })
-  .loose()
+export type CurriculumItem = z.infer<typeof CurriculumItemSchema>
 
-interface UserContextResponse {
-  header?: {
-    isLoggedIn?: boolean
-    user?: {
-      enableLabsInPersonalPlan?: boolean
-      consumer_subscription_active?: boolean
-    }
+export const getHeaders = (token: string, baseUrl: string): Record<string, string> => {
+  const cleanToken = sanitizeToken(token)
+  return {
+    Authorization: `Bearer ${cleanToken}`,
+    Cookie: `access_token=${cleanToken}`,
+    Accept: 'application/json, text/plain, */*',
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    Origin: baseUrl,
+    Referer: `${baseUrl}/`,
+    'Accept-Language': 'en-US,en;q=0.9'
   }
 }
 
-async function requestUdemy(url: string, token: string, baseDomain: string): Promise<Response> {
-  return await net.fetch(url, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'x-udemy-authorization': `Bearer ${token}`,
-      Cookie: `access_token=${token};`,
-      Accept: 'application/json, text/plain, */*',
-      Origin: baseDomain,
-      Referer: `${baseDomain}/home/my-courses/learning/`,
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
-    }
-  })
-}
-
-export async function validateTokenAndCheckSubscription(
+export async function fetchSubscribedCourses(
   token: string,
   subdomain?: string
-): Promise<{ isValid: boolean; isSubscriber: boolean }> {
-  const baseDomain =
-    subdomain && subdomain.trim() !== ''
-      ? `https://${subdomain.trim()}.udemy.com`
-      : 'https://www.udemy.com'
-
-  const profileUrl = `${baseDomain}/api-2.0/contexts/me/?header=True`
-
-  try {
-    const res = await requestUdemy(profileUrl, token, baseDomain)
-    if (!res.ok) return { isValid: false, isSubscriber: false }
-
-    const data = (await res.json()) as UserContextResponse
-    const isLoggedIn = data?.header?.isLoggedIn ?? false
-    const isSubscriber = Boolean(
-      data?.header?.user?.enableLabsInPersonalPlan ||
-      data?.header?.user?.consumer_subscription_active
-    )
-
-    return { isValid: isLoggedIn, isSubscriber }
-  } catch (err) {
-    logDiagnostic('ERROR', 'Profile validation failed', { error: String(err) })
-    return { isValid: false, isSubscriber: false }
-  }
-}
-
-export async function fetchSubscribedCourses(token: string, subdomain?: string): Promise<Course[]> {
+): Promise<UdemyCourse[]> {
   if (!token) {
     logDiagnostic('ERROR', 'fetchSubscribedCourses aborted: No token provided')
     throw new Error('No authentication token found.')
   }
 
-  const baseDomain =
-    subdomain && subdomain.trim() !== ''
-      ? `https://${subdomain.trim()}.udemy.com`
-      : 'https://www.udemy.com'
+  try {
+    const baseUrl = subdomain ? `https://${subdomain}.udemy.com` : 'https://www.udemy.com'
+    const headers = getHeaders(token, baseUrl)
 
-  const { isSubscriber } = await validateTokenAndCheckSubscription(token, subdomain)
-  logDiagnostic('INFO', 'Starting course retrieval', {
-    baseDomain,
-    isBusiness: !!subdomain,
-    isSubscriber
-  })
+    logDiagnostic('INFO', 'Starting course retrieval', {
+      baseUrl,
+      isBusiness: !!subdomain
+    })
 
-  const standardUrl = `${baseDomain}/api-2.0/users/me/subscribed-courses/?page_size=30&ordering=-last_accessed&fields[course]=@min,title,url,image_480x270,image_240x135`
-  const subscriptionUrl = `${baseDomain}/api-2.0/users/me/subscription-course-enrollments/?page_size=30&ordering=-last_accessed&fields[course]=@min,title,url,image_480x270,image_240x135`
+    // Helper function to recursively fetch all pages securely
+    const fetchAllPages = async (url: string): Promise<UdemyCourse[]> => {
+      const courses: UdemyCourse[] = []
+      let nextUrl: string | null | undefined = url
 
-  const targetUrls = isSubscriber ? [standardUrl, subscriptionUrl] : [standardUrl]
-  const courseMap = new Map<number, Course>()
+      while (nextUrl) {
+        logDiagnostic('NETWORK', 'Fetching courses page', { url: nextUrl })
+        let res: Response
+        try {
+          res = await net.fetch(nextUrl, { method: 'GET', headers })
+        } catch (fetchErr) {
+          logDiagnostic('ERROR', 'Network connection failed during course fetch', {
+            url: nextUrl,
+            error: fetchErr instanceof Error ? fetchErr.message : String(fetchErr)
+          })
+          console.error(`Udemy API network fetch failed for ${nextUrl}:`, fetchErr)
+          break
+        }
 
-  for (const initialUrl of targetUrls) {
-    let nextUrl: string | null = initialUrl
+        if (!res.ok) {
+          logDiagnostic('WARN', `Endpoint returned status ${res.status}`, {
+            url: nextUrl,
+            statusText: res.statusText
+          })
+          console.error(
+            `Udemy API request to ${nextUrl} returned status ${res.status}: ${res.statusText}`
+          )
+          break
+        }
 
-    while (nextUrl) {
-      logDiagnostic('NETWORK', 'Fetching courses page', { url: nextUrl })
-      let response: Response
+        let rawData: Record<string, unknown>
+        try {
+          rawData = (await res.json()) as Record<string, unknown>
+        } catch (jsonErr) {
+          logDiagnostic('ERROR', 'Failed to parse courses JSON response', {
+            url: nextUrl,
+            error: jsonErr instanceof Error ? jsonErr.message : String(jsonErr)
+          })
+          console.error(`Udemy API failed to parse JSON response from ${nextUrl}:`, jsonErr)
+          break
+        }
 
-      try {
-        response = await requestUdemy(nextUrl, token, baseDomain)
-      } catch (netErr: unknown) {
-        logDiagnostic('ERROR', 'Network connection failed during course fetch', {
-          error: netErr instanceof Error ? netErr.message : String(netErr)
-        })
-        break
-      }
+        if (!rawData || typeof rawData !== 'object') break
 
-      if (!response.ok) {
-        logDiagnostic('WARN', `Endpoint returned status ${response.status}`, { url: nextUrl })
-        break
-      }
-
-      const rawJson: unknown = await response.json()
-      const parsed = UdemyCourseResponseSchema.safeParse(rawJson)
-
-      if (parsed.success && parsed.data.results) {
-        for (const item of parsed.data.results) {
-          if (!courseMap.has(item.id)) {
-            courseMap.set(item.id, {
-              id: item.id,
-              title: item.title,
-              url: item.url || '',
-              image_480x270: item.image_480x270 || item.image_240x135 || ''
+        const rawResults = Array.isArray(rawData.results) ? rawData.results : []
+        for (const rawItem of rawResults) {
+          const parsed = UdemyCourseSchema.safeParse(rawItem)
+          if (parsed.success) {
+            courses.push(parsed.data)
+          } else {
+            logDiagnostic('WARN', 'Skipping unparseable course item', {
+              error: parsed.error.message
             })
+            console.warn('Skipping unparseable course item:', parsed.error)
           }
         }
-        nextUrl = parsed.data.next || null
-      } else {
-        nextUrl = null
-      }
-    }
-  }
 
-  const allCourses = Array.from(courseMap.values())
-  logDiagnostic('INFO', `Course fetch completed. Total: ${allCourses.length}`)
-  return allCourses
+        if (typeof rawData.next === 'string' && rawData.next.trim() !== '') {
+          try {
+            const nextUrlObj = new URL(rawData.next, baseUrl)
+            nextUrl = nextUrlObj.href
+          } catch {
+            nextUrl = null
+          }
+        } else {
+          nextUrl = null
+        }
+      }
+      return courses
+    }
+
+    const standardUrl = `${baseUrl}/api-2.0/users/me/subscribed-courses/?fields[course]=@min,title,published_title,url,image_480x270,is_practice_test_course&page_size=100&ordering=-last_accessed`
+    const enrolledUrl = `${baseUrl}/api-2.0/users/me/subscription-course-enrollments/?page_size=100`
+    const archivedUrl = `${baseUrl}/api-2.0/users/me/subscribed-courses/?is_archived=true&fields[course]=@min,title,published_title,url,image_480x270&page_size=100`
+
+    const [standardCourses, enrolledCourses, archivedCourses] = await Promise.allSettled([
+      fetchAllPages(standardUrl),
+      fetchAllPages(enrolledUrl),
+      fetchAllPages(archivedUrl)
+    ])
+
+    const allCourses: UdemyCourse[] = []
+
+    if (standardCourses.status === 'fulfilled') {
+      allCourses.push(...standardCourses.value)
+    }
+    if (enrolledCourses.status === 'fulfilled') {
+      allCourses.push(...enrolledCourses.value)
+    }
+    if (archivedCourses.status === 'fulfilled') {
+      allCourses.push(...archivedCourses.value)
+    }
+
+    if (allCourses.length === 0) {
+      logDiagnostic('WARN', 'No courses found or all endpoints failed')
+      console.warn('No courses found or all endpoints failed.')
+    }
+
+    const uniqueCourses = Array.from(new Map(allCourses.map((c) => [c.id, c])).values())
+    logDiagnostic('INFO', `Course fetch completed. Total: ${uniqueCourses.length}`)
+    return uniqueCourses
+  } catch (error: unknown) {
+    logDiagnostic('ERROR', 'Udemy API Error during fetchSubscribedCourses', {
+      error: error instanceof Error ? error.message : String(error)
+    })
+    console.error('Udemy API Error:', error)
+    throw new Error('Failed to fetch courses. Your token might be expired or invalid.')
+  }
 }
 
 export async function fetchCourseCurriculum(
-  courseId: number,
   token: string,
+  courseId: number,
   subdomain?: string
 ): Promise<CurriculumItem[]> {
   if (!token) throw new Error('No authentication token found.')
 
-  const baseDomain =
-    subdomain && subdomain.trim() !== ''
-      ? `https://${subdomain.trim()}.udemy.com`
-      : 'https://www.udemy.com'
+  try {
+    const baseUrl = subdomain ? `https://${subdomain}.udemy.com` : 'https://www.udemy.com'
+    let apiUrl: string | null | undefined =
+      `${baseUrl}/api-2.0/courses/${courseId}/subscriber-curriculum-items/?curriculum_types=chapter,lecture,practice,quiz,role-play&page_size=200&fields[lecture]=title,object_index,is_published,sort_order,created,asset,supplementary_assets,is_free&fields[quiz]=title,object_index,is_published,sort_order,type&fields[practice]=title,object_index,is_published,sort_order&fields[chapter]=title,object_index,is_published,sort_order&fields[asset]=title,filename,asset_type,status,time_estimation,is_external,course_is_drmed,media_sources,download_urls`
+    const headers = getHeaders(token, baseUrl)
 
-  const allCurriculum: CurriculumItem[] = []
-  let nextUrl: string | null =
-    `${baseDomain}/api-2.0/courses/${courseId}/cached-subscriber-curriculum-items?page_size=200&fields[lecture]=title,asset,supplementary_assets&fields[chapter]=title&fields[asset]=asset_type,time_estimation`
+    const allItems: CurriculumItem[] = []
 
-  while (nextUrl) {
-    let response = await requestUdemy(nextUrl, token, baseDomain)
+    while (apiUrl) {
+      logDiagnostic('NETWORK', `Fetching curriculum page for course ${courseId}`, { url: apiUrl })
+      let response: Response
+      try {
+        response = await net.fetch(apiUrl, {
+          method: 'GET',
+          headers
+        })
+      } catch (fetchErr) {
+        logDiagnostic('ERROR', `Curriculum fetch network error for course ${courseId}`, {
+          url: apiUrl,
+          error: fetchErr instanceof Error ? fetchErr.message : String(fetchErr)
+        })
+        console.error(`Curriculum fetch network error for ${apiUrl}:`, fetchErr)
+        throw new Error('Failed to fetch course curriculum due to network error.')
+      }
 
-    if (!response.ok && response.status === 503) {
-      // Fallback endpoint used by Udemy when cache layer is under load
-      const fallbackUrl = `${baseDomain}/api-2.0/courses/${courseId}/subscriber-curriculum-items/?page_size=50&fields[lecture]=title,asset,supplementary_assets&fields[chapter]=title&fields[asset]=asset_type,time_estimation`
-      response = await requestUdemy(fallbackUrl, token, baseDomain)
+      if (!response.ok) {
+        logDiagnostic('ERROR', `Failed to fetch curriculum for course ${courseId}`, {
+          status: response.status,
+          statusText: response.statusText
+        })
+        console.error(
+          `Curriculum API returned HTTP status ${response.status}: ${response.statusText}`
+        )
+        throw new Error(`Udemy returned status: ${response.status}`)
+      }
+
+      let rawData: Record<string, unknown>
+      try {
+        rawData = (await response.json()) as Record<string, unknown>
+      } catch (jsonErr) {
+        logDiagnostic('ERROR', `Failed to parse curriculum JSON for course ${courseId}`, {
+          error: jsonErr instanceof Error ? jsonErr.message : String(jsonErr)
+        })
+        console.error('Failed to parse curriculum JSON response:', jsonErr)
+        throw new Error('Udemy API structure changed. Failed to parse curriculum.')
+      }
+
+      if (!rawData || typeof rawData !== 'object' || !Array.isArray(rawData.results)) {
+        logDiagnostic('ERROR', `Invalid curriculum response structure for course ${courseId}`)
+        console.error('Invalid curriculum response structure (missing results array):', rawData)
+        throw new Error('Udemy API structure changed. Failed to parse curriculum.')
+      }
+
+      for (const rawItem of rawData.results) {
+        const parsed = CurriculumItemSchema.safeParse(rawItem)
+        if (parsed.success) {
+          allItems.push(parsed.data)
+        } else {
+          logDiagnostic('WARN', 'Skipping unparseable curriculum item', {
+            error: parsed.error.message
+          })
+          console.warn('Skipping unparseable curriculum item:', parsed.error)
+        }
+      }
+
+      if (typeof rawData.next === 'string' && rawData.next.trim() !== '') {
+        try {
+          const nextUrlObj = new URL(rawData.next, baseUrl)
+          apiUrl = nextUrlObj.href
+        } catch {
+          apiUrl = null
+        }
+      } else {
+        apiUrl = null
+      }
     }
 
-    if (!response.ok) {
-      logDiagnostic('ERROR', `Failed to fetch curriculum for course ${courseId}`, {
-        status: response.status
-      })
-      throw new Error(`Failed to fetch curriculum: ${response.status}`)
-    }
-
-    const rawJson: unknown = await response.json()
-    const parsed = UdemyCurriculumResponseSchema.safeParse(rawJson)
-
-    if (parsed.success && parsed.data.results) {
-      const items: CurriculumItem[] = parsed.data.results.map((item) => ({
-        _class: item._class,
-        id: item.id,
-        title: item.title,
-        asset: item.asset
-      }))
-      allCurriculum.push(...items)
-    }
-
-    const record = rawJson as { next?: string | null }
-    nextUrl = record?.next ? decodeURI(record.next) : null
+    // Sort strictly by descending sort_order to maintain exact top-to-bottom flow
+    const sorted = allItems.sort((a, b) => b.sort_order - a.sort_order)
+    logDiagnostic('INFO', `Curriculum fetch completed for course ${courseId}`, {
+      itemCount: sorted.length
+    })
+    return sorted
+  } catch (error: unknown) {
+    logDiagnostic('ERROR', `Curriculum Fetch Error for course ${courseId}`, {
+      error: error instanceof Error ? error.message : String(error)
+    })
+    console.error('Curriculum Fetch Error:', error)
+    throw error instanceof Error ? error : new Error('Failed to fetch course curriculum.')
   }
-
-  return allCurriculum
 }
