@@ -702,7 +702,20 @@ app.whenReady().then(() => {
         maxKbps: settings.maxKbps || 0
       }
 
-      return await processDownload(fullRequest)
+      try {
+        const result = await processDownload(fullRequest)
+        logDiagnostic('INFO', 'processDownload finished', {
+          lectureId: req.lectureId,
+          result
+        })
+        return result
+      } catch (err: unknown) {
+        logDiagnostic('ERROR', 'processDownload failed', {
+          lectureId: req.lectureId,
+          error: err instanceof Error ? err.message : String(err)
+        })
+        throw err
+      }
     }
   )
 

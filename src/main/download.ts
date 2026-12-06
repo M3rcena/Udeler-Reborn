@@ -228,21 +228,31 @@ async function fetchLectureAsset(
   try {
     const res = await net.fetch(primaryUrl, { method: 'GET', headers })
     if (res.ok) {
+      logDiagnostic('NETWORK', `fetchLectureAsset primary succeeded (${res.status})`, {
+        lectureId: req.lectureId
+      })
       return await res.json()
     }
-    console.warn(`Primary lecture endpoint returned ${res.status} for lecture ${req.lectureId}`)
+    logDiagnostic('WARN', `Primary lecture endpoint returned ${res.status}`, {
+      lectureId: req.lectureId
+    })
     if (res.status === 403 || res.status === 404) {
       // 2. Try fallback lecture URL (supported for subscription and standard courses)
       const fbRes = await net.fetch(fallbackLectureUrl, { method: 'GET', headers })
       if (fbRes.ok) {
+        logDiagnostic('NETWORK', `fetchLectureAsset fallback succeeded (${fbRes.status})`, {
+          lectureId: req.lectureId
+        })
         return await fbRes.json()
       }
-      console.warn(
-        `Fallback lecture endpoint returned ${fbRes.status} for lecture ${req.lectureId}`
-      )
+      logDiagnostic('WARN', `Fallback lecture endpoint returned ${fbRes.status}`, {
+        lectureId: req.lectureId
+      })
     }
   } catch (netErr) {
-    console.warn(`net.fetch failed for lecture ${req.lectureId}:`, netErr)
+    logDiagnostic('WARN', `net.fetch failed for lecture ${req.lectureId}`, {
+      error: netErr instanceof Error ? netErr.message : String(netErr)
+    })
   }
 
   // 3. Fallback to subscriber-curriculum-items query (covers all enrollment types, including subscription/Personal Plan)
@@ -251,7 +261,12 @@ async function fetchLectureAsset(
     let nextUrl: string | null = curriculumUrl
     while (nextUrl) {
       const curRes = await net.fetch(nextUrl, { method: 'GET', headers })
-      if (!curRes.ok) break
+      if (!curRes.ok) {
+        logDiagnostic('WARN', `Curriculum fallback returned ${curRes.status}`, {
+          lectureId: req.lectureId
+        })
+        break
+      }
       const curData = (await curRes.json()) as {
         results?: Array<{ id?: number; asset?: unknown; supplementary_assets?: unknown }>
         next?: string | null
@@ -259,6 +274,9 @@ async function fetchLectureAsset(
       if (Array.isArray(curData.results)) {
         const matching = curData.results.find((item) => item.id === req.lectureId)
         if (matching && matching.asset) {
+          logDiagnostic('NETWORK', 'fetchLectureAsset curriculum fallback succeeded', {
+            lectureId: req.lectureId
+          })
           return {
             asset: matching.asset,
             supplementary_assets: matching.supplementary_assets || []
@@ -387,6 +405,17 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
   if (!asset) throw new Error('No asset found for this lecture')
   if (canceledDownloads.has(req.lectureId)) return 'USER_CANCELED'
 
+  logDiagnostic('INFO', 'Parsed lecture asset metadata', {
+    lectureId: req.lectureId,
+    assetType: asset.asset_type,
+    filename: asset.filename,
+    downloadVideos: asset.download_urls?.Video?.length ?? 0,
+    streamVideos: asset.stream_urls?.Video?.length ?? 0,
+    mediaSources: asset.media_sources?.length ?? 0,
+    hasExternalUrl: Boolean(asset.external_url),
+    captionsCount: asset.captions?.length ?? 0
+  })
+
   if (!req.skipSubtitles && asset.captions && asset.captions.length > 0) {
     for (const cap of asset.captions) {
       if (canceledDownloads.has(req.lectureId)) return 'USER_CANCELED'
@@ -514,6 +543,19 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
 
   if (!downloadUrl)
     throw new Error('No download URL found for this asset. It might be DRM protected.')
+
+  let urlHost = 'unknown'
+  try {
+    urlHost = new URL(downloadUrl).host
+  } catch {
+    urlHost = 'invalid-url'
+  }
+  logDiagnostic('INFO', 'Selected media stream URL', {
+    lectureId: req.lectureId,
+    fileExtension,
+    urlHost,
+    isHlsM3u8: downloadUrl.toLowerCase().includes('.m3u8')
+  })
 
   const filePath = path.join(targetDir, `${cleanLecture}${fileExtension}`)
   const blobsDir = path.join(req.downloadPath, '.blobs')
@@ -672,6 +714,11 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
 
     const requestStream = https
       .get(downloadUrl, requestOptions, (res): void => {
+        logDiagnostic('NETWORK', 'Media HTTP response received', {
+          lectureId: req.lectureId,
+          statusCode: res.statusCode,
+          contentLength: res.headers['content-length']
+        })
         if (res.statusCode === 200 && downloadedBytes > 0) {
           downloadedBytes = 0
           fs.truncateSync(tempFilePath, 0)
@@ -681,6 +728,11 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
         if (res.statusCode === 301 || res.statusCode === 302) {
           const redirectStream = https
             .get(res.headers.location!, requestOptions, (redirectRes): void => {
+              logDiagnostic('NETWORK', 'Media redirect HTTP response received', {
+                lectureId: req.lectureId,
+                statusCode: redirectRes.statusCode,
+                contentLength: redirectRes.headers['content-length']
+              })
               if (redirectRes.statusCode === 200 && downloadedBytes > 0) {
                 downloadedBytes = 0
                 fs.truncateSync(tempFilePath, 0)
