@@ -49,6 +49,7 @@ const UdemyAssetResponseSchema = z
         body: z.string().optional().nullable(),
         filename: z.string().optional().nullable(),
         external_url: z.string().optional().nullable(),
+        course_is_drmed: z.boolean().optional().nullable(),
         download_urls: z
           .object({
             Video: z.array(DownloadUrlSchema).optional().nullable(),
@@ -221,8 +222,8 @@ async function fetchLectureAsset(
   baseUrl: string,
   headers: Record<string, string>
 ): Promise<unknown> {
-  const primaryUrl = `${baseUrl}/api-2.0/users/me/subscribed-courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
-  const fallbackLectureUrl = `${baseUrl}/api-2.0/courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
+  const primaryUrl = `${baseUrl}/api-2.0/users/me/subscribed-courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,course_is_drmed,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
+  const fallbackLectureUrl = `${baseUrl}/api-2.0/courses/${req.courseId}/lectures/${req.lectureId}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,course_is_drmed,download_urls,stream_urls,media_sources,external_url,body,filename,captions`
 
   // 1. Try net.fetch on primary URL
   try {
@@ -409,12 +410,17 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
     lectureId: req.lectureId,
     assetType: asset.asset_type,
     filename: asset.filename,
+    courseIsDrmed: Boolean(asset.course_is_drmed),
     downloadVideos: asset.download_urls?.Video?.length ?? 0,
     streamVideos: asset.stream_urls?.Video?.length ?? 0,
     mediaSources: asset.media_sources?.length ?? 0,
     hasExternalUrl: Boolean(asset.external_url),
     captionsCount: asset.captions?.length ?? 0
   })
+
+  if (asset.course_is_drmed) {
+    throw new Error('This course is DRM protected and cannot be downloaded.')
+  }
 
   if (!req.skipSubtitles && asset.captions && asset.captions.length > 0) {
     for (const cap of asset.captions) {
@@ -505,11 +511,34 @@ export async function processDownload(req: DownloadRequest): Promise<string> {
   let downloadUrl = ''
   let fileExtension = '.mp4'
 
-  const videoUrls = [
+  const isDrmOrManifestStream = (v: {
+    file?: string | null
+    src?: string | null
+    type?: string | null
+  }): boolean => {
+    const rawUrl = (v.file || v.src || '').toLowerCase()
+    const mediaType = (v.type || '').toLowerCase()
+    return (
+      mediaType.includes('dash+xml') ||
+      mediaType.includes('mpegurl') ||
+      rawUrl.includes('.mpd') ||
+      rawUrl.includes('.m3u8') ||
+      rawUrl.includes('dash-enc') ||
+      rawUrl.includes('hls-enc')
+    )
+  }
+
+  const rawVideoUrls = [
     ...(asset.download_urls?.Video || []),
     ...(asset.stream_urls?.Video || []),
     ...(asset.media_sources || [])
   ].filter((v) => Boolean(v.file || v.src))
+
+  const videoUrls = rawVideoUrls.filter((v) => !isDrmOrManifestStream(v))
+
+  if (rawVideoUrls.length > 0 && videoUrls.length === 0) {
+    throw new Error('No direct video stream found. This lecture is DRM protected.')
+  }
 
   if (videoUrls.length > 0) {
     const sortedVideos = [...videoUrls].sort(
