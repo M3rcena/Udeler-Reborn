@@ -174,6 +174,8 @@ pub struct LectureAsset {
     pub filename: Option<String>,
     pub external_url: Option<String>,
     #[serde(default)]
+    pub course_is_drmed: Option<bool>,
+    #[serde(default)]
     pub download_urls: Option<DownloadUrlsMap>,
     #[serde(default)]
     pub stream_urls: Option<DownloadUrlsMap>,

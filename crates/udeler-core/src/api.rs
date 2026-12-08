@@ -301,11 +301,11 @@ impl UdemyClient {
     ) -> Result<LectureDetailResponse, ApiError> {
         let base_url = self.creds.base_url();
         let primary_url = format!(
-            "{}/api-2.0/users/me/subscribed-courses/{}/lectures/{}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions",
+            "{}/api-2.0/users/me/subscribed-courses/{}/lectures/{}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,course_is_drmed,download_urls,stream_urls,media_sources,external_url,body,filename,captions",
             base_url, course_id, lecture_id
         );
         let fallback_url = format!(
-            "{}/api-2.0/courses/{}/lectures/{}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions",
+            "{}/api-2.0/courses/{}/lectures/{}/?fields[lecture]=asset,supplementary_assets&fields[asset]=@min,course_is_drmed,download_urls,stream_urls,media_sources,external_url,body,filename,captions",
             base_url, course_id, lecture_id
         );
 
@@ -347,7 +347,7 @@ impl UdemyClient {
 
         // 3. Fallback to subscriber-curriculum-items query
         let curriculum_search_url = format!(
-            "{}/api-2.0/courses/{}/subscriber-curriculum-items/?curriculum_types=lecture&page_size=200&fields[lecture]=title,object_index,asset,supplementary_assets&fields[asset]=@min,download_urls,stream_urls,media_sources,external_url,body,filename,captions",
+            "{}/api-2.0/courses/{}/subscriber-curriculum-items/?curriculum_types=lecture&page_size=200&fields[lecture]=title,object_index,asset,supplementary_assets&fields[asset]=@min,course_is_drmed,download_urls,stream_urls,media_sources,external_url,body,filename,captions",
             base_url, course_id
         );
         let mut next_search: Option<String> = Some(curriculum_search_url);

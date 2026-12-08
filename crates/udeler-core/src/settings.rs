@@ -1,8 +1,30 @@
 use crate::vault::Vault;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// External drive or custom storage volume registered by the user.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StorageVolume {
+    pub id: String,
+    pub name: String,
+    pub root_path: PathBuf,
+}
+
+impl StorageVolume {
+    pub fn is_online(&self) -> bool {
+        self.root_path.exists()
+    }
+}
+
+/// Offline watch progress for a downloaded lecture.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct WatchProgress {
+    pub is_completed: bool,
+    pub last_opened_unix: u64,
+}
 
 static PROFILE_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -77,6 +99,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub close_to_tray: bool,
     #[serde(default)]
+    pub discord_rpc_enabled: bool,
+    #[serde(default)]
+    pub discord_rpc_privacy: bool,
+    #[serde(default)]
     pub vault_mode: bool,
     pub subdomain: Option<String>,
     #[serde(default = "default_language")]
@@ -90,6 +116,14 @@ pub struct AppSettings {
     pub active_profile_id: Option<String>,
     #[serde(default)]
     pub last_seen_version: Option<String>,
+    #[serde(default)]
+    pub pinned_course_ids: Vec<u64>,
+    #[serde(default)]
+    pub volumes: Vec<StorageVolume>,
+    #[serde(default)]
+    pub course_volumes: HashMap<u64, String>,
+    #[serde(default)]
+    pub watch_progress: HashMap<u64, WatchProgress>,
 }
 
 fn default_schedule_start() -> String {
@@ -119,6 +153,8 @@ impl Default for AppSettings {
             schedule_start: default_schedule_start(),
             schedule_end: default_schedule_end(),
             close_to_tray: false,
+            discord_rpc_enabled: false,
+            discord_rpc_privacy: false,
             vault_mode: false,
             subdomain: None,
             language: default_language(),
@@ -127,6 +163,10 @@ impl Default for AppSettings {
             profiles: Vec::new(),
             active_profile_id: None,
             last_seen_version: None,
+            pinned_course_ids: Vec::new(),
+            volumes: Vec::new(),
+            course_volumes: HashMap::new(),
+            watch_progress: HashMap::new(),
         }
     }
 }
@@ -212,6 +252,86 @@ impl AppSettings {
         } else {
             now_mins >= start_mins || now_mins < end_mins
         }
+    }
+
+    pub fn is_course_pinned(&self, course_id: u64) -> bool {
+        self.pinned_course_ids.contains(&course_id)
+    }
+
+    pub fn toggle_pin_course(&mut self, course_id: u64) -> bool {
+        if let Some(pos) = self
+            .pinned_course_ids
+            .iter()
+            .position(|&id| id == course_id)
+        {
+            self.pinned_course_ids.remove(pos);
+            false
+        } else {
+            self.pinned_course_ids.push(course_id);
+            true
+        }
+    }
+
+    pub fn register_volume(&mut self, name: String, root_path: PathBuf) -> StorageVolume {
+        if let Some(existing) = self.volumes.iter_mut().find(|v| v.root_path == root_path) {
+            existing.name = name;
+            return existing.clone();
+        }
+        let vol = StorageVolume {
+            id: generate_profile_id().replace("prof_", "vol_"),
+            name,
+            root_path,
+        };
+        self.volumes.push(vol.clone());
+        vol
+    }
+
+    pub fn remove_volume(&mut self, volume_id: &str) {
+        self.volumes.retain(|v| v.id != volume_id);
+        self.course_volumes.retain(|_, v_id| v_id != volume_id);
+    }
+
+    pub fn map_course_to_volume(&mut self, course_id: u64, volume_id: Option<String>) {
+        match volume_id {
+            Some(id) if !id.is_empty() => {
+                self.course_volumes.insert(course_id, id);
+            }
+            _ => {
+                self.course_volumes.remove(&course_id);
+            }
+        }
+    }
+
+    /// Resolves the download root for a specific course, respecting registered external volumes
+    /// before falling back to the profile's effective download path.
+    pub fn resolve_course_download_path(&self, course_id: u64) -> PathBuf {
+        if let Some(vol_id) = self.course_volumes.get(&course_id) {
+            if let Some(vol) = self.volumes.iter().find(|v| &v.id == vol_id) {
+                return vol.root_path.clone();
+            }
+        }
+        self.resolve_effective_download_path()
+    }
+
+    pub fn mark_lecture_watched(&mut self, lecture_id: u64, is_completed: bool) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.watch_progress.insert(
+            lecture_id,
+            WatchProgress {
+                is_completed,
+                last_opened_unix: now,
+            },
+        );
+    }
+
+    pub fn is_lecture_watched(&self, lecture_id: u64) -> bool {
+        self.watch_progress
+            .get(&lecture_id)
+            .map(|p| p.is_completed)
+            .unwrap_or(false)
     }
 
     pub fn load() -> Self {
@@ -515,5 +635,39 @@ mod tests {
         assert!(settings.is_within_schedule_window(23, 15));
         assert!(settings.is_within_schedule_window(1, 45));
         assert!(!settings.is_within_schedule_window(12, 0));
+    }
+
+    #[test]
+    fn test_pinning_volumes_and_watch_progress() {
+        let mut settings = AppSettings {
+            download_path: PathBuf::from("/tmp/default_dl"),
+            ..Default::default()
+        };
+
+        assert!(!settings.is_course_pinned(42));
+        assert!(settings.toggle_pin_course(42));
+        assert!(settings.is_course_pinned(42));
+        assert!(!settings.toggle_pin_course(42));
+
+        let vol = settings.register_volume("External SSD".into(), PathBuf::from("/mnt/ssd/udemy"));
+        settings.map_course_to_volume(99, Some(vol.id.clone()));
+        assert_eq!(
+            settings.resolve_course_download_path(99),
+            PathBuf::from("/mnt/ssd/udemy")
+        );
+        assert_eq!(
+            settings.resolve_course_download_path(100),
+            PathBuf::from("/tmp/default_dl")
+        );
+
+        settings.remove_volume(&vol.id);
+        assert_eq!(
+            settings.resolve_course_download_path(99),
+            PathBuf::from("/tmp/default_dl")
+        );
+
+        assert!(!settings.is_lecture_watched(777));
+        settings.mark_lecture_watched(777, true);
+        assert!(settings.is_lecture_watched(777));
     }
 }
