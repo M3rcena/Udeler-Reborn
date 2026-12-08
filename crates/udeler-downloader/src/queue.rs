@@ -1,11 +1,41 @@
 use crate::downloader::{DownloadError, DownloadItemRequest, DownloadProgressEvent, Downloader};
 use crate::throttle::BandwidthLimiter;
+use chrono::Timelike;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex};
 use udeler_core::api::UdemyClient;
+
+fn is_time_in_window(enabled: bool, start: &str, end: &str, hour: u32, minute: u32) -> bool {
+    if !enabled {
+        return true;
+    }
+    let parse_hm = |s: &str| -> Option<u32> {
+        let (h, m) = s.trim().split_once(':')?;
+        let hh: u32 = h.parse().ok()?;
+        let mm: u32 = m.parse().ok()?;
+        Some(hh.min(23) * 60 + mm.min(59))
+    };
+    let (Some(start_mins), Some(end_mins)) = (parse_hm(start), parse_hm(end)) else {
+        return true;
+    };
+    let now_mins = hour * 60 + minute;
+    if start_mins < end_mins {
+        now_mins >= start_mins && now_mins < end_mins
+    } else {
+        now_mins >= start_mins || now_mins < end_mins
+    }
+}
+
+fn is_now_in_schedule(enabled: bool, start: &str, end: &str) -> bool {
+    if !enabled {
+        return true;
+    }
+    let now = chrono::Local::now();
+    is_time_in_window(enabled, start, end, now.hour(), now.minute())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum QueueStatus {
@@ -47,6 +77,10 @@ pub struct QueueState {
     pub active_count: usize,
     pub completed_count: usize,
     pub max_concurrency: usize,
+    pub schedule_enabled: bool,
+    pub schedule_start: String,
+    pub schedule_end: String,
+    pub waiting_for_schedule: bool,
 }
 
 #[derive(Clone)]
@@ -75,6 +109,10 @@ impl DownloadQueueManager {
             active_count: 0,
             completed_count: 0,
             max_concurrency: max_concurrency.max(1),
+            schedule_enabled: false,
+            schedule_start: "01:00".to_string(),
+            schedule_end: "06:00".to_string(),
+            waiting_for_schedule: false,
         }));
 
         let manager = Self {
@@ -84,20 +122,50 @@ impl DownloadQueueManager {
             notify_tx: notify_tx.clone(),
         };
 
-        // Spawn background task scheduler loop
+        // Spawn background task scheduler loop with 15-second schedule window checks
         let state_sched = state.clone();
         let downloader_sched = downloader.clone();
         let event_tx_sched = event_tx.clone();
         let notify_tx_sched = notify_tx.clone();
 
         tokio::spawn(async move {
-            while notify_rx.recv().await.is_some() {
+            let mut schedule_tick = tokio::time::interval(std::time::Duration::from_secs(15));
+            schedule_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+            loop {
+                tokio::select! {
+                    msg = notify_rx.recv() => {
+                        if msg.is_none() {
+                            break;
+                        }
+                    }
+                    _ = schedule_tick.tick() => {}
+                }
+
                 let mut to_spawn = Vec::new();
                 {
                     let mut s = state_sched.lock().await;
                     if s.is_paused {
                         continue;
                     }
+                    let allowed_now =
+                        is_now_in_schedule(s.schedule_enabled, &s.schedule_start, &s.schedule_end);
+                    if !allowed_now {
+                        s.waiting_for_schedule = true;
+                        // Pause any active downloads when leaving the schedule window
+                        for item in &mut s.items {
+                            if item.status == QueueStatus::Downloading {
+                                item.cancel_flag.store(true, Ordering::Relaxed);
+                                item.status = QueueStatus::Pending;
+                                item.cancel_flag = Arc::new(AtomicBool::new(false));
+                                item.speed_bps = 0.0;
+                                item.eta_secs = None;
+                            }
+                        }
+                        continue;
+                    }
+                    s.waiting_for_schedule = false;
+
                     while s.active_count < s.max_concurrency {
                         let maybe_item = s
                             .items
@@ -105,6 +173,7 @@ impl DownloadQueueManager {
                             .find(|i| i.status == QueueStatus::Pending)
                             .map(|item| {
                                 item.status = QueueStatus::Downloading;
+                                item.cancel_flag = Arc::new(AtomicBool::new(false));
                                 (item.request.clone(), item.cancel_flag.clone())
                             });
 
@@ -174,8 +243,10 @@ impl DownloadQueueManager {
                                                 it.eta_secs = None;
                                             }
                                             DownloadProgressEvent::Canceled { .. } => {
-                                                // Preserve Paused state when triggered by pause_all()
-                                                if it.status != QueueStatus::Paused {
+                                                // Preserve Paused or scheduler-reset Pending state
+                                                if it.status != QueueStatus::Paused
+                                                    && it.status != QueueStatus::Pending
+                                                {
                                                     it.status = QueueStatus::Canceled;
                                                 }
                                                 it.speed_bps = 0.0;
@@ -208,7 +279,9 @@ impl DownloadQueueManager {
                                         .iter_mut()
                                         .find(|i| i.request.lecture_id == lecture_id)
                                     {
-                                        if it.status != QueueStatus::Paused {
+                                        if it.status != QueueStatus::Paused
+                                            && it.status != QueueStatus::Pending
+                                        {
                                             it.status = QueueStatus::Canceled;
                                         }
                                         it.speed_bps = 0.0;
@@ -242,6 +315,78 @@ impl DownloadQueueManager {
         let mut state = self.state.lock().await;
         state.max_concurrency = max.max(1);
         let _ = self.notify_tx.send(()).await;
+    }
+
+    pub async fn set_schedule(&self, enabled: bool, start: String, end: String) {
+        {
+            let mut state = self.state.lock().await;
+            state.schedule_enabled = enabled;
+            state.schedule_start = start;
+            state.schedule_end = end;
+        }
+        let _ = self.notify_tx.send(()).await;
+    }
+
+    pub async fn is_waiting_for_schedule(&self) -> bool {
+        self.state.lock().await.waiting_for_schedule
+    }
+
+    pub async fn is_paused(&self) -> bool {
+        self.state.lock().await.is_paused
+    }
+
+    /// Moves a pending queue item up (`delta < 0`) or down (`delta > 0`) relative to adjacent items.
+    pub async fn move_item(&self, lecture_id: u64, delta: i32) {
+        let mut state = self.state.lock().await;
+        let Some(idx) = state
+            .items
+            .iter()
+            .position(|i| i.request.lecture_id == lecture_id)
+        else {
+            return;
+        };
+        if state.items[idx].status != QueueStatus::Pending {
+            return;
+        }
+        let target = if delta < 0 {
+            if idx == 0 {
+                return;
+            }
+            idx - 1
+        } else {
+            if idx + 1 >= state.items.len() {
+                return;
+            }
+            idx + 1
+        };
+        if state.items[target].status == QueueStatus::Pending {
+            state.items.swap(idx, target);
+        }
+    }
+
+    /// Moves a pending queue item to the very front of all pending items.
+    pub async fn prioritize_item(&self, lecture_id: u64) {
+        let mut state = self.state.lock().await;
+        let Some(idx) = state
+            .items
+            .iter()
+            .position(|i| i.request.lecture_id == lecture_id)
+        else {
+            return;
+        };
+        if state.items[idx].status != QueueStatus::Pending {
+            return;
+        }
+        if let Some(first_pending) = state
+            .items
+            .iter()
+            .position(|i| i.status == QueueStatus::Pending)
+        {
+            if idx > first_pending {
+                let item = state.items.remove(idx);
+                state.items.insert(first_pending, item);
+            }
+        }
     }
 
     pub async fn add_items(&self, requests: Vec<DownloadItemRequest>) {
@@ -349,5 +494,68 @@ impl DownloadQueueManager {
                 file_path: i.file_path.clone(),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use udeler_core::auth::AuthCredentials;
+
+    fn sample_req(id: u64) -> DownloadItemRequest {
+        DownloadItemRequest {
+            course_id: 1,
+            course_title: "Course".into(),
+            chapter_title: "Chapter".into(),
+            lecture_id: id,
+            lecture_title: format!("Lecture {}", id),
+            lecture_index: id as u32,
+            time_estimation: None,
+            item_type: "Video".into(),
+            download_path: PathBuf::from("/tmp/udeler_qtest"),
+            video_quality: "Auto".into(),
+            skip_subtitles: true,
+            skip_attachments: true,
+            vault_mode: false,
+            auto_retry: false,
+        }
+    }
+
+    #[test]
+    fn test_schedule_time_window() {
+        assert!(is_time_in_window(false, "01:00", "06:00", 14, 0));
+        assert!(is_time_in_window(true, "01:00", "06:00", 3, 15));
+        assert!(!is_time_in_window(true, "01:00", "06:00", 14, 0));
+        assert!(is_time_in_window(true, "22:00", "04:00", 23, 30));
+        assert!(is_time_in_window(true, "22:00", "04:00", 2, 0));
+        assert!(!is_time_in_window(true, "22:00", "04:00", 12, 0));
+    }
+
+    #[tokio::test]
+    async fn test_queue_reorder_and_prioritize() {
+        let client = Arc::new(UdemyClient::new(AuthCredentials::new("tok", None)).unwrap());
+        let (qm, _rx) = DownloadQueueManager::new(client, BandwidthLimiter::new(None), 1);
+        qm.pause_all().await;
+
+        qm.add_items(vec![sample_req(10), sample_req(20), sample_req(30)])
+            .await;
+
+        qm.move_item(20, -1).await;
+        let ids: Vec<u64> = qm
+            .get_snapshots()
+            .await
+            .into_iter()
+            .map(|s| s.lecture_id)
+            .collect();
+        assert_eq!(ids, vec![20, 10, 30]);
+
+        qm.prioritize_item(30).await;
+        let ids2: Vec<u64> = qm
+            .get_snapshots()
+            .await
+            .into_iter()
+            .map(|s| s.lecture_id)
+            .collect();
+        assert_eq!(ids2, vec![30, 20, 10]);
     }
 }

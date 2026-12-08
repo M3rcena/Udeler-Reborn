@@ -114,7 +114,10 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
 
 /// Encrypts `src_path` into `enc_path` using the fast binary V2 streaming format
 /// on a blocking thread with large buffered I/O, then removes `src_path`.
-pub async fn encrypt_file_to_vault(src_path: &Path, enc_path: &Path) -> Result<PathBuf, DownloadError> {
+pub async fn encrypt_file_to_vault(
+    src_path: &Path,
+    enc_path: &Path,
+) -> Result<PathBuf, DownloadError> {
     let src_owned = src_path.to_path_buf();
     let enc_owned = enc_path.to_path_buf();
 
@@ -197,7 +200,7 @@ pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(),
             .open(&dest_owned)?;
         let mut writer = BufWriter::with_capacity(VAULT_CHUNK_SIZE, dst_file);
 
-        if &header_buf == VAULT_HEADER_V2 {
+        if header_buf == VAULT_HEADER_V2 {
             let mut len_buf = [0u8; 4];
             let mut nonce_buf = [0u8; 12];
             let mut ct_buf = Vec::new();
@@ -268,12 +271,29 @@ impl Downloader {
         }
     }
 
-    /// Selects the best video stream URL based on quality preference
+    /// Returns true when a stream URL or MIME type indicates a DRM/manifest playlist
+    /// (MPEG-DASH `.mpd` or HLS `.m3u8` / encrypted segment hosts) rather than a direct video file.
+    pub fn is_drm_or_manifest_stream(v: &DownloadUrl) -> bool {
+        let raw_url = v.get_url().unwrap_or("").to_lowercase();
+        let media_type = v.media_type.as_deref().unwrap_or("").to_lowercase();
+        media_type.contains("dash+xml")
+            || media_type.contains("mpegurl")
+            || raw_url.contains(".mpd")
+            || raw_url.contains(".m3u8")
+            || raw_url.contains("dash-enc")
+            || raw_url.contains("hls-enc")
+    }
+
+    /// Selects the best direct video stream URL based on quality preference,
+    /// filtering out DRM-protected courses and MPEG-DASH/HLS manifests.
     pub fn select_stream_url(
         asset_response: &LectureDetailResponse,
         preferred_quality: &str,
     ) -> Option<(String, String)> {
         let asset = asset_response.asset.as_ref()?;
+        if asset.course_is_drmed == Some(true) {
+            return None;
+        }
 
         let mut video_urls = Vec::new();
         if let Some(dl_urls) = &asset.download_urls {
@@ -290,10 +310,22 @@ impl Downloader {
             video_urls.extend(media_sources.clone());
         }
 
-        let valid_videos: Vec<DownloadUrl> = video_urls
+        let raw_videos: Vec<DownloadUrl> = video_urls
             .into_iter()
             .filter(|v| v.get_url().is_some())
             .collect();
+
+        let valid_videos: Vec<DownloadUrl> = raw_videos
+            .iter()
+            .filter(|v| !Self::is_drm_or_manifest_stream(v))
+            .cloned()
+            .collect();
+
+        // If the lecture had video entries, but every single one was a DRM/DASH/HLS manifest,
+        // treat it as DRM-protected rather than falling back to non-video URLs.
+        if !raw_videos.is_empty() && valid_videos.is_empty() {
+            return None;
+        }
 
         if !valid_videos.is_empty() {
             let mut sorted = valid_videos;
@@ -536,6 +568,13 @@ impl Downloader {
             let out_path = self
                 .finalize_with_optional_vault(file_path, req.vault_mode)
                 .await?;
+            record_manifest_async(
+                req.download_path.clone(),
+                out_path.clone(),
+                req.course_id,
+                req.lecture_id,
+            )
+            .await;
             if let Some(tx) = &progress_tx {
                 let _ = tx.send(DownloadProgressEvent::Completed {
                     lecture_id: req.lecture_id,
@@ -631,6 +670,13 @@ impl Downloader {
             let out_path = self
                 .finalize_with_optional_vault(file_path, req.vault_mode)
                 .await?;
+            record_manifest_async(
+                req.download_path.clone(),
+                out_path.clone(),
+                req.course_id,
+                req.lecture_id,
+            )
+            .await;
             if let Some(tx) = &progress_tx {
                 let _ = tx.send(DownloadProgressEvent::Completed {
                     lecture_id: req.lecture_id,
@@ -719,6 +765,14 @@ impl Downloader {
             final_file_path
         };
 
+        record_manifest_async(
+            req.download_path.clone(),
+            output_path.clone(),
+            req.course_id,
+            req.lecture_id,
+        )
+        .await;
+
         if let Some(tx) = &progress_tx {
             let _ = tx.send(DownloadProgressEvent::Completed {
                 lecture_id: req.lecture_id,
@@ -728,6 +782,23 @@ impl Downloader {
 
         Ok(output_path)
     }
+}
+
+async fn record_manifest_async(
+    download_root: PathBuf,
+    file_path: PathBuf,
+    course_id: u64,
+    lecture_id: u64,
+) {
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = udeler_core::manifest::record_downloaded_file(
+            &download_root,
+            &file_path,
+            Some(course_id),
+            Some(lecture_id),
+        );
+    })
+    .await;
 }
 
 #[cfg(test)]
@@ -760,5 +831,66 @@ mod tests {
         assert_eq!(restored_bytes, payload);
 
         let _ = fs::remove_dir_all(&dir).await;
+    }
+
+    #[test]
+    fn test_select_stream_url_filters_drm_and_manifests() {
+        let drm_manifest = LectureDetailResponse {
+            asset: Some(udeler_core::models::LectureAsset {
+                filename: Some("lesson.mp4".into()),
+                course_is_drmed: Some(false),
+                media_sources: Some(vec![
+                    DownloadUrl {
+                        file: None,
+                        src: Some("https://dash-enc-c.udemycdn.com/video/index.mpd".into()),
+                        label: Some("Auto".into()),
+                        media_type: Some("application/dash+xml".into()),
+                    },
+                    DownloadUrl {
+                        file: None,
+                        src: Some("https://hls-enc-c.udemycdn.com/video/index.m3u8".into()),
+                        label: Some("Auto".into()),
+                        media_type: Some("application/x-mpegURL".into()),
+                    },
+                ]),
+                ..Default::default()
+            }),
+            supplementary_assets: None,
+        };
+        assert!(
+            Downloader::select_stream_url(&drm_manifest, "Auto").is_none(),
+            "DRM DASH/HLS manifests must be rejected"
+        );
+
+        let mixed = LectureDetailResponse {
+            asset: Some(udeler_core::models::LectureAsset {
+                filename: Some("lesson.mp4".into()),
+                course_is_drmed: Some(false),
+                media_sources: Some(vec![
+                    DownloadUrl {
+                        file: None,
+                        src: Some("https://dash-enc-c.udemycdn.com/video/index.mpd".into()),
+                        label: Some("1080".into()),
+                        media_type: Some("application/dash+xml".into()),
+                    },
+                    DownloadUrl {
+                        file: Some("https://mp4-c.udemycdn.com/video_720.mp4".into()),
+                        src: None,
+                        label: Some("720".into()),
+                        media_type: Some("video/mp4".into()),
+                    },
+                ]),
+                ..Default::default()
+            }),
+            supplementary_assets: None,
+        };
+        let selected = Downloader::select_stream_url(&mixed, "Auto");
+        assert_eq!(
+            selected,
+            Some((
+                "https://mp4-c.udemycdn.com/video_720.mp4".to_string(),
+                ".mp4".to_string()
+            ))
+        );
     }
 }
