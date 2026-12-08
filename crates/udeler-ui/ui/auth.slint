@@ -1,0 +1,918 @@
+import { ScrollView } from "std-widgets.slint";
+import { ProfileItem, I18n, Theme } from "./theme.slint";
+import {
+    SvgIcon,
+    BrandMark,
+    BrandLogo,
+    PillButton,
+    PrimaryGradientButton,
+    SecondaryDarkButton,
+    CustomStyledInput,
+    CustomToggleSwitch,
+    TokenInputField,
+    ProfileCircleCard,
+    AddProfileCircleCard,
+} from "./components.slint";
+
+export component AuthView {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> is_dark_mode <=> Theme.is_dark;
+    in-out property <int> theme_preset <=> Theme.preset;
+    in-out property <bool> show_language_menu: false;
+    in-out property <[ProfileItem]> profiles: [];
+    in-out property <bool> is_adding_account: false;
+    in-out property <bool> is_managing_profiles: false;
+    in-out property <string> login_token: "";
+    in-out property <string> login_subdomain: "";
+    in-out property <bool> is_business_login: false;
+    in-out property <string> login_status_message: "";
+    in-out property <bool> is_logging_in: false;
+    in-out property <bool> is_auto_logging_in: false;
+    in-out property <bool> show_token_help_modal: false;
+
+    callback select_theme_preset(int);
+    callback select_language(string);
+    callback select_profile(string);
+    callback delete_profile(string);
+    callback login_requested(string, string);
+    callback browser_login_requested(string);
+    callback paste_token_requested();
+    callback toggle_theme();
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        padding: 32px;
+        alignment: space-between;
+
+        // Top Bar: Language Selector (Left) + Theme Swatches & Light/Dark Mode (Right)
+        HorizontalLayout {
+            alignment: space-between;
+
+            PillButton {
+                icon_commands: "M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9";
+                icon_color: Theme.accent;
+                text: "\{I18n.current_name} ▾";
+                clicked => { root.show_language_menu = !root.show_language_menu; }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: end;
+
+                Rectangle {
+                    height: 40px;
+                    border-radius: 12px;
+                    background: Theme.bg_card;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 10px;
+                    drop-shadow-color: Theme.card_shadow_color;
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 10px;
+                        alignment: center;
+
+                        Text {
+                            text: I18n.t("views.login.theme", "Theme");
+                            color: Theme.text_muted;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        for swatch[idx] in [#9333ea, #2563eb, #10b981, #e11d48, #f59e0b]: VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: root.theme_preset == idx ? 22px : 18px;
+                                height: root.theme_preset == idx ? 22px : 18px;
+                                border-radius: 11px;
+                                background: swatch;
+                                border-width: root.theme_preset == idx ? 2.5px : 0px;
+                                border-color: #ffffff;
+                                drop-shadow-blur: root.theme_preset == idx ? 8px : 0px;
+                                drop-shadow-color: swatch;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.select_theme_preset(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                PillButton {
+                    icon_commands: root.is_dark_mode
+                        ? "M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"
+                        : "M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z";
+                    icon_color: root.is_dark_mode ? #fbbf24 : Theme.accent;
+                    text: root.is_dark_mode
+                        ? I18n.t("components.sidebar.lightMode", "Light Mode")
+                        : I18n.t("components.sidebar.darkMode", "Dark Mode");
+                    clicked => { root.toggle_theme(); }
+                }
+            }
+        }
+
+        // Profile Selection Mode
+        if !root.is_adding_account && root.profiles.length > 0: VerticalLayout {
+            alignment: center;
+            spacing: 32px;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    BrandMark {
+                        size: 96px;
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+
+                    Text {
+                        text: "UDELER";
+                        font-size: 32px;
+                        font-weight: 900;
+                        letter-spacing: 2px;
+                        color: Theme.text_primary;
+                    }
+
+                    Text {
+                        text: "REBORN";
+                        font-size: 32px;
+                        font-weight: 900;
+                        letter-spacing: 2px;
+                        color: Theme.text_gradient;
+                    }
+                }
+
+                Text {
+                    text: root.is_managing_profiles
+                        ? I18n.t("views.login.manageTitle", "Manage Accounts")
+                        : I18n.t("views.login.whosLearning", "Who's learning today?");
+                    color: Theme.text_primary;
+                    font-size: 26px;
+                    font-weight: 800;
+                    letter-spacing: -0.5px;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.is_managing_profiles
+                        ? I18n.t("views.login.manageSub", "Click any profile circle to remove it from this device.")
+                        : I18n.t("views.login.selectProfileSub", "Select your profile to load your courses immediately.");
+                    color: Theme.text_muted;
+                    font-size: 14px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 28px;
+
+                for prof in root.profiles: ProfileCircleCard {
+                    profile: prof;
+                    manage_mode: root.is_managing_profiles;
+                    disabled: root.is_logging_in || root.is_auto_logging_in;
+                    selected => { root.select_profile(prof.id); }
+                    delete_clicked => { root.delete_profile(prof.id); }
+                }
+
+                if root.profiles.length < 5 && !root.is_managing_profiles: AddProfileCircleCard {
+                    current_count: root.profiles.length;
+                    clicked => {
+                        root.login_status_message = "";
+                        root.is_adding_account = true;
+                    }
+                }
+            }
+
+            if root.login_status_message != "": HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 460px;
+                    background: Theme.bg_card;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+
+                    HorizontalLayout {
+                        padding: 14px;
+                        alignment: center;
+
+                        Text {
+                            text: root.login_status_message;
+                            color: Theme.text_primary;
+                            font-size: 13px;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    height: 44px;
+                    border-radius: 12px;
+                    background: touch_manage.has-hover
+                        ? (root.is_managing_profiles ? Theme.accent : Theme.bg_card_hover)
+                        : (root.is_managing_profiles ? Theme.accent : transparent);
+                    border-width: 1.5px;
+                    border-color: root.is_managing_profiles ? Theme.accent : Theme.border_subtle;
+                    animate background, border-color { duration: 150ms; }
+
+                    touch_manage := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.is_managing_profiles = !root.is_managing_profiles; }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 26px;
+                        padding-right: 26px;
+                        spacing: 8px;
+                        alignment: center;
+
+                        Text {
+                            text: root.is_managing_profiles
+                                ? I18n.t("words.done", "DONE")
+                                : I18n.t("views.login.manageBtn", "MANAGE PROFILES");
+                            color: root.is_managing_profiles
+                                ? #ffffff
+                                : (touch_manage.has-hover ? Theme.text_primary : Theme.text_muted);
+                            font-size: 12px;
+                            font-weight: 800;
+                            letter-spacing: 1.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Account Sign-In Form Mode
+        if root.is_adding_account || root.profiles.length == 0: HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 480px;
+                background: Theme.bg_card;
+                border-radius: 32px;
+                border-width: 1px;
+                border-color: Theme.border_subtle;
+                drop-shadow-blur: 36px;
+                drop-shadow-color: Theme.card_shadow_color;
+                drop-shadow-offset-y: 14px;
+
+                VerticalLayout {
+                    padding: 34px;
+                    spacing: 16px;
+
+                    if root.profiles.length > 0: HorizontalLayout {
+                        alignment: start;
+
+                        Rectangle {
+                            height: 32px;
+                            border-radius: 10px;
+                            background: touch_back_prof.has-hover ? Theme.bg_card_secondary : transparent;
+
+                            touch_back_prof := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.login_status_message = "";
+                                    root.is_adding_account = false;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 12px;
+                                spacing: 6px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M10 19l-7-7m0 0l7-7m-7 7h18";
+                                        stroke_color: Theme.text_secondary;
+                                        size: 15px;
+                                    }
+                                }
+
+                                Text {
+                                    text: "\{I18n.t("views.login.backToProfiles", "Back to Profiles")} (\{root.profiles.length}/5)";
+                                    color: Theme.text_secondary;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            alignment: center;
+
+                            BrandMark {
+                                size: 78px;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+
+                            Text {
+                                text: "UDELER";
+                                font-size: 26px;
+                                font-weight: 900;
+                                letter-spacing: 1.5px;
+                                color: Theme.text_primary;
+                            }
+
+                            Text {
+                                text: "REBORN";
+                                font-size: 26px;
+                                font-weight: 900;
+                                letter-spacing: 1.5px;
+                                color: Theme.text_gradient;
+                            }
+                        }
+
+                        Text {
+                            text: I18n.t("views.login.linkAccountSub", "Link a Udemy account (up to 5 profiles supported)");
+                            font-size: 13px;
+                            font-weight: 500;
+                            color: Theme.text_muted;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card_secondary;
+                        border-radius: 16px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                spacing: 12px;
+                                alignment: start;
+
+                                CustomToggleSwitch {
+                                    checked <=> root.is_business_login;
+                                }
+
+                                Text {
+                                    text: I18n.t("views.login.businessAccount", "Udemy Business Account");
+                                    color: Theme.text_primary;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            if root.is_business_login: VerticalLayout {
+                                spacing: 6px;
+
+                                Text {
+                                    text: I18n.t("views.login.orgSubdomain", "ORGANIZATION SUBDOMAIN");
+                                    color: Theme.text_muted;
+                                    font-size: 10px;
+                                    font-weight: 800;
+                                    letter-spacing: 1px;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: "https://";
+                                        color: Theme.text_muted;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+
+                                    CustomStyledInput {
+                                        horizontal-stretch: 1;
+                                        placeholder: "your-company";
+                                        text <=> root.login_subdomain;
+                                    }
+
+                                    Text {
+                                        text: ".udemy.com";
+                                        color: Theme.text_muted;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    PrimaryGradientButton {
+                        icon_commands: "M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1";
+                        text: root.is_auto_logging_in
+                            ? I18n.t("views.login.waitingLogin", "Waiting for sign-in in popup...")
+                            : (root.is_business_login
+                            ? I18n.t("views.login.signInBusiness", "Sign in via Udemy Business")
+                            : I18n.t("views.login.signInNormal", "Sign in securely via Udemy"));
+                        loading: root.is_auto_logging_in;
+                        enabled: !root.is_auto_logging_in && !root.is_logging_in;
+                        clicked => {
+                            root.browser_login_requested(root.is_business_login ? root.login_subdomain : "");
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 12px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        Text {
+                            text: I18n.t("views.login.manualToken", "OR MANUAL TOKEN");
+                            color: Theme.text_muted;
+                            font-size: 10px;
+                            font-weight: 800;
+                            letter-spacing: 1px;
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: I18n.t("views.login.udemyAccessToken", "Udemy Access Token");
+                            color: Theme.text_secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+
+                        TokenInputField {
+                            placeholder: I18n.t("views.login.tokenPlaceholder", "Paste your token here (Ctrl+V)...");
+                            text <=> root.login_token;
+                            enabled: !root.is_logging_in && !root.is_auto_logging_in;
+                            paste_clicked => { root.paste_token_requested(); }
+                        }
+
+                        Rectangle {
+                            height: 24px;
+
+                            touch_help := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.show_token_help_modal = true; }
+                            }
+
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 6px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
+                                        stroke_color: touch_help.has-hover ? Theme.accent : Theme.text_muted;
+                                        size: 14px;
+                                    }
+                                }
+
+                                Text {
+                                    text: I18n.t("views.login.howTo", "How to find your token");
+                                    color: touch_help.has-hover ? Theme.accent : Theme.text_muted;
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        SecondaryDarkButton {
+                            text: root.is_logging_in
+                                ? I18n.t("views.login.connecting", "Saving & Connecting...")
+                                : I18n.t("views.login.manualLogin", "Save Profile & Login");
+                            enabled: !root.is_logging_in && !root.is_auto_logging_in && root.login_token != "";
+                            clicked => {
+                                root.login_requested(
+                                    root.login_token,
+                                    root.is_business_login ? root.login_subdomain : "");
+                            }
+                        }
+                    }
+
+                    if root.login_status_message != "": Rectangle {
+                        background: #ef44441a;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #ef444455;
+
+                        HorizontalLayout {
+                            padding: 12px;
+                            alignment: center;
+
+                            Text {
+                                text: root.login_status_message;
+                                color: #fca5a5;
+                                font-size: 12px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Footer
+        Text {
+            text: I18n.t("views.login.endToEnd", "END-TO-END ENCRYPTED STORAGE • UP TO 5 ACCOUNTS");
+            color: Theme.text_muted;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 2px;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.show_language_menu: Rectangle {
+
+        TouchArea {
+            clicked => { root.show_language_menu = false; }
+        }
+
+        Rectangle {
+            x: 32px;
+            y: 78px;
+            width: 240px;
+            height: Math.min(320px, I18n.locales.length * 44px + 16px);
+            background: Theme.bg_card;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: Theme.border_subtle;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: Theme.card_shadow_color;
+            drop-shadow-offset-y: 8px;
+            clip: true;
+
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: lang_list.preferred-height;
+
+                lang_list := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    padding: 8px;
+                    spacing: 4px;
+
+                    for loc in I18n.locales: Rectangle {
+                        height: 40px;
+                        border-radius: 10px;
+                        background: I18n.current_code == loc.code
+                            ? Theme.accent
+                            : (touch_lang_item.has-hover ? Theme.bg_card_hover : transparent);
+
+                        touch_lang_item := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select_language(loc.code); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            alignment: space-between;
+
+                            Text {
+                                text: "\{loc.name} (\{loc.country_code})";
+                                color: I18n.current_code == loc.code ? #ffffff : Theme.text_primary;
+                                font-size: 13px;
+                                font-weight: I18n.current_code == loc.code ? 700 : 500;
+                                vertical-alignment: center;
+                            }
+
+                            if I18n.current_code == loc.code: Text {
+                                text: "✓";
+                                color: #ffffff;
+                                font-size: 14px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.show_token_help_modal: Rectangle {
+        background: #000000b3;
+
+        TouchArea {
+            clicked => { root.show_token_help_modal = false; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Math.min(540px, root.width - 48px);
+                    background: Theme.bg_card;
+                    border-radius: 28px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 36px;
+                    drop-shadow-color: #000000aa;
+                    drop-shadow-offset-y: 14px;
+
+                    TouchArea { } // Suppress backdrop click propagation
+
+                    VerticalLayout {
+                        padding: 32px;
+                        spacing: 20px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                spacing: 14px;
+                                alignment: start;
+
+                                Rectangle {
+                                    width: 46px;
+                                    height: 46px;
+                                    border-radius: 14px;
+                                    background: Theme.bg_card_secondary;
+                                    border-width: 1px;
+                                    border-color: Theme.accent;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z";
+                                                stroke_color: Theme.accent;
+                                                size: 22px;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("components.helpModal.locateToken", "Locate Your Token");
+                                        color: Theme.text_primary;
+                                        font-size: 20px;
+                                        font-weight: 800;
+                                    }
+
+                                    Text {
+                                        text: I18n.t("components.helpModal.followSteps", "Follow these 4 steps in your browser to link your account.");
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                border-radius: 17px;
+                                background: touch_modal_x.has-hover ? (Theme.is_dark ? #ffffff20 : #00000018) : transparent;
+
+                                touch_modal_x := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show_token_help_modal = false; }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M6 18L18 6M6 6l12 12";
+                                            stroke_color: Theme.text_secondary;
+                                            size: 16px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 10px;
+
+                            Rectangle {
+                                background: Theme.bg_card_secondary;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 14px;
+
+                                    Rectangle {
+                                        width: 28px;
+                                        height: 28px;
+                                        border-radius: 14px;
+                                        background: Theme.accent_glow;
+
+                                        Text {
+                                            text: "1";
+                                            color: Theme.accent;
+                                            font-size: 13px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: I18n.t("components.helpModal.step1", "Open your web browser and log in to your Udemy account.");
+                                        color: Theme.text_secondary;
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                background: Theme.bg_card_secondary;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 14px;
+
+                                    Rectangle {
+                                        width: 28px;
+                                        height: 28px;
+                                        border-radius: 14px;
+                                        background: Theme.accent_glow;
+
+                                        Text {
+                                            text: "2";
+                                            color: Theme.accent;
+                                            font-size: 13px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: I18n.t("components.helpModal.step2", "Press F12 (or right-click and select 'Inspect') to open Developer Tools.");
+                                        color: Theme.text_secondary;
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                background: Theme.bg_card_secondary;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 14px;
+
+                                    Rectangle {
+                                        width: 28px;
+                                        height: 28px;
+                                        border-radius: 14px;
+                                        background: Theme.accent_glow;
+
+                                        Text {
+                                            text: "3";
+                                            color: Theme.accent;
+                                            font-size: 13px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: I18n.t("components.helpModal.step3", "Navigate to the Application tab (Chrome/Edge) or Storage tab (Firefox).");
+                                        color: Theme.text_secondary;
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                background: Theme.bg_card_secondary;
+                                border-radius: 14px;
+                                border-width: 1.5px;
+                                border-color: Theme.accent;
+
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 14px;
+
+                                    Rectangle {
+                                        width: 28px;
+                                        height: 28px;
+                                        border-radius: 14px;
+                                        background: Theme.accent;
+
+                                        Text {
+                                            text: "4";
+                                            color: #ffffff;
+                                            font-size: 13px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: I18n.t("components.helpModal.step4", "Expand Cookies -> click https://www.udemy.com -> copy the value of access_token.");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        SecondaryDarkButton {
+                            text: I18n.t("components.helpModal.gotToken", "I've got my token");
+                            clicked => { root.show_token_help_modal = false; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

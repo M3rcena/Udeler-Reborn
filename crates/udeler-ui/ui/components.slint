@@ -1,0 +1,997 @@
+import { ScrollView } from "std-widgets.slint";
+import { ProfileItem, CourseItem, I18n, Theme } from "./theme.slint";
+
+// Vector Graphics and Reusable UI Components
+
+export component SvgIcon {
+    in property <string> commands: "";
+    in property <color> stroke_color: #ffffff;
+    in property <length> stroke_width: 2px;
+    in property <color> fill_color: transparent;
+    in property <length> size: 20px;
+    in property <float> viewbox_width: 24;
+    in property <float> viewbox_height: 24;
+
+    width: root.size;
+    height: root.size;
+
+    Path {
+        x: 0px;
+        y: 0px;
+        width: root.size;
+        height: root.size;
+        commands: root.commands;
+        stroke: root.stroke_color;
+        stroke-width: root.stroke_width;
+        fill: root.fill_color;
+        viewbox-width: root.viewbox_width;
+        viewbox-height: root.viewbox_height;
+    }
+}
+
+// Brand emblem vector geometry and glow layer
+export component BrandMark {
+    in property <length> size: 64px;
+    width: root.size;
+    height: root.size;
+
+    // Soft radial glow behind the vector emblem
+    Rectangle {
+        x: -root.size * 0.15;
+        y: -root.size * 0.15;
+        width: root.size * 1.3;
+        height: root.size * 1.3;
+        border-radius: self.width / 2;
+        background: @radial-gradient(circle, Theme.accent_glow 0%, transparent 70%);
+    }
+
+    // Vector particle geometry mapped to viewbox coordinates
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-x: 60;
+        viewbox-y: 60;
+        viewbox-width: 280;
+        viewbox-height: 280;
+        fill: Theme.logo_gradient;
+        commands: "M 200 67 A 3 3 0 1 0 200 73 A 3 3 0 1 0 200 67 Z " +
+            "M 160 83 A 2 2 0 1 0 160 87 A 2 2 0 1 0 160 83 Z " +
+            "M 115 116 A 4 4 0 1 0 115 124 A 4 4 0 1 0 115 116 Z " +
+            "M 150 103 A 2 2 0 1 0 150 107 A 2 2 0 1 0 150 103 Z " +
+            "M 290 186 A 4 4 0 1 0 290 194 A 4 4 0 1 0 290 186 Z " +
+            "M 275 213 A 2 2 0 1 0 275 217 A 2 2 0 1 0 275 213 Z " +
+            "M 125 238 A 2 2 0 1 0 125 242 A 2 2 0 1 0 125 238 Z " +
+            "M 310 262 A 3 3 0 1 0 310 268 A 3 3 0 1 0 310 262 Z " +
+            "M 245 286 A 4 4 0 1 0 245 294 A 4 4 0 1 0 245 286 Z " +
+            "M 140 307 A 3 3 0 1 0 140 313 A 3 3 0 1 0 140 307 Z " +
+            "M 200 326 A 4 4 0 1 0 200 334 A 4 4 0 1 0 200 326 Z " +
+            "M 240 76 A 4 4 0 1 0 240 84 A 4 4 0 1 0 240 76 Z " +
+            "M 220 98 A 2 2 0 1 0 220 102 A 2 2 0 1 0 220 98 Z " +
+            "M 180 106 A 4 4 0 1 0 180 114 A 4 4 0 1 0 180 106 Z " +
+            "M 245 108 A 2 2 0 1 0 245 112 A 2 2 0 1 0 245 108 Z " +
+            "M 280 112 A 3 3 0 1 0 280 118 A 3 3 0 1 0 280 112 Z " +
+            "M 310 158 A 2 2 0 1 0 310 162 A 2 2 0 1 0 310 158 Z " +
+            "M 90 167 A 3 3 0 1 0 90 173 A 3 3 0 1 0 90 167 Z " +
+            "M 115 195 A 5 5 0 1 0 115 205 A 5 5 0 1 0 115 195 Z " +
+            "M 325 206 A 4 4 0 1 0 325 214 A 4 4 0 1 0 325 206 Z " +
+            "M 85 218 A 2 2 0 1 0 85 222 A 2 2 0 1 0 85 218 Z " +
+            "M 285 237 A 3 3 0 1 0 285 243 A 3 3 0 1 0 285 237 Z " +
+            "M 145 263 A 2 2 0 1 0 145 267 A 2 2 0 1 0 145 263 Z " +
+            "M 105 266 A 4 4 0 1 0 105 274 A 4 4 0 1 0 105 266 Z " +
+            "M 170 285 A 5 5 0 1 0 170 295 A 5 5 0 1 0 170 285 Z " +
+            "M 210 303 A 2 2 0 1 0 210 307 A 2 2 0 1 0 210 303 Z " +
+            "M 270 313 A 2 2 0 1 0 270 317 A 2 2 0 1 0 270 313 Z";
+    }
+
+    // Center U Arc with rounded caps
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-x: 60;
+        viewbox-y: 60;
+        viewbox-width: 280;
+        viewbox-height: 280;
+        stroke: Theme.logo_gradient;
+        stroke-width: root.size * 0.092;
+        commands: "M 150 140 L 150 210 A 50 50 0 0 0 250 210 L 250 140";
+    }
+}
+
+// Full Horizontal Brand Logo (Vector Emblem + UDELER REBORN Gradient Text)
+export component BrandLogo {
+    in property <length> mark_size: 52px;
+    in property <length> font_size: 22px;
+
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+
+            BrandMark {
+                size: root.mark_size;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: 7px;
+
+                Text {
+                    text: "UDELER";
+                    font-size: root.font_size;
+                    font-weight: 900;
+                    letter-spacing: 1.5px;
+                    color: Theme.text_primary;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: "REBORN";
+                    font-size: root.font_size;
+                    font-weight: 900;
+                    letter-spacing: 1.5px;
+                    color: Theme.text_gradient;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export component CustomToggleSwitch {
+    in-out property <bool> checked: false;
+    callback toggled();
+
+    width: 46px;
+    height: 26px;
+
+    Rectangle {
+        border-radius: 13px;
+        background: root.checked ? Theme.accent : (Theme.is_dark ? #272a40 : #cbd5e1);
+        drop-shadow-blur: root.checked ? 10px : 0px;
+        drop-shadow-color: root.checked ? Theme.accent_glow : transparent;
+        animate background { duration: 160ms; }
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.checked = !root.checked;
+                root.toggled();
+            }
+        }
+
+        Rectangle {
+            x: root.checked ? 23px : 3px;
+            y: 3px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: #ffffff;
+            drop-shadow-blur: 4px;
+            drop-shadow-color: #00000040;
+            animate x {
+                duration: 160ms;
+                easing: ease-in-out;
+            }
+        }
+    }
+}
+
+export component PrimaryGradientButton {
+    in property <string> text: "";
+    in property <string> icon_commands: "";
+    in property <bool> enabled: true;
+    in property <bool> loading: false;
+    callback clicked();
+
+    height: 50px;
+
+    Rectangle {
+        border-radius: 16px;
+        background: !root.enabled
+            ? (Theme.is_dark ? #ffffff12 : #cbd5e1)
+            : (touch.has-hover ? Theme.btn_bg_hover : Theme.btn_bg);
+        border-width: 1px;
+        border-color: root.enabled ? Theme.btn_top_light_border : #ffffff18;
+        drop-shadow-blur: touch.has-hover && root.enabled ? 22px : 14px;
+        drop-shadow-color: root.enabled ? Theme.accent_glow : transparent;
+        drop-shadow-offset-y: 4px;
+
+        touch := TouchArea {
+            enabled: root.enabled && !root.loading;
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => { root.clicked(); }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+
+            if root.icon_commands != "": VerticalLayout {
+                alignment: center;
+
+                SvgIcon {
+                    commands: root.icon_commands;
+                    size: 18px;
+                }
+            }
+
+            Text {
+                text: root.text;
+                color: #ffffff;
+                font-size: 14px;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component SecondaryDarkButton {
+    in property <string> text: "";
+    in property <string> icon_commands: "";
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 48px;
+
+    Rectangle {
+        border-radius: 16px;
+        background: !root.enabled
+            ? (Theme.is_dark ? #161826 : #f1f5f9)
+            : (touch.has-hover ? (Theme.is_dark ? #282c42 : #e2e8f0) : (Theme.is_dark ? #1e2133 : #f8fafc));
+        border-width: 1px;
+        border-color: touch.has-hover && root.enabled ? Theme.border_hover : Theme.border_subtle;
+        animate background { duration: 150ms; }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => { root.clicked(); }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            if root.icon_commands != "": VerticalLayout {
+                alignment: center;
+
+                SvgIcon {
+                    commands: root.icon_commands;
+                    stroke_color: root.enabled ? Theme.text_primary : Theme.text_muted;
+                    size: 16px;
+                }
+            }
+            Text {
+                text: root.text;
+                color: root.enabled ? Theme.text_primary : Theme.text_muted;
+                font-size: 14px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component PillButton {
+    in property <string> text: "";
+    in property <string> icon_commands: "";
+    in property <color> icon_color: Theme.text_primary;
+    callback clicked();
+
+    height: 40px;
+
+    Rectangle {
+        border-radius: 12px;
+        background: touch.has-hover
+            ? (Theme.is_dark ? #ffffff18 : #0000000d)
+            : (Theme.is_dark ? #ffffff0c : #ffffff);
+        border-width: 1px;
+        border-color: touch.has-hover ? Theme.border_hover : Theme.border_subtle;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: Theme.card_shadow_color;
+        animate background { duration: 150ms; }
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+            alignment: center;
+            if root.icon_commands != "": VerticalLayout {
+                alignment: center;
+
+                SvgIcon {
+                    commands: root.icon_commands;
+                    stroke_color: root.icon_color;
+                    size: 16px;
+                }
+            }
+            Text {
+                text: root.text;
+                color: Theme.text_primary;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component CustomStyledInput {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder: "";
+    in property <bool> is_password: false;
+    in property <bool> enabled: true;
+    in property <string> icon_commands: "";
+    callback edited();
+
+    height: 48px;
+    min-width: 0px;
+
+    Rectangle {
+        border-radius: 14px;
+        background: Theme.bg_input;
+        border-width: 1.5px;
+        border-color: input.has-focus ? Theme.accent : Theme.border_input;
+        animate border-color { duration: 150ms; }
+        clip: true;
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+
+            if root.icon_commands != "": VerticalLayout {
+                alignment: center;
+
+                SvgIcon {
+                    commands: root.icon_commands;
+                    stroke_color: input.has-focus ? Theme.accent : Theme.text_muted;
+                    size: 16px;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                clip: true;
+
+                input := TextInput {
+                    width: 100%;
+                    height: 100%;
+                    color: Theme.text_primary;
+                    font-size: 13px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    input-type: root.is_password ? InputType.password : InputType.text;
+                    enabled: root.enabled;
+                    edited => { root.edited(); }
+                }
+
+                if input.text == "": Text {
+                    x: 0px;
+                    width: 100%;
+                    height: 100%;
+                    text: root.placeholder;
+                    color: Theme.text_muted;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export component TokenInputField {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder: "Paste your token here...";
+    in property <bool> enabled: true;
+    in-out property <bool> show_token: false;
+    callback paste_clicked();
+    callback edited();
+
+    height: 48px;
+    min-width: 0px;
+
+    Rectangle {
+        border-radius: 14px;
+        background: Theme.bg_input;
+        border-width: 1.5px;
+        border-color: input.has-focus ? Theme.accent : Theme.border_input;
+        animate border-color { duration: 150ms; }
+        clip: true;
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 12px;
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: center;
+
+                SvgIcon {
+                    commands: "M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z";
+                    stroke_color: input.has-focus ? Theme.accent : Theme.text_muted;
+                    size: 16px;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                clip: true;
+
+                input := TextInput {
+                    width: 100%;
+                    height: 100%;
+                    color: Theme.text_primary;
+                    font-size: 13px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    input-type: root.show_token ? InputType.text : InputType.password;
+                    enabled: root.enabled;
+                    edited => { root.edited(); }
+                    key-pressed(event) => {
+                        if (event.modifiers.control && (event.text == "v" || event.text == "V")) {
+                            root.paste_clicked();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+
+                if input.text == "": Text {
+                    x: 0px;
+                    width: 100%;
+                    height: 100%;
+                    text: root.placeholder;
+                    color: Theme.text_muted;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Visibility toggle for masked credential input
+            if input.text != "": VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 8px;
+                    background: touch_eye.has-hover ? (Theme.is_dark ? #ffffff15 : #00000010) : transparent;
+
+                    touch_eye := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.show_token = !root.show_token; }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            SvgIcon {
+                                commands: root.show_token
+                                    ? "M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18"
+                                    : "M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z";
+                                stroke_color: touch_eye.has-hover ? Theme.accent : Theme.text_muted;
+                                size: 16px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ProfileCircleCard {
+    in property <ProfileItem> profile;
+    in property <bool> manage_mode: false;
+    in property <bool> disabled: false;
+    callback selected();
+    callback delete_clicked();
+
+    width: 156px;
+    height: 204px;
+
+    property <brush> ring_gradient: root.profile.color_index == 1
+        ? @linear-gradient(135deg, #2563eb 0%, #06b6d4 100%)
+        : (root.profile.color_index == 2
+        ? @linear-gradient(135deg, #10b981 0%, #059669 100%)
+        : (root.profile.color_index == 3
+        ? @linear-gradient(135deg, #e11d48 0%, #f43f5e 100%)
+        : (root.profile.color_index == 4
+        ? @linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)
+        : @linear-gradient(135deg, #9333ea 0%, #ec4899 100%))));
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 132px;
+                height: 132px;
+
+                Rectangle {
+                    y: touch_prof.has-hover ? -4px : 0px;
+                    width: 132px;
+                    height: 132px;
+                    border-radius: 66px;
+                    background: root.ring_gradient;
+                    drop-shadow-blur: touch_prof.has-hover ? 28px : 14px;
+                    drop-shadow-color: touch_prof.has-hover ? Theme.accent_glow : #00000066;
+                    drop-shadow-offset-y: touch_prof.has-hover ? 8px : 4px;
+                    animate y, drop-shadow-blur {
+                        duration: 180ms;
+                        easing: ease-out;
+                    }
+
+                    Rectangle {
+                        x: 4px;
+                        y: 4px;
+                        width: 124px;
+                        height: 124px;
+                        border-radius: 62px;
+                        background: Theme.bg_card;
+                        clip: true;
+
+                        if root.profile.has_avatar: Image {
+                            source: root.profile.avatar;
+                            width: 100%;
+                            height: 100%;
+                            image-fit: cover;
+                        }
+
+                        if !root.profile.has_avatar: Rectangle {
+                            background: root.ring_gradient;
+
+                            Text {
+                                text: root.profile.initials;
+                                color: #ffffff;
+                                font-size: 40px;
+                                font-weight: 900;
+                                letter-spacing: 1px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    touch_prof := TouchArea {
+                        enabled: !root.disabled;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (root.manage_mode) {
+                                root.delete_clicked();
+                            } else {
+                                root.selected();
+                            }
+                        }
+                    }
+
+                    if root.manage_mode: Rectangle {
+                        width: 124px;
+                        height: 124px;
+                        x: 4px;
+                        y: 4px;
+                        border-radius: 62px;
+                        background: #00000099;
+
+                        HorizontalLayout {
+                            alignment: center;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 44px;
+                                    height: 44px;
+                                    border-radius: 22px;
+                                    background: #ef4444;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16";
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.profile.is_business: Rectangle {
+                        x: 78px;
+                        y: 98px;
+                        width: 48px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: #0f172a;
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+
+                        Text {
+                            text: I18n.t("words.pro", "PRO");
+                            color: #ffffff;
+                            font-size: 9px;
+                            font-weight: 900;
+                            letter-spacing: 0.8px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: root.profile.name;
+                color: touch_prof.has-hover ? Theme.text_primary : Theme.text_secondary;
+                font-size: 15px;
+                font-weight: touch_prof.has-hover ? 800 : 600;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.profile.is_business
+                    ? "\{root.profile.subdomain}.udemy.com"
+                    : I18n.t("views.login.personalAccount", "Personal Account");
+                color: Theme.text_muted;
+                font-size: 11px;
+                font-weight: 500;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component AddProfileCircleCard {
+    in property <int> current_count: 0;
+    callback clicked();
+
+    width: 156px;
+    height: 204px;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                y: touch_add.has-hover ? -4px : 0px;
+                width: 132px;
+                height: 132px;
+                border-radius: 66px;
+                background: touch_add.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+                border-width: 2px;
+                border-color: touch_add.has-hover ? Theme.accent : Theme.border_subtle;
+                drop-shadow-blur: touch_add.has-hover ? 24px : 12px;
+                drop-shadow-color: touch_add.has-hover ? Theme.accent_glow : Theme.card_shadow_color;
+                animate y, background, border-color, drop-shadow-blur {
+                    duration: 180ms;
+                    easing: ease-out;
+                }
+
+                touch_add := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.clicked(); }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        SvgIcon {
+                            commands: "M12 4v16m8-8H4";
+                            stroke_color: touch_add.has-hover ? Theme.accent : Theme.text_muted;
+                            size: 42px;
+                            stroke_width: 2.5px;
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: I18n.t("views.login.addAccount", "Add Account");
+                color: touch_add.has-hover ? Theme.text_primary : Theme.text_secondary;
+                font-size: 15px;
+                font-weight: touch_add.has-hover ? 800 : 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "\{root.current_count} \{I18n.t("views.login.slotsUsed", "of 5 slots used")}";
+                color: Theme.text_muted;
+                font-size: 11px;
+                font-weight: 500;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+export component CourseCard {
+    in property <CourseItem> course;
+    callback toggle_select();
+    callback toggle_pin();
+    callback open_contents();
+    callback download_now();
+
+    Rectangle {
+        border-radius: 20px;
+        background: card_hover.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+        border-width: root.course.selected ? 2px : 1px;
+        border-color: root.course.selected
+            ? Theme.accent
+            : (card_hover.has-hover ? Theme.accent : Theme.border_subtle);
+        drop-shadow-blur: card_hover.has-hover ? 26px : 14px;
+        drop-shadow-color: root.course.selected || card_hover.has-hover
+            ? Theme.accent_glow
+            : Theme.card_shadow_color;
+        drop-shadow-offset-y: card_hover.has-hover ? 8px : 4px;
+        clip: true;
+        animate background, border-color, drop-shadow-blur { duration: 160ms; }
+
+        card_hover := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open_contents(); }
+        }
+
+        VerticalLayout {
+
+            // 16:9 Thumbnail Header
+            Rectangle {
+                height: 158px;
+                background: Theme.bg_card_secondary;
+                clip: true;
+
+                if root.course.thumb.width > 0: Image {
+                    source: root.course.thumb;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: cover;
+                }
+
+                // Fallback placeholder while thumbnail loads
+                if root.course.thumb.width == 0: Rectangle {
+                    background: Theme.bg_card_secondary;
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            SvgIcon {
+                                commands: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253";
+                                stroke_color: Theme.text_muted;
+                                size: 36px;
+                            }
+                        }
+                    }
+                }
+
+                // Subtle bottom gradient scrim
+                Rectangle {
+                    y: parent.height - 48px;
+                    width: 100%;
+                    height: 48px;
+                    background: @linear-gradient(180deg, transparent 0%, #00000088 100%);
+                }
+
+                // Top-Left Floating Selection Checkbox
+                Rectangle {
+                    x: 12px;
+                    y: 12px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 9px;
+                    background: root.course.selected
+                        ? Theme.accent
+                        : (touch_check.has-hover ? #0f172acc : #0f172a88);
+                    border-width: 1.5px;
+                    border-color: root.course.selected ? #ffffffcc : #ffffff55;
+                    animate background, border-color { duration: 140ms; }
+
+                    touch_check := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle_select(); }
+                    }
+
+                    if root.course.selected: HorizontalLayout {
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            SvgIcon {
+                                commands: "M5 13l4 4L19 7";
+                                size: 15px;
+                                stroke_width: 2.6px;
+                            }
+                        }
+                    }
+                }
+
+                // Top-Right Floating Pin Course Button
+                Rectangle {
+                    x: parent.width - self.width - 12px;
+                    y: 12px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 9px;
+                    background: root.course.is_pinned
+                        ? Theme.accent
+                        : (touch_pin.has-hover ? #0f172acc : #0f172a88);
+                    border-width: 1px;
+                    border-color: root.course.is_pinned ? #ffffffcc : #ffffff44;
+                    animate background, border-color { duration: 140ms; }
+
+                    touch_pin := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle_pin(); }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            SvgIcon {
+                                commands: "M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z";
+                                fill_color: root.course.is_pinned ? #ffffff : transparent;
+                                size: 14px;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card Body (Title + Action Buttons)
+            VerticalLayout {
+                vertical-stretch: 1;
+                padding: 16px;
+                spacing: 12px;
+                alignment: space-between;
+
+                Text {
+                    text: root.course.title;
+                    color: Theme.text_primary;
+                    font-size: 14px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    max-height: 42px;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    // Secondary Action: Curriculum / Contents
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: touch_content.has-hover ? Theme.bg_card_secondary : transparent;
+                        border-width: 1px;
+                        border-color: touch_content.has-hover ? Theme.accent : Theme.border_subtle;
+                        animate background, border-color { duration: 140ms; }
+
+                        touch_content := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open_contents(); }
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M4 6h16M4 12h16M4 18h10";
+                                    stroke_color: touch_content.has-hover ? Theme.accent : Theme.text_secondary;
+                                    size: 14px;
+                                }
+                            }
+
+                            Text {
+                                text: I18n.t("views.courses.contents", "Contents");
+                                color: touch_content.has-hover ? Theme.text_primary : Theme.text_secondary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Primary Action: Download Course (or Saved badge when already downloaded)
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: root.course.is_downloaded
+                            ? #10b9811f
+                            : (touch_dl.has-hover ? Theme.btn_bg_hover : Theme.btn_bg);
+                        border-width: 1px;
+                        border-color: root.course.is_downloaded
+                            ? #10b98155
+                            : Theme.btn_top_light_border;
+                        drop-shadow-blur: (!root.course.is_downloaded && touch_dl.has-hover) ? 12px : 0px;
+                        drop-shadow-color: Theme.accent_glow;
+
+                        touch_dl := TouchArea {
+                            enabled: !root.course.is_downloaded;
+                            mouse-cursor: root.course.is_downloaded ? default : pointer;
+                            clicked => { root.download_now(); }
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: root.course.is_downloaded
+                                        ? "M5 13l4 4L19 7"
+                                        : "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                    stroke_color: root.course.is_downloaded ? #10b981 : #ffffff;
+                                    size: 14px;
+                                }
+                            }
+
+                            Text {
+                                text: root.course.is_downloaded
+                                    ? I18n.t("words.saved", "Saved")
+                                    : I18n.t("views.courses.download", "Download");
+                                color: root.course.is_downloaded ? #10b981 : #ffffff;
+                                font-size: 12px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

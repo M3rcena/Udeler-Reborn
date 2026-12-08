@@ -1,0 +1,1157 @@
+import { ScrollView } from "std-widgets.slint";
+import { CurriculumLecture, VolumeItem, I18n, Theme } from "./theme.slint";
+import { SvgIcon } from "./components.slint";
+
+export component CurriculumModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <int> curriculum_course_id: 0;
+    in-out property <string> curriculum_course_title: "";
+    in-out property <image> curriculum_course_thumb: @image-url("brand.png");
+    in-out property <bool> is_loading_curriculum: false;
+    in-out property <[CurriculumLecture]> curriculum_items: [];
+    in-out property <bool> curriculum_all_saved: false;
+    in-out property <int> curriculum_saved_count: 0;
+    in-out property <int> curriculum_remaining_count: 0;
+    in-out property <string> curriculum_volume_label: "Default Storage";
+    in-out property <string> curriculum_move_status: "";
+    in-out property <[VolumeItem]> storage_volumes: [];
+
+    callback close_course_content();
+    callback download_entire_course(int);
+    callback download_lecture_item(int, int);
+    callback open_course_drive_picker(int);
+
+    Rectangle {
+        background: #000000b3;
+
+        TouchArea {
+            clicked => { root.close_course_content(); }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Math.min(880px, root.width - 64px);
+                    height: Math.min(640px, root.height - 64px);
+                    background: Theme.bg_card;
+                    border-radius: 28px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 36px;
+                    drop-shadow-color: #000000aa;
+                    drop-shadow-offset-y: 14px;
+                    clip: true;
+
+                    TouchArea { } // Suppress backdrop click propagation
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 18px;
+
+                        // Modal Header
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 16px;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 14px;
+                                alignment: start;
+
+                                Rectangle {
+                                    width: 72px;
+                                    height: 44px;
+                                    border-radius: 10px;
+                                    clip: true;
+
+                                    Image {
+                                        source: root.curriculum_course_thumb;
+                                        width: 100%;
+                                        height: 100%;
+                                        image-fit: cover;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 5px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: root.curriculum_course_title;
+                                        color: Theme.text_primary;
+                                        font-size: 18px;
+                                        font-weight: 800;
+                                        overflow: elide;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+
+                                        Text {
+                                            text: "Course Curriculum";
+                                            color: Theme.accent;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+
+                                        if root.storage_volumes.length > 0: Text {
+                                            text: "•";
+                                            color: Theme.text_muted;
+                                            font-size: 12px;
+                                            vertical-alignment: center;
+                                        }
+
+                                        if root.storage_volumes.length > 0: Rectangle {
+                                            height: 24px;
+                                            border-radius: 7px;
+                                            background: touch_curr_drive.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                            border-width: 1px;
+                                            border-color: touch_curr_drive.has-hover ? Theme.accent : Theme.border_subtle;
+
+                                            touch_curr_drive := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.open_course_drive_picker(root.curriculum_course_id);
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+                                                spacing: 5px;
+                                                alignment: center;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+
+                                                    SvgIcon {
+                                                        commands: "M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2";
+                                                        stroke_color: Theme.text_secondary;
+                                                        size: 12px;
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: root.curriculum_volume_label;
+                                                    color: Theme.text_primary;
+                                                    font-size: 11px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+
+                                                Text {
+                                                    text: "Change";
+                                                    color: Theme.accent;
+                                                    font-size: 11px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                Rectangle {
+                                    height: 40px;
+                                    border-radius: 12px;
+                                    opacity: (root.is_loading_curriculum || (!root.curriculum_all_saved && root.curriculum_remaining_count == 0)) ? 0.5 : 1.0;
+                                    background: root.curriculum_all_saved
+                                        ? #10b98122
+                                        : ((root.is_loading_curriculum || root.curriculum_remaining_count == 0)
+                                        ? Theme.bg_card_secondary
+                                        : (touch_dl_all.has-hover ? Theme.btn_bg_hover : Theme.btn_bg));
+                                    border-width: 1px;
+                                    border-color: root.curriculum_all_saved
+                                        ? #10b98155
+                                        : ((root.is_loading_curriculum || root.curriculum_remaining_count == 0)
+                                        ? Theme.border_subtle
+                                        : Theme.btn_top_light_border);
+                                    drop-shadow-blur: (!root.is_loading_curriculum && !root.curriculum_all_saved && root.curriculum_remaining_count > 0) ? 12px : 0px;
+                                    drop-shadow-color: Theme.accent_glow;
+
+                                    touch_dl_all := TouchArea {
+                                        enabled: !root.is_loading_curriculum && !root.curriculum_all_saved && root.curriculum_remaining_count > 0;
+                                        mouse-cursor: (!root.is_loading_curriculum && !root.curriculum_all_saved && root.curriculum_remaining_count > 0) ? pointer : default;
+                                        clicked => {
+                                            root.download_entire_course(root.curriculum_course_id);
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 8px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: root.curriculum_all_saved
+                                                    ? "M5 13l4 4L19 7"
+                                                    : "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                                stroke_color: root.curriculum_all_saved
+                                                    ? #10b981
+                                                    : ((root.is_loading_curriculum || root.curriculum_remaining_count == 0)
+                                                    ? Theme.text_muted
+                                                    : #ffffff);
+                                                size: 16px;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: root.curriculum_all_saved
+                                                ? "All Saved"
+                                                : (root.curriculum_saved_count > 0 && root.curriculum_remaining_count > 0
+                                                ? "Download Missing (\{root.curriculum_remaining_count})"
+                                                : "Download All");
+                                            color: root.curriculum_all_saved
+                                                ? #10b981
+                                                : ((root.is_loading_curriculum || root.curriculum_remaining_count == 0)
+                                                ? Theme.text_muted
+                                                : #ffffff);
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 40px;
+                                    height: 40px;
+                                    border-radius: 20px;
+                                    background: touch_close_curr.has-hover
+                                        ? (Theme.is_dark ? #ffffff20 : #e2e8f0)
+                                        : Theme.bg_card_secondary;
+
+                                    touch_close_curr := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.close_course_content(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M6 18L18 6M6 6l12 12";
+                                                stroke_color: Theme.text_secondary;
+                                                size: 18px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        // Cross-drive verified move status notification banner
+                        if root.curriculum_move_status != "": Rectangle {
+                            background: Theme.bg_card_secondary;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: Theme.accent.transparentize(0.55);
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 10px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z";
+                                        stroke_color: Theme.accent;
+                                        size: 16px;
+                                    }
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.curriculum_move_status;
+                                    color: Theme.text_primary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        if root.is_loading_curriculum: VerticalLayout {
+                            vertical-stretch: 1;
+                            alignment: center;
+                            spacing: 14px;
+
+                            HorizontalLayout {
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
+                                        stroke_color: Theme.accent;
+                                        size: 36px;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Loading Course Curriculum...";
+                                color: Theme.text_secondary;
+                                font-size: 14px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+                        }
+
+                        if !root.is_loading_curriculum: ScrollView {
+                            vertical-stretch: 1;
+
+                            VerticalLayout {
+                                spacing: 8px;
+                                for item in root.curriculum_items: VerticalLayout {
+                                    if item.item_type == "chapter": HorizontalLayout {
+                                        padding-top: 14px;
+                                        padding-bottom: 4px;
+                                        padding-left: 4px;
+                                        spacing: 10px;
+                                        alignment: start;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                width: 8px;
+                                                height: 8px;
+                                                border-radius: 4px;
+                                                background: Theme.accent;
+                                            }
+                                        }
+
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: item.index > 0 ? "Section \{item.index}: \{item.title}" : item.title;
+                                            color: Theme.text_primary;
+                                            font-size: 15px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    if item.item_type != "chapter": HorizontalLayout {
+                                        padding-left: 16px;
+
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 54px;
+                                            background: touch_row.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                            border-radius: 14px;
+                                            border-width: 1px;
+                                            border-color: touch_row.has-hover ? Theme.border_hover : Theme.border_subtle;
+
+                                            touch_row := TouchArea { }
+
+                                            HorizontalLayout {
+                                                padding-left: 16px;
+                                                padding-right: 16px;
+                                                alignment: space-between;
+                                                spacing: 12px;
+
+                                                HorizontalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 12px;
+                                                    alignment: start;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            width: 34px;
+                                                            height: 34px;
+                                                            border-radius: 10px;
+                                                            background: item.item_type == "quiz"
+                                                                ? #a855f722
+                                                                : (item.asset_type == "Article" ? #10b98122 : Theme.accent_glow);
+
+                                                            HorizontalLayout {
+                                                                alignment: center;
+
+                                                                VerticalLayout {
+                                                                    alignment: center;
+
+                                                                    SvgIcon {
+                                                                        commands: item.item_type == "quiz"
+                                                                            ? "M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                                                                            : (item.asset_type == "Article"
+                                                                            ? "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                                                                            : "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z M21 12a9 9 0 11-18 0 9 9 0 0118 0z");
+                                                                        stroke_color: item.item_type == "quiz"
+                                                                            ? #a855f7
+                                                                            : (item.asset_type == "Article" ? #10b981 : Theme.accent);
+                                                                        size: 16px;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        horizontal-stretch: 1;
+                                                        text: item.title;
+                                                        color: Theme.text_primary;
+                                                        font-size: 13px;
+                                                        font-weight: 600;
+                                                        overflow: elide;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+
+                                                HorizontalLayout {
+                                                    spacing: 10px;
+                                                    alignment: center;
+
+                                                    if item.duration_text != "": VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            height: 26px;
+                                                            border-radius: 8px;
+                                                            background: Theme.is_dark ? #ffffff0c : #0000000a;
+
+                                                            HorizontalLayout {
+                                                                padding-left: 10px;
+                                                                padding-right: 10px;
+
+                                                                Text {
+                                                                    text: item.duration_text;
+                                                                    color: Theme.text_muted;
+                                                                    font-size: 11px;
+                                                                    font-weight: 700;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            height: 32px;
+                                                            border-radius: 10px;
+                                                            background: item.status == "saved"
+                                                                ? #10b98122
+                                                                : (item.status == "drm"
+                                                                ? (Theme.is_dark ? #ffffff0c : #e2e8f0)
+                                                                : (item.status == "downloading"
+                                                                ? Theme.accent_glow
+                                                                : (item.status == "error"
+                                                                ? (touch_dl_item.has-hover ? #ef4444 : #ef444422)
+                                                                : (touch_dl_item.has-hover ? Theme.accent : (Theme.is_dark ? #ffffff12 : #e2e8f0)))));
+                                                            border-width: 1px;
+                                                            border-color: item.status == "saved"
+                                                                ? #10b98144
+                                                                : (item.status == "" && touch_dl_item.has-hover
+                                                                ? Theme.btn_top_light_border
+                                                                : Theme.border_subtle);
+
+                                                            touch_dl_item := TouchArea {
+                                                                enabled: item.status == "" || item.status == "error";
+                                                                mouse-cursor: (item.status == "" || item.status == "error") ? pointer : default;
+                                                                clicked => {
+                                                                    root.download_lecture_item(root.curriculum_course_id, item.id);
+                                                                }
+                                                            }
+
+                                                            HorizontalLayout {
+                                                                padding-left: 12px;
+                                                                padding-right: 12px;
+                                                                spacing: 6px;
+
+                                                                VerticalLayout {
+                                                                    alignment: center;
+
+                                                                    SvgIcon {
+                                                                        commands: item.status == "saved"
+                                                                            ? "M5 13l4 4L19 7"
+                                                                            : (item.status == "drm"
+                                                                            ? "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                                                                            : "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4");
+                                                                        stroke_color: item.status == "saved"
+                                                                            ? #10b981
+                                                                            : (item.status == "drm"
+                                                                            ? Theme.text_muted
+                                                                            : (item.status == "downloading"
+                                                                            ? Theme.accent
+                                                                            : (item.status == "error"
+                                                                            ? (touch_dl_item.has-hover ? #ffffff : #ef4444)
+                                                                            : (touch_dl_item.has-hover ? #ffffff : Theme.text_secondary))));
+                                                                        size: 14px;
+                                                                    }
+                                                                }
+
+                                                                Text {
+                                                                    text: item.status == "saved"
+                                                                        ? I18n.t("words.saved", "Saved")
+                                                                        : (item.status == "drm"
+                                                                        ? I18n.t("words.drmProtected", "DRM Protected")
+                                                                        : (item.status == "downloading"
+                                                                        ? I18n.t("words.downloading", "Downloading...")
+                                                                        : (item.status == "error"
+                                                                        ? I18n.t("words.retry", "Retry")
+                                                                        : I18n.t("views.courses.download", "Download"))));
+                                                                    color: item.status == "saved"
+                                                                        ? #10b981
+                                                                        : (item.status == "drm"
+                                                                        ? Theme.text_muted
+                                                                        : (item.status == "downloading"
+                                                                        ? Theme.accent
+                                                                        : (item.status == "error"
+                                                                        ? (touch_dl_item.has-hover ? #ffffff : #ef4444)
+                                                                        : (touch_dl_item.has-hover ? #ffffff : Theme.text_secondary))));
+                                                                    font-size: 12px;
+                                                                    font-weight: 600;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DrivePickerModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <string> drive_picker_title: "Choose Storage Drive";
+    in-out property <string> drive_picker_subtitle: "";
+    in-out property <string> drive_picker_action_label: "Download Here";
+    in-out property <string> drive_picker_selected_id: "";
+    in-out property <bool> drive_picker_is_move_mode: false;
+    in-out property <string> default_storage_path_display: "";
+    in-out property <string> setting_download_path: "";
+    in-out property <[VolumeItem]> storage_volumes: [];
+
+    callback confirm_drive_picker(string);
+    callback cancel_drive_picker();
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        background: #000000aa;
+
+        TouchArea {
+            clicked => { root.cancel_drive_picker(); }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 520px;
+                    border-radius: 22px;
+                    background: Theme.bg_card;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 36px;
+                    drop-shadow-color: #00000080;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 12px;
+                                alignment: start;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: Theme.accent.transparentize(0.86);
+                                        border-width: 1px;
+                                        border-color: Theme.accent.transparentize(0.55);
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2";
+                                                    stroke_color: Theme.accent;
+                                                    size: 19px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: root.drive_picker_title;
+                                        color: Theme.text_primary;
+                                        font-size: 17px;
+                                        font-weight: 800;
+                                    }
+
+                                    if root.drive_picker_subtitle != "": Text {
+                                        text: root.drive_picker_subtitle;
+                                        color: Theme.text_secondary;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: touch_close_dp.has-hover
+                                        ? (Theme.is_dark ? #ffffff20 : #e2e8f0)
+                                        : Theme.bg_card_secondary;
+
+                                    touch_close_dp := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.cancel_drive_picker(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M6 18L18 6M6 6l12 12";
+                                                stroke_color: Theme.text_secondary;
+                                                size: 16px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        Flickable {
+                            height: Math.min(280px, (root.storage_volumes.length + 1) * 68px + root.storage_volumes.length * 10px);
+                            content-width: self.width;
+                            content-height: dp_list.preferred-height;
+
+                            dp_list := VerticalLayout {
+                                spacing: 10px;
+                                width: parent.width;
+
+                                Rectangle {
+                                    height: 64px;
+                                    border-radius: 14px;
+                                    background: root.drive_picker_selected_id == ""
+                                        ? Theme.accent.transparentize(0.88)
+                                        : (touch_dp_def.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                    border-width: root.drive_picker_selected_id == "" ? 1.5px : 1px;
+                                    border-color: root.drive_picker_selected_id == "" ? Theme.accent : Theme.border_subtle;
+
+                                    touch_dp_def := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.drive_picker_selected_id = ""; }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 12px;
+                                        alignment: space-between;
+
+                                        HorizontalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 12px;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                Rectangle {
+                                                    width: 20px;
+                                                    height: 20px;
+                                                    border-radius: 10px;
+                                                    background: root.drive_picker_selected_id == "" ? Theme.accent : transparent;
+                                                    border-width: 1.5px;
+                                                    border-color: root.drive_picker_selected_id == "" ? Theme.accent : Theme.border_input;
+
+                                                    if root.drive_picker_selected_id == "": HorizontalLayout {
+                                                        alignment: center;
+
+                                                        VerticalLayout {
+                                                            alignment: center;
+
+                                                            SvgIcon {
+                                                                commands: "M5 13l4 4L19 7";
+                                                                size: 12px;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                spacing: 2px;
+
+                                                Text {
+                                                    text: "Default Storage";
+                                                    color: Theme.text_primary;
+                                                    font-size: 13px;
+                                                    font-weight: 800;
+                                                }
+
+                                                Text {
+                                                    text: root.default_storage_path_display != "" ? root.default_storage_path_display : root.setting_download_path;
+                                                    color: Theme.text_muted;
+                                                    font-size: 11px;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                height: 22px;
+                                                border-radius: 6px;
+                                                background: #10b9811a;
+                                                border-width: 1px;
+                                                border-color: #10b98144;
+
+                                                HorizontalLayout {
+                                                    padding-left: 8px;
+                                                    padding-right: 8px;
+                                                    alignment: center;
+
+                                                    Text {
+                                                        text: "Primary";
+                                                        color: #10b981;
+                                                        font-size: 10px;
+                                                        font-weight: 800;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                for vol in root.storage_volumes: Rectangle {
+                                    height: 64px;
+                                    border-radius: 14px;
+                                    opacity: vol.is_online ? 1.0 : 0.45;
+                                    background: root.drive_picker_selected_id == vol.id
+                                        ? Theme.accent.transparentize(0.88)
+                                        : (touch_dp_vol.has-hover && vol.is_online ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                    border-width: root.drive_picker_selected_id == vol.id ? 1.5px : 1px;
+                                    border-color: root.drive_picker_selected_id == vol.id ? Theme.accent : Theme.border_subtle;
+
+                                    touch_dp_vol := TouchArea {
+                                        enabled: vol.is_online;
+                                        mouse-cursor: vol.is_online ? pointer : default;
+                                        clicked => { root.drive_picker_selected_id = vol.id; }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 12px;
+                                        alignment: space-between;
+
+                                        HorizontalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 12px;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                Rectangle {
+                                                    width: 20px;
+                                                    height: 20px;
+                                                    border-radius: 10px;
+                                                    background: root.drive_picker_selected_id == vol.id ? Theme.accent : transparent;
+                                                    border-width: 1.5px;
+                                                    border-color: root.drive_picker_selected_id == vol.id ? Theme.accent : Theme.border_input;
+
+                                                    if root.drive_picker_selected_id == vol.id: HorizontalLayout {
+                                                        alignment: center;
+
+                                                        VerticalLayout {
+                                                            alignment: center;
+
+                                                            SvgIcon {
+                                                                commands: "M5 13l4 4L19 7";
+                                                                size: 12px;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                spacing: 2px;
+
+                                                Text {
+                                                    text: vol.name;
+                                                    color: Theme.text_primary;
+                                                    font-size: 13px;
+                                                    font-weight: 800;
+                                                    overflow: elide;
+                                                }
+
+                                                Text {
+                                                    text: vol.root_path;
+                                                    color: Theme.text_muted;
+                                                    font-size: 11px;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                height: 22px;
+                                                border-radius: 6px;
+                                                background: vol.is_online ? #10b9811a : #ef44441a;
+                                                border-width: 1px;
+                                                border-color: vol.is_online ? #10b98144 : #ef444444;
+
+                                                HorizontalLayout {
+                                                    padding-left: 8px;
+                                                    padding-right: 8px;
+                                                    spacing: 5px;
+                                                    alignment: center;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            width: 6px;
+                                                            height: 6px;
+                                                            border-radius: 3px;
+                                                            background: vol.is_online ? #10b981 : #ef4444;
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        text: vol.is_online ? "Online" : "Offline";
+                                                        color: vol.is_online ? #10b981 : #f87171;
+                                                        font-size: 10px;
+                                                        font-weight: 800;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.drive_picker_is_move_mode: Rectangle {
+                            background: Theme.bg_card_secondary;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+
+                            HorizontalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z";
+                                        stroke_color: Theme.accent;
+                                        size: 15px;
+                                    }
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "Existing downloaded files for this course will be safely moved with SHA-256 verification.";
+                                    color: Theme.text_secondary;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 10px;
+
+                            Rectangle {
+                                height: 38px;
+                                border-radius: 10px;
+                                background: touch_dp_cancel.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_dp_cancel := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.cancel_drive_picker(); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("words.cancel", "Cancel");
+                                        color: Theme.text_primary;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 38px;
+                                border-radius: 10px;
+                                background: touch_dp_confirm.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                border-width: 1px;
+                                border-color: Theme.btn_top_light_border;
+                                drop-shadow-blur: 10px;
+                                drop-shadow-color: Theme.accent_glow;
+
+                                touch_dp_confirm := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.confirm_drive_picker(root.drive_picker_selected_id); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 18px;
+                                    padding-right: 18px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: root.drive_picker_action_label;
+                                        color: #ffffff;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component FloatingDownloadWidget {
+    width: 300px;
+    height: 64px;
+
+    in property <int> active_downloads_count: 0;
+    in property <int> pending_downloads_count: 0;
+    in property <bool> is_queue_paused: false;
+    in property <bool> is_waiting_for_schedule: false;
+    in property <string> total_download_speed: "0 KB/s";
+
+    callback open_downloads_tab();
+    callback pause_all_downloads();
+    callback resume_all_downloads();
+
+    Rectangle {
+        width: 300px;
+        height: 64px;
+        border-radius: 16px;
+        background: Theme.bg_card;
+        border-width: 1px;
+        border-color: Theme.accent;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000099;
+
+        touch_gdw := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open_downloads_tab(); }
+        }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 12px;
+            alignment: space-between;
+            spacing: 10px;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 10px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: Theme.btn_bg;
+                        border-width: 1px;
+                        border-color: Theme.btn_top_light_border;
+
+                        HorizontalLayout {
+                            alignment: center;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                    size: 16px;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+
+                    Text {
+                        text: root.is_queue_paused
+                            ? "Queue Paused (\{root.pending_downloads_count} queued)"
+                            : (root.is_waiting_for_schedule
+                            ? "Scheduled (\{root.pending_downloads_count} queued)"
+                            : "\{root.active_downloads_count} active • \{root.pending_downloads_count} queued");
+                        color: Theme.text_primary;
+                        font-size: 12px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: "\{root.total_download_speed}  •  Click to view";
+                        color: Theme.accent;
+                        font-size: 11px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: touch_gdw_pr.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+
+                    touch_gdw_pr := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (root.is_queue_paused) {
+                                root.resume_all_downloads();
+                            } else {
+                                root.pause_all_downloads();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            SvgIcon {
+                                commands: root.is_queue_paused
+                                    ? "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
+                                    : "M10 9v6m4-6v6";
+                                stroke_color: Theme.text_primary;
+                                size: 15px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

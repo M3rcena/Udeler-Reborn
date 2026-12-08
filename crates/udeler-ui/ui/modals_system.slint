@@ -1,0 +1,1751 @@
+import { ScrollView } from "std-widgets.slint";
+import {
+    IntegrityIssueItem,
+    SearchResultItem,
+    I18n,
+    Theme,
+} from "./theme.slint";
+import { SvgIcon, BrandMark, CustomStyledInput } from "./components.slint";
+
+export component UnsavedSettingsModal {
+    width: 100%;
+    height: 100%;
+
+    callback confirm_discard_settings();
+    callback cancel_discard_settings();
+
+    Rectangle {
+        background: #000000b3;
+
+        TouchArea {
+            clicked => { root.cancel_discard_settings(); }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Math.min(440px, root.width - 48px);
+                    background: Theme.bg_card;
+                    border-radius: 28px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 36px;
+                    drop-shadow-color: #000000aa;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 18px;
+                        alignment: center;
+
+                        HorizontalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: 56px;
+                                height: 56px;
+                                border-radius: 18px;
+                                background: #f59e0b22;
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z";
+                                            stroke_color: #f59e0b;
+                                            size: 28px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: I18n.t("views.settings.unsavedModal.title", "Unsaved Changes");
+                            font-size: 20px;
+                            font-weight: 800;
+                            color: Theme.text_primary;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: I18n.t("views.settings.unsavedModal.message", "You have unsaved changes in Settings. Do you want to discard them and switch tabs?");
+                            color: Theme.text_secondary;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 42px;
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.cancel_discard_settings(); }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("views.settings.unsavedModal.stay", "Keep Editing");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 42px;
+                                border-radius: 12px;
+                                background: #ef4444;
+                                drop-shadow-blur: 10px;
+                                drop-shadow-color: #ef444455;
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.confirm_discard_settings(); }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("views.settings.unsavedModal.discardAndLeave", "Discard & Switch");
+                                        color: #ffffff;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DeleteAllModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> show_delete_all_modal: false;
+    in-out property <bool> is_deleting_all_downloads: false;
+    in-out property <int> library_total_files: 0;
+
+    callback delete_all_offline_files();
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        background: #000000b3;
+
+        TouchArea {
+            clicked => {
+                if (!root.is_deleting_all_downloads) {
+                    root.show_delete_all_modal = false;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Math.min(440px, root.width - 48px);
+                    background: Theme.bg_card;
+                    border-radius: 28px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 36px;
+                    drop-shadow-color: #000000aa;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 18px;
+                        alignment: center;
+
+                        HorizontalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: 56px;
+                                height: 56px;
+                                border-radius: 18px;
+                                background: #ef444422;
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16";
+                                            stroke_color: #ef4444;
+                                            size: 28px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: I18n.t("views.downloads.deleteAllTitle", "Delete All Downloaded Files?");
+                            font-size: 20px;
+                            font-weight: 800;
+                            color: Theme.text_primary;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "\{I18n.t("views.downloads.deleteAllDesc", "This will permanently delete all")} \{root.library_total_files} \{I18n.t("views.downloads.filesFromDisk", "downloaded files from your disk.")}";
+                            color: Theme.text_secondary;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 42px;
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                TouchArea {
+                                    enabled: !root.is_deleting_all_downloads;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show_delete_all_modal = false; }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("words.cancel", "Cancel");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 42px;
+                                border-radius: 12px;
+                                background: #ef4444;
+                                drop-shadow-blur: 10px;
+                                drop-shadow-color: #ef444455;
+
+                                TouchArea {
+                                    enabled: !root.is_deleting_all_downloads;
+                                    mouse-cursor: pointer;
+                                    clicked => { root.delete_all_offline_files(); }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    Text {
+                                        text: root.is_deleting_all_downloads
+                                            ? I18n.t("views.downloads.deleting", "Deleting...")
+                                            : I18n.t("views.downloads.deleteAllBtn", "Delete All");
+                                        color: #ffffff;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component WhatsNewModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> show_whats_new_modal: false;
+    in-out property <string> whats_new_version: "4.0.0";
+    in-out property <string> whats_new_title: "What's New";
+    in-out property <string> whats_new_body: "";
+    in-out property <string> whats_new_url: "";
+
+    callback open_external_url(string);
+
+    Rectangle {
+        background: #00000099;
+
+        TouchArea {
+            clicked => { root.show_whats_new_modal = false; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 580px;
+                    height: 500px;
+                    background: Theme.bg_card;
+                    border-radius: 24px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 32px;
+                    drop-shadow-color: #000000aa;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 18px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                spacing: 12px;
+                                alignment: start;
+
+                                Rectangle {
+                                    width: 42px;
+                                    height: 42px;
+                                    border-radius: 12px;
+                                    background: Theme.btn_bg;
+                                    border-width: 1px;
+                                    border-color: Theme.btn_top_light_border;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z";
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+
+                                        Text {
+                                            text: root.whats_new_title;
+                                            color: Theme.text_primary;
+                                            font-size: 18px;
+                                            font-weight: 800;
+                                            vertical-alignment: center;
+                                        }
+
+                                        Rectangle {
+                                            height: 22px;
+                                            border-radius: 6px;
+                                            background: Theme.accent_glow;
+
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+
+                                                Text {
+                                                    text: "v" + root.whats_new_version;
+                                                    color: Theme.accent;
+                                                    font-size: 11px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: I18n.t("modals.whatsNew.subtitle", "Udeler Reborn has been updated to the latest release.");
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 10px;
+                                background: touch_wn_close.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+
+                                touch_wn_close := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show_whats_new_modal = false; }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M6 18L18 6M6 6l12 12";
+                                            stroke_color: Theme.text_secondary;
+                                            size: 16px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.bg_card_secondary;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+
+                            ScrollView {
+                                width: 100%;
+                                height: 100%;
+
+                                VerticalLayout {
+                                    padding: 16px;
+
+                                    Text {
+                                        text: root.whats_new_body != "" ? root.whats_new_body : "Bug fixes, performance improvements, and stability updates.";
+                                        color: Theme.text_secondary;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 12px;
+
+                            if root.whats_new_url != "": Rectangle {
+                                height: 40px;
+                                border-radius: 11px;
+                                background: touch_wn_gh.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_wn_gh := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open_external_url(root.whats_new_url); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("modals.whatsNew.viewRelease", "View Release Notes");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 40px;
+                                border-radius: 11px;
+                                background: touch_wn_ok.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                border-width: 1px;
+                                border-color: Theme.btn_top_light_border;
+
+                                touch_wn_ok := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.show_whats_new_modal = false; }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 22px;
+                                    padding-right: 22px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("components.pathAlert.gotIt", "Got it");
+                                        color: #ffffff;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component LocalSearchModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> show_search_modal: false;
+    in-out property <string> local_search_query: "";
+    in-out property <bool> is_searching_local: false;
+    in-out property <[SearchResultItem]> search_title_results: [];
+    in-out property <[SearchResultItem]> search_category_results: [];
+    in-out property <[SearchResultItem]> search_transcript_results: [];
+
+    callback local_search_query_changed(string);
+    callback open_offline_lesson(string, bool);
+
+    Rectangle {
+        background: #00000099;
+
+        TouchArea {
+            clicked => { root.show_search_modal = false; }
+        }
+
+        VerticalLayout {
+            padding-top: 84px;
+            alignment: start;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 640px;
+                    height: 520px;
+                    background: Theme.bg_card;
+                    border-radius: 20px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 32px;
+                    drop-shadow-color: #000000aa;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        // Top Search Input Bar
+                        Rectangle {
+                            height: 58px;
+
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z";
+                                        stroke_color: Theme.accent;
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 100%;
+                                    clip: true;
+
+                                    if root.local_search_query == "": Text {
+                                        x: 0px;
+                                        width: 100%;
+                                        height: 100%;
+                                        text: I18n.t("components.search.placeholder", "Search transcripts, courses, and lectures...");
+                                        color: Theme.text_muted;
+                                        font-size: 14px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    search_modal_input := TextInput {
+                                        x: 0px;
+                                        width: 100%;
+                                        height: 100%;
+                                        text <=> root.local_search_query;
+                                        font-size: 15px;
+                                        color: Theme.text_primary;
+                                        vertical-alignment: center;
+
+                                        init => {
+                                            self.focus();
+                                        }
+
+                                        edited => {
+                                            root.local_search_query_changed(self.text);
+                                        }
+
+                                        key-pressed(event) => {
+                                            if (event.text == Key.Escape) {
+                                                root.show_search_modal = false;
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 28px;
+                                        height: 28px;
+                                        border-radius: 8px;
+                                        background: touch_srch_close.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+
+                                        touch_srch_close := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.show_search_modal = false; }
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M6 18L18 6M6 6l12 12";
+                                                    stroke_color: Theme.text_secondary;
+                                                    size: 14px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        // Scrollable Results Area
+                        ScrollView {
+                            vertical-stretch: 1;
+
+                            VerticalLayout {
+                                alignment: start;
+
+                                if root.local_search_query != "" && root.search_title_results.length == 0 && root.search_category_results.length == 0 && root.search_transcript_results.length == 0 && !root.is_searching_local: VerticalLayout {
+                                    padding: 40px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: "\{I18n.t("components.search.noResultsPrefix", "No results found for")} \"\{root.local_search_query}\"";
+                                        color: Theme.text_muted;
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+
+                                if root.local_search_query == "": VerticalLayout {
+                                    padding: 40px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("components.search.hint", "Type to search downloaded course titles, chapters, lectures, and subtitles.");
+                                        color: Theme.text_muted;
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                // Title Matches Section
+                                if root.search_title_results.length > 0: Rectangle {
+                                    height: 32px;
+                                    background: Theme.bg_card_secondary;
+
+                                    HorizontalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+
+                                        Text {
+                                            text: I18n.t("components.search.titleMatches", "TITLE MATCHES");
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            letter-spacing: 1px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                for res in root.search_title_results: Rectangle {
+                                    height: 62px;
+                                    background: touch_res_t.has-hover ? Theme.bg_card_hover : transparent;
+
+                                    touch_res_t := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show_search_modal = false;
+                                            root.open_offline_lesson(res.file_path, res.is_encrypted);
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        alignment: center;
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: res.lecture_title;
+                                            color: touch_res_t.has-hover ? Theme.accent : Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "\{res.course_title}  /  \{res.chapter_title}";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+
+                                // Course & Section Matches Section
+                                if root.search_category_results.length > 0: Rectangle {
+                                    height: 32px;
+                                    background: Theme.bg_card_secondary;
+
+                                    HorizontalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+
+                                        Text {
+                                            text: I18n.t("components.search.categoryMatches", "COURSE & SECTION MATCHES");
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            letter-spacing: 1px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                for res in root.search_category_results: Rectangle {
+                                    height: 62px;
+                                    background: touch_res_cat.has-hover ? Theme.bg_card_hover : transparent;
+
+                                    touch_res_cat := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show_search_modal = false;
+                                            root.open_offline_lesson(res.file_path, res.is_encrypted);
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        alignment: center;
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: res.lecture_title;
+                                            color: touch_res_cat.has-hover ? Theme.accent : Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "\{res.course_title}  /  \{res.chapter_title}";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+
+                                // Transcript Matches Section
+                                if root.search_transcript_results.length > 0: Rectangle {
+                                    height: 32px;
+                                    background: Theme.bg_card_secondary;
+
+                                    HorizontalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+
+                                        Text {
+                                            text: I18n.t("components.search.transcriptMatches", "TRANSCRIPT MATCHES");
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            letter-spacing: 1px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                for res in root.search_transcript_results: Rectangle {
+                                    background: touch_res_tr.has-hover ? Theme.bg_card_hover : transparent;
+
+                                    touch_res_tr := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.show_search_modal = false;
+                                            root.open_offline_lesson(res.file_path, res.is_encrypted);
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        padding-top: 10px;
+                                        padding-bottom: 10px;
+                                        spacing: 4px;
+
+                                        Text {
+                                            text: res.lecture_title;
+                                            color: touch_res_tr.has-hover ? Theme.accent : Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: "\{res.course_title}  /  \{res.chapter_title}";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+
+                                        if res.text_snippet != "": Rectangle {
+                                            background: Theme.bg_card_secondary;
+                                            border-radius: 8px;
+                                            border-width: 1px;
+                                            border-color: Theme.border_subtle;
+
+                                            VerticalLayout {
+                                                padding: 8px;
+
+                                                Text {
+                                                    text: "\"\{res.text_snippet}\"";
+                                                    color: Theme.text_secondary;
+                                                    font-size: 11px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        // Footer Bar
+                        Rectangle {
+                            height: 34px;
+                            background: Theme.bg_card_secondary;
+
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: I18n.t("components.search.customEngine", "Local Library & Transcript Search");
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: I18n.t("components.search.closeKey", "ESC to close");
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component LibraryHealthModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> show_health_modal: false;
+    in-out property <bool> is_scanning_health: false;
+    in-out property <bool> health_has_scanned: false;
+    in-out property <int> health_scanned_files: 0;
+    in-out property <int> health_total_files: 0;
+    in-out property <float> health_progress: 0.0;
+    in-out property <string> health_current_file: "";
+    in-out property <string> health_verified_bytes_text: "0 B";
+    in-out property <int> health_drives_count: 1;
+    in-out property <int> health_baseline_indexed: 0;
+    in-out property <[IntegrityIssueItem]> integrity_issues: [];
+
+    callback run_health_scan();
+    callback delete_integrity_issue(string);
+    callback repair_integrity_issue(int, int, string);
+    callback clean_all_integrity_issues();
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        background: #000000aa;
+
+        TouchArea {
+            clicked => { root.show_health_modal = false; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 700px;
+                    height: 600px;
+                    background: Theme.bg_card;
+                    border-radius: 22px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 36px;
+                    drop-shadow-color: #00000099;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 14px;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 14px;
+                                alignment: start;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 44px;
+                                        height: 44px;
+                                        border-radius: 13px;
+                                        background: root.is_scanning_health
+                                            ? Theme.accent.transparentize(0.86)
+                                            : (root.integrity_issues.length == 0 ? #10b98122 : #f59e0b22);
+                                        border-width: 1px;
+                                        border-color: root.is_scanning_health
+                                            ? Theme.accent.transparentize(0.55)
+                                            : (root.integrity_issues.length == 0 ? #10b98155 : #f59e0b55);
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z";
+                                                    stroke_color: root.is_scanning_health
+                                                        ? Theme.accent
+                                                        : (root.integrity_issues.length == 0 ? #10b981 : #f59e0b);
+                                                    size: 22px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 3px;
+
+                                    Text {
+                                        text: "Library Health & Integrity";
+                                        color: Theme.text_primary;
+                                        font-size: 18px;
+                                        font-weight: 800;
+                                    }
+
+                                    Text {
+                                        text: "SHA-256 checksum verification, Vault frame checks & partial file detection across all online drives";
+                                        color: Theme.text_secondary;
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: touch_hlth_close.has-hover
+                                        ? (Theme.is_dark ? #ffffff20 : #e2e8f0)
+                                        : Theme.bg_card_secondary;
+
+                                    touch_hlth_close := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.show_health_modal = false; }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M6 18L18 6M6 6l12 12";
+                                                stroke_color: Theme.text_secondary;
+                                                size: 16px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 68px;
+                                border-radius: 14px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    alignment: center;
+                                    spacing: 3px;
+
+                                    Text {
+                                        text: "FILES VERIFIED";
+                                        color: Theme.text_muted;
+                                        font-size: 10px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.6px;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+
+                                        Text {
+                                            text: root.is_scanning_health
+                                                ? "\{root.health_scanned_files} / \{root.health_total_files}"
+                                                : "\{root.health_scanned_files}";
+                                            color: Theme.text_primary;
+                                            font-size: 17px;
+                                            font-weight: 800;
+                                        }
+
+                                        Text {
+                                            text: root.health_drives_count == 1
+                                                ? "1 drive"
+                                                : "\{root.health_drives_count} drives";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            vertical-alignment: bottom;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 68px;
+                                border-radius: 14px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    alignment: center;
+                                    spacing: 3px;
+
+                                    Text {
+                                        text: "SHA-256 CHECKED";
+                                        color: Theme.text_muted;
+                                        font-size: 10px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.6px;
+                                    }
+
+                                    Text {
+                                        text: root.health_verified_bytes_text;
+                                        color: Theme.text_primary;
+                                        font-size: 17px;
+                                        font-weight: 800;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 68px;
+                                border-radius: 14px;
+                                background: root.is_scanning_health
+                                    ? Theme.accent.transparentize(0.9)
+                                    : (root.integrity_issues.length == 0 ? #10b98118 : #ef444418);
+                                border-width: 1px;
+                                border-color: root.is_scanning_health
+                                    ? Theme.accent.transparentize(0.6)
+                                    : (root.integrity_issues.length == 0 ? #10b98144 : #ef444444);
+
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    alignment: center;
+                                    spacing: 3px;
+
+                                    Text {
+                                        text: "INTEGRITY STATUS";
+                                        color: Theme.text_muted;
+                                        font-size: 10px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.6px;
+                                    }
+
+                                    Text {
+                                        text: root.is_scanning_health
+                                            ? "Scanning..."
+                                            : (root.integrity_issues.length == 0
+                                            ? "100% Healthy"
+                                            : "\{root.integrity_issues.length} Issue(s)");
+                                        color: root.is_scanning_health
+                                            ? Theme.accent
+                                            : (root.integrity_issues.length == 0 ? #10b981 : #f87171);
+                                        font-size: 17px;
+                                        font-weight: 800;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.is_scanning_health: Rectangle {
+                            background: Theme.bg_card_secondary;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Theme.accent.transparentize(0.6);
+
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+
+                                    Text {
+                                        text: "Verifying SHA-256 checksums & Vault containers...";
+                                        color: Theme.text_primary;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                    }
+
+                                    Text {
+                                        text: "\{Math.round(root.health_progress * 100)}%";
+                                        color: Theme.accent;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: Theme.is_dark ? #ffffff14 : #cbd5e1;
+                                    clip: true;
+
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width * Math.max(0.0, Math.min(1.0, root.health_progress));
+                                        height: 100%;
+                                        border-radius: 3.5px;
+                                        background: Theme.logo_gradient;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.health_current_file != "" ? root.health_current_file : "Discovering files across online drives...";
+                                    color: Theme.text_muted;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.bg_card_secondary;
+                            border-radius: 16px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            clip: true;
+
+                            VerticalLayout {
+                                if root.integrity_issues.length > 0 && !root.is_scanning_health: Rectangle {
+                                    height: 44px;
+                                    background: #ef444414;
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 12px;
+                                        alignment: space-between;
+
+                                        Text {
+                                            text: "\{root.integrity_issues.length} file(s) failed integrity verification";
+                                            color: #f87171;
+                                            font-size: 12px;
+                                            font-weight: 800;
+                                            vertical-alignment: center;
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                height: 28px;
+                                                border-radius: 8px;
+                                                background: touch_clean_all.has-hover ? #ef4444 : #ef444424;
+                                                border-width: 1px;
+                                                border-color: #ef444455;
+
+                                                touch_clean_all := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.clean_all_integrity_issues(); }
+                                                }
+
+                                                HorizontalLayout {
+                                                    padding-left: 11px;
+                                                    padding-right: 11px;
+                                                    alignment: center;
+
+                                                    Text {
+                                                        text: "Remove All Broken";
+                                                        color: touch_clean_all.has-hover ? #ffffff : #fca5a5;
+                                                        font-size: 11px;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.integrity_issues.length > 0 && !root.is_scanning_health: Rectangle {
+                                    height: 1px;
+                                    background: Theme.border_subtle;
+                                }
+
+                                if root.integrity_issues.length == 0 && !root.is_scanning_health: VerticalLayout {
+                                    vertical-stretch: 1;
+                                    alignment: center;
+                                    padding: 32px;
+                                    spacing: 12px;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        Rectangle {
+                                            width: 58px;
+                                            height: 58px;
+                                            border-radius: 29px;
+                                            background: #10b9811f;
+                                            border-width: 1.5px;
+                                            border-color: #10b98155;
+
+                                            HorizontalLayout {
+                                                alignment: center;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+
+                                                    SvgIcon {
+                                                        commands: "M5 13l4 4L19 7";
+                                                        stroke_color: #10b981;
+                                                        size: 28px;
+                                                        stroke_width: 2.6px;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: root.health_has_scanned
+                                            ? "Your Offline Library Is 100% Healthy"
+                                            : "Ready to Scan Your Library";
+                                        color: Theme.text_primary;
+                                        font-size: 16px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: root.health_has_scanned
+                                            ? (root.health_baseline_indexed > 0
+                                            ? "Verified \{root.health_scanned_files} file(s) (\{root.health_verified_bytes_text}). Indexed \{root.health_baseline_indexed} existing file(s) into .udeler-manifest.json for future bit-rot detection."
+                                            : "All \{root.health_scanned_files} file(s) (\{root.health_verified_bytes_text}) matched their SHA-256 manifest checksums with zero corruption.")
+                                            : "Click Run Scan to verify SHA-256 checksums, Vault encryption frames, and incomplete downloads across all drives.";
+                                        color: Theme.text_secondary;
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                if root.integrity_issues.length > 0: ScrollView {
+                                    vertical-stretch: 1;
+                                    width: 100%;
+
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        spacing: 9px;
+
+                                        for issue in root.integrity_issues: Rectangle {
+                                            height: 74px;
+                                            border-radius: 13px;
+                                            background: Theme.bg_card;
+                                            border-width: 1px;
+                                            border-color: issue.is_critical ? #ef444438 : #f59e0b38;
+
+                                            HorizontalLayout {
+                                                padding-left: 14px;
+                                                padding-right: 12px;
+                                                alignment: space-between;
+                                                spacing: 12px;
+
+                                                HorizontalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 12px;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            width: 36px;
+                                                            height: 36px;
+                                                            border-radius: 10px;
+                                                            background: issue.is_critical ? #ef44441f : #f59e0b1f;
+                                                            border-width: 1px;
+                                                            border-color: issue.is_critical ? #ef444444 : #f59e0b44;
+
+                                                            HorizontalLayout {
+                                                                alignment: center;
+
+                                                                VerticalLayout {
+                                                                    alignment: center;
+
+                                                                    SvgIcon {
+                                                                        commands: "M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z";
+                                                                        stroke_color: issue.is_critical ? #f87171 : #fbbf24;
+                                                                        size: 17px;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        horizontal-stretch: 1;
+                                                        alignment: center;
+                                                        spacing: 4px;
+
+                                                        Text {
+                                                            text: issue.file_name;
+                                                            color: Theme.text_primary;
+                                                            font-size: 12.5px;
+                                                            font-weight: 700;
+                                                            overflow: elide;
+                                                        }
+
+                                                        HorizontalLayout {
+                                                            spacing: 6px;
+                                                            alignment: start;
+
+                                                            Rectangle {
+                                                                height: 18px;
+                                                                border-radius: 5px;
+                                                                background: issue.is_critical ? #ef444424 : #f59e0b24;
+
+                                                                HorizontalLayout {
+                                                                    padding-left: 6px;
+                                                                    padding-right: 6px;
+                                                                    alignment: center;
+
+                                                                    Text {
+                                                                        text: issue.issue_tag;
+                                                                        color: issue.is_critical ? #f87171 : #fbbf24;
+                                                                        font-size: 9.5px;
+                                                                        font-weight: 800;
+                                                                        vertical-alignment: center;
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            Text {
+                                                                horizontal-stretch: 1;
+                                                                text: issue.volume_name != "Default"
+                                                                    ? "\{issue.course_name} [\{issue.volume_name}]  •  \{issue.size_text}"
+                                                                    : "\{issue.course_name}  •  \{issue.size_text}";
+                                                                color: Theme.text_muted;
+                                                                font-size: 11px;
+                                                                overflow: elide;
+                                                                vertical-alignment: center;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+
+                                                    if issue.can_repair: VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            height: 30px;
+                                                            border-radius: 8px;
+                                                            background: touch_rep_iss.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                                            border-width: 1px;
+                                                            border-color: Theme.btn_top_light_border;
+
+                                                            touch_rep_iss := TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                clicked => {
+                                                                    root.repair_integrity_issue(issue.course_id, issue.lecture_id, issue.path);
+                                                                }
+                                                            }
+
+                                                            HorizontalLayout {
+                                                                padding-left: 10px;
+                                                                padding-right: 10px;
+                                                                spacing: 5px;
+                                                                alignment: center;
+
+                                                                VerticalLayout {
+                                                                    alignment: center;
+
+                                                                    SvgIcon {
+                                                                        commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
+                                                                        size: 12px;
+                                                                    }
+                                                                }
+
+                                                                Text {
+                                                                    text: "Auto-Repair";
+                                                                    color: #ffffff;
+                                                                    font-size: 11px;
+                                                                    font-weight: 700;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            height: 30px;
+                                                            border-radius: 8px;
+                                                            background: touch_del_iss.has-hover ? #ef4444 : #ef44441a;
+                                                            border-width: 1px;
+                                                            border-color: #ef444444;
+
+                                                            touch_del_iss := TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                clicked => { root.delete_integrity_issue(issue.path); }
+                                                            }
+
+                                                            HorizontalLayout {
+                                                                padding-left: 10px;
+                                                                padding-right: 10px;
+                                                                alignment: center;
+
+                                                                Text {
+                                                                    text: "Remove";
+                                                                    color: touch_del_iss.has-hover ? #ffffff : #fca5a5;
+                                                                    font-size: 11px;
+                                                                    font-weight: 700;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px;
+
+                            Text {
+                                text: "Per-drive SHA-256 manifest (.udeler-manifest.json) — no duplicate blobs needed";
+                                color: Theme.text_muted;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                Rectangle {
+                                    height: 38px;
+                                    border-radius: 10px;
+                                    background: touch_hlth_done.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                    border-width: 1px;
+                                    border-color: Theme.border_subtle;
+
+                                    touch_hlth_done := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.show_health_modal = false; }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: "Close";
+                                            color: Theme.text_primary;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 38px;
+                                    border-radius: 10px;
+                                    opacity: root.is_scanning_health ? 0.55 : 1.0;
+                                    background: root.is_scanning_health
+                                        ? Theme.bg_card_secondary
+                                        : (touch_hlth_rescan.has-hover ? Theme.btn_bg_hover : Theme.btn_bg);
+                                    border-width: 1px;
+                                    border-color: root.is_scanning_health ? Theme.border_subtle : Theme.btn_top_light_border;
+                                    drop-shadow-blur: root.is_scanning_health ? 0px : 10px;
+                                    drop-shadow-color: Theme.accent_glow;
+
+                                    touch_hlth_rescan := TouchArea {
+                                        enabled: !root.is_scanning_health;
+                                        mouse-cursor: root.is_scanning_health ? default : pointer;
+                                        clicked => { root.run_health_scan(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 7px;
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
+                                                stroke_color: root.is_scanning_health ? Theme.text_muted : #ffffff;
+                                                size: 14px;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: root.is_scanning_health ? "Scanning..." : "Re-Scan Library";
+                                            color: root.is_scanning_health ? Theme.text_muted : #ffffff;
+                                            font-size: 12px;
+                                            font-weight: 800;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component SplashWindow inherits Window {
+    title: "Udeler Reborn";
+    width: 340px;
+    height: 380px;
+    no-frame: true;
+    background: transparent;
+
+    in-out property <string> status_text: "Checking for updates...";
+    in-out property <string> version_text: "v4.0.0";
+    in-out property <float> progress: 0.0;
+    in-out property <bool> show_progress: false;
+
+    Rectangle {
+        background: Theme.bg_card;
+        border-radius: 24px;
+        border-width: 1px;
+        border-color: Theme.btn_top_light_border;
+
+        VerticalLayout {
+            padding: 32px;
+            alignment: center;
+            spacing: 20px;
+
+            HorizontalLayout {
+                alignment: center;
+
+                BrandMark {
+                    size: 76px;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+
+                    Text {
+                        text: "UDELER";
+                        color: Theme.text_primary;
+                        font-size: 20px;
+                        font-weight: 900;
+                        letter-spacing: 1.5px;
+                    }
+
+                    Text {
+                        text: "REBORN";
+                        color: Theme.accent;
+                        font-size: 20px;
+                        font-weight: 900;
+                        letter-spacing: 1.5px;
+                    }
+                }
+
+                Text {
+                    text: root.version_text;
+                    color: Theme.text_muted;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 10px;
+                alignment: center;
+
+                if root.show_progress: Rectangle {
+                    width: 100%;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.bg_card_secondary;
+                    clip: true;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width * Math.max(0.0, Math.min(1.0, root.progress));
+                        height: 100%;
+                        border-radius: 3px;
+                        background: Theme.accent;
+                    }
+                }
+
+                Text {
+                    text: root.status_text;
+                    color: Theme.text_secondary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

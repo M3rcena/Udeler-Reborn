@@ -1,16 +1,20 @@
 slint::include_modules!();
 
+mod discord;
+mod tools;
+
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use tokio::sync::Mutex as TokioMutex;
 use tracing::info;
+use tracing_subscriber::prelude::*;
 use udeler_auth_webview::login::{AuthService, LoginError};
 use udeler_core::api::UdemyClient;
 use udeler_core::auth::AuthCredentials;
 use udeler_core::i18n::I18nManager;
 use udeler_core::models::UdemyCourse;
-use udeler_core::settings::{AppSettings, DownloadStorageMode, SavedProfile};
+use udeler_core::settings::{AppSettings, DownloadStorageMode, SavedProfile, StorageVolume};
 use udeler_core::vault::Vault;
 use udeler_downloader::downloader::DownloadItemRequest;
 use udeler_downloader::queue::{DownloadQueueManager, QueueStatus};
@@ -183,7 +187,29 @@ fn scan_offline_course_chapters(course_dir: &std::path::Path) -> Vec<OfflineChap
     chapters
 }
 
-fn scan_offline_chapter_lessons(chapter_dir: &std::path::Path) -> Vec<OfflineLessonItem> {
+fn extract_lecture_id_from_name(raw_name: &str) -> Option<u64> {
+    let start = raw_name.rfind("[ID_")?;
+    let rest = &raw_name[start + 4..];
+    let end = rest.find(']')?;
+    rest[..end].parse::<u64>().ok()
+}
+
+fn to_volume_items(volumes: &[StorageVolume]) -> Vec<VolumeItem> {
+    volumes
+        .iter()
+        .map(|v| VolumeItem {
+            id: v.id.as_str().into(),
+            name: v.name.as_str().into(),
+            root_path: v.root_path.to_string_lossy().to_string().into(),
+            is_online: v.is_online(),
+        })
+        .collect()
+}
+
+fn scan_offline_chapter_lessons(
+    chapter_dir: &std::path::Path,
+    watched_ids: &std::collections::HashSet<u64>,
+) -> Vec<OfflineLessonItem> {
     let mut lessons = Vec::new();
 
     if let Ok(entries) = std::fs::read_dir(chapter_dir) {
@@ -231,12 +257,17 @@ fn scan_offline_chapter_lessons(chapter_dir: &std::path::Path) -> Vec<OfflineLes
                 .unwrap_or(&logical_name)
                 .to_string();
 
+            let lecture_id = extract_lecture_id_from_name(&raw_name).unwrap_or(0);
+            let is_watched = lecture_id > 0 && watched_ids.contains(&lecture_id);
+
             lessons.push(OfflineLessonItem {
                 title: display_title.into(),
                 path: path.to_string_lossy().to_string().into(),
                 file_type: file_type.into(),
                 size_text: format_bytes(meta.len()).into(),
                 is_encrypted,
+                lecture_id: lecture_id as i32,
+                is_watched,
             });
         }
     }
@@ -245,35 +276,53 @@ fn scan_offline_chapter_lessons(chapter_dir: &std::path::Path) -> Vec<OfflineLes
     lessons
 }
 
-fn scan_offline_library_dir(root: &std::path::Path) -> (Vec<OfflineCourseItem>, usize, u64) {
+fn scan_offline_library_all(roots: &[(String, PathBuf)]) -> (Vec<OfflineCourseItem>, usize, u64) {
     let mut items = Vec::new();
     let mut total_files = 0usize;
     let mut total_bytes = 0u64;
 
-    if let Ok(entries) = std::fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
+    for (vol_name, root) in roots {
+        if let Ok(entries) = std::fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let (file_count, size_bytes) = dir_stats_recursive(&path);
+                total_files += file_count;
+                total_bytes += size_bytes;
+                items.push(OfflineCourseItem {
+                    title: name.into(),
+                    path: path.to_string_lossy().to_string().into(),
+                    file_count: file_count as i32,
+                    size_text: format_bytes(size_bytes).into(),
+                    volume_name: vol_name.as_str().into(),
+                });
             }
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
-                continue;
-            }
-            let (file_count, size_bytes) = dir_stats_recursive(&path);
-            total_files += file_count;
-            total_bytes += size_bytes;
-            items.push(OfflineCourseItem {
-                title: name.into(),
-                path: path.to_string_lossy().to_string().into(),
-                file_count: file_count as i32,
-                size_text: format_bytes(size_bytes).into(),
-            });
         }
     }
 
     items.sort_by_key(|a| a.title.to_lowercase());
     (items, total_files, total_bytes)
+}
+
+fn scan_course_downloaded_ids_across_roots(
+    roots: &[(String, PathBuf)],
+    course_title: &str,
+) -> std::collections::HashSet<u64> {
+    let clean = udeler_downloader::downloader::sanitize_filename(course_title);
+    let mut ids = std::collections::HashSet::new();
+    for (_, root) in roots {
+        let dir = root.join(&clean);
+        if dir.is_dir() {
+            ids.extend(scan_course_downloaded_lecture_ids(&dir));
+        }
+    }
+    ids
 }
 
 fn scan_course_downloaded_lecture_ids(
@@ -314,14 +363,23 @@ fn scan_course_downloaded_lecture_ids(
     ids
 }
 
-fn course_has_downloaded_files(download_root: &std::path::Path, course_title: &str) -> bool {
+fn course_has_downloaded_files_across_roots(
+    roots: &[(String, PathBuf)],
+    course_title: &str,
+) -> bool {
     let clean = udeler_downloader::downloader::sanitize_filename(course_title);
-    let course_dir = download_root.join(clean);
-    course_dir.is_dir() && !scan_course_downloaded_lecture_ids(&course_dir).is_empty()
+    roots.iter().any(|(_, root)| {
+        let course_dir = root.join(&clean);
+        course_dir.is_dir() && !scan_course_downloaded_lecture_ids(&course_dir).is_empty()
+    })
 }
 
-fn to_course_items(courses: &[UdemyCourse], download_root: &std::path::Path) -> Vec<CourseItem> {
-    courses
+fn to_course_items(
+    courses: &[UdemyCourse],
+    all_roots: &[(String, PathBuf)],
+    pinned_ids: &[u64],
+) -> Vec<CourseItem> {
+    let mut items: Vec<CourseItem> = courses
         .iter()
         .map(|c| CourseItem {
             id: c.id as i32,
@@ -330,9 +388,53 @@ fn to_course_items(courses: &[UdemyCourse], download_root: &std::path::Path) -> 
             thumb: slint::Image::default(),
             url: c.url.as_str().into(),
             selected: false,
-            is_downloaded: course_has_downloaded_files(download_root, &c.title),
+            is_downloaded: course_has_downloaded_files_across_roots(all_roots, &c.title),
+            is_pinned: pinned_ids.contains(&c.id),
         })
-        .collect()
+        .collect();
+    // Keep pinned courses at the top while preserving relative order
+    items.sort_by_key(|c| !c.is_pinned);
+    items
+}
+
+fn refresh_course_downloaded_flags(
+    state: Arc<TokioMutex<AppState>>,
+    weak_window: slint::Weak<MainWindow>,
+) {
+    tokio::spawn(async move {
+        let (all_courses, all_roots) = {
+            let s = state.lock().await;
+            (
+                s.all_courses.clone(),
+                tools::collect_all_storage_roots(&s.settings),
+            )
+        };
+        let downloaded_ids: std::collections::HashSet<i32> =
+            tokio::task::spawn_blocking(move || {
+                all_courses
+                    .iter()
+                    .filter(|c| course_has_downloaded_files_across_roots(&all_roots, &c.title))
+                    .map(|c| c.id as i32)
+                    .collect()
+            })
+            .await
+            .unwrap_or_default();
+
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak_window.upgrade() {
+                let model = ui.get_courses();
+                for i in 0..model.row_count() {
+                    if let Some(mut c) = model.row_data(i) {
+                        let is_dl = downloaded_ids.contains(&c.id);
+                        if c.is_downloaded != is_dl {
+                            c.is_downloaded = is_dl;
+                            model.set_row_data(i, c);
+                        }
+                    }
+                }
+            }
+        });
+    });
 }
 
 fn spawn_thumbnail_loader(weak_window: slint::Weak<MainWindow>, courses: Vec<UdemyCourse>) {
@@ -541,15 +643,17 @@ fn rebuild_local_search_index(download_root: &std::path::Path) -> Vec<SearchDocu
                 let logical_name = raw_name.strip_suffix(".udeler").unwrap_or(&raw_name);
                 let file_path_str = file_path.to_string_lossy().to_string();
 
-                let doc = lecture_map.entry(lecture_id).or_insert_with(|| SearchDocument {
-                    course_title: course_title.clone(),
-                    chapter_title: chapter_title.clone(),
-                    lecture_title: clean_lecture_title_from_filename(&raw_name),
-                    lecture_id,
-                    text: String::new(),
-                    file_path: file_path_str.clone(),
-                    is_encrypted,
-                });
+                let doc = lecture_map
+                    .entry(lecture_id)
+                    .or_insert_with(|| SearchDocument {
+                        course_title: course_title.clone(),
+                        chapter_title: chapter_title.clone(),
+                        lecture_title: clean_lecture_title_from_filename(&raw_name),
+                        lecture_id,
+                        text: String::new(),
+                        file_path: file_path_str.clone(),
+                        is_encrypted,
+                    });
 
                 if logical_name.ends_with(".mp4")
                     || logical_name.ends_with(".mkv")
@@ -675,7 +779,7 @@ fn query_local_search(
         }
     }
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     scored.truncate(15);
 
     let mut title_matches = Vec::new();
@@ -694,6 +798,12 @@ fn query_local_search(
     (title_matches, category_matches, transcript_matches)
 }
 
+enum PendingDriveAction {
+    DownloadSingle(u64),
+    DownloadBatch(Vec<u64>),
+    ChangeCourseVolume(u64),
+}
+
 struct AppState {
     client: Option<Arc<UdemyClient>>,
     queue_manager: Option<DownloadQueueManager>,
@@ -702,6 +812,28 @@ struct AppState {
     settings: AppSettings,
     all_courses: Vec<UdemyCourse>,
     search_index: Vec<SearchDocument>,
+    diag_buffer: tools::DiagnosticLogBuffer,
+    discord_rpc: discord::DiscordPresenceHandle,
+    pending_drive_action: Option<PendingDriveAction>,
+}
+
+fn recompute_curriculum_saved_state(ui: &MainWindow) {
+    let model = ui.get_curriculum_items();
+    let mut downloadable = 0i32;
+    let mut saved = 0i32;
+    for i in 0..model.row_count() {
+        if let Some(item) = model.row_data(i) {
+            if item.item_type != "chapter" && item.status.as_str() != "drm" {
+                downloadable += 1;
+                if item.status.as_str() == "saved" {
+                    saved += 1;
+                }
+            }
+        }
+    }
+    ui.set_curriculum_saved_count(saved);
+    ui.set_curriculum_remaining_count((downloadable - saved).max(0));
+    ui.set_curriculum_all_saved(downloadable > 0 && saved == downloadable);
 }
 
 #[derive(Clone, Debug)]
@@ -739,10 +871,7 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
         let Some(name) = asset.get("name").and_then(|v| v.as_str()) else {
             continue;
         };
-        let Some(url) = asset
-            .get("browser_download_url")
-            .and_then(|v| v.as_str())
-        else {
+        let Some(url) = asset.get("browser_download_url").and_then(|v| v.as_str()) else {
             continue;
         };
         candidates.push((name.to_string(), url.to_string()));
@@ -753,7 +882,14 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
         // Prefer AppImage or standalone linux binary for self-replacement
         if let Some(found) = candidates.iter().find(|(n, _)| {
             let l = n.to_lowercase();
-            l.ends_with(".appimage") || (l.contains("linux") && !l.ends_with(".deb") && !l.ends_with(".rpm") && !l.ends_with(".blockmap") && !l.ends_with(".yml") && !l.ends_with(".tar.gz") && !l.ends_with(".zip"))
+            l.ends_with(".appimage")
+                || (l.contains("linux")
+                    && !l.ends_with(".deb")
+                    && !l.ends_with(".rpm")
+                    && !l.ends_with(".blockmap")
+                    && !l.ends_with(".yml")
+                    && !l.ends_with(".tar.gz")
+                    && !l.ends_with(".zip"))
         }) {
             return Some(found.clone());
         }
@@ -773,7 +909,11 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
     {
         if let Some(found) = candidates.iter().find(|(n, _)| {
             let l = n.to_lowercase();
-            l.contains("macos") && !l.ends_with(".dmg") && !l.ends_with(".zip") && !l.ends_with(".tar.gz") && !l.ends_with(".blockmap")
+            l.contains("macos")
+                && !l.ends_with(".dmg")
+                && !l.ends_with(".zip")
+                && !l.ends_with(".tar.gz")
+                && !l.ends_with(".blockmap")
         }) {
             return Some(found.clone());
         }
@@ -836,10 +976,7 @@ async fn fetch_latest_github_release() -> Result<GithubReleaseInfo, String> {
     })
 }
 
-async fn download_and_apply_self_update<F>(
-    url: &str,
-    on_progress: F,
-) -> Result<(), String>
+async fn download_and_apply_self_update<F>(url: &str, on_progress: F) -> Result<(), String>
 where
     F: Fn(f32) + Send + Sync,
 {
@@ -900,7 +1037,15 @@ where
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt::init();
+    let diag_buffer = tools::DiagnosticLogBuffer::new();
+    let app_filter = tracing_subscriber::filter::filter_fn(tools::should_log_event);
+    tracing_subscriber::registry()
+        .with(app_filter)
+        .with(tracing_subscriber::fmt::layer())
+        .with(tools::DiagnosticLayer {
+            buffer: diag_buffer.clone(),
+        })
+        .init();
     info!("Starting Udeler Reborn v4 (Pure Rust)...");
     cleanup_old_binary();
 
@@ -974,9 +1119,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(s) = w.upgrade() {
                                 s.set_show_progress(true);
-                                s.set_status_text(
-                                    format!("Downloading update {}...", tag).into(),
-                                );
+                                s.set_status_text(format!("Downloading update {}...", tag).into());
                             }
                         });
 
@@ -1044,13 +1187,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if prev_ver.is_some() {
                 app_window.set_whats_new_version(current_version.into());
                 if let Some(rel) = &rel_opt {
-                    app_window.set_whats_new_title(
-                        if rel.name.trim().is_empty() {
-                            "What's New".into()
-                        } else {
-                            rel.name.clone().into()
-                        },
-                    );
+                    app_window.set_whats_new_title(if rel.name.trim().is_empty() {
+                        "What's New".into()
+                    } else {
+                        rel.name.clone().into()
+                    });
                     app_window.set_whats_new_body(rel.body.clone().into());
                     app_window.set_whats_new_url(rel.html_url.clone().into());
                 }
@@ -1064,9 +1205,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 app_window.set_update_release_url(rel.html_url.clone().into());
                 app_window.set_whats_new_version(rel.tag_name.trim_start_matches('v').into());
-                app_window.set_whats_new_title(
-                    format!("Update Available ({})", rel.tag_name).into(),
-                );
+                app_window
+                    .set_whats_new_title(format!("Update Available ({})", rel.tag_name).into());
                 app_window.set_whats_new_body(rel.body.into());
                 app_window.set_whats_new_url(rel.html_url.into());
                 app_window.set_show_whats_new_modal(true);
@@ -1130,9 +1270,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app_window.set_setting_schedule_start(settings.schedule_start.clone().into());
     app_window.set_setting_schedule_end(settings.schedule_end.clone().into());
     app_window.set_setting_close_to_tray(settings.close_to_tray);
+    app_window.set_setting_discord_rpc_enabled(settings.discord_rpc_enabled);
+    app_window.set_setting_discord_rpc_privacy(settings.discord_rpc_privacy);
     app_window.set_setting_vault_mode(settings.vault_mode);
     app_window.set_is_dark_mode(settings.dark_mode);
     app_window.set_theme_preset(settings.theme_preset as i32);
+    app_window.set_storage_volumes(ModelRc::new(VecModel::from(to_volume_items(
+        &settings.volumes,
+    ))));
+    app_window.set_default_storage_path_display(
+        settings
+            .resolve_effective_download_path()
+            .to_string_lossy()
+            .to_string()
+            .into(),
+    );
+    let init_gc = tools::compute_gc_stats(&settings.resolve_effective_download_path());
+    app_window
+        .set_gc_reclaimable_text(format_bytes(init_gc.staging_bytes + init_gc.cache_bytes).into());
+
+    // Close-to-tray / keep-running-minimized handler when `close_to_tray` is enabled
+    {
+        let weak_close = app_window.as_weak();
+        app_window.window().on_close_requested(move || {
+            if let Some(ui) = weak_close.upgrade() {
+                if ui.get_setting_close_to_tray()
+                    && (ui.get_active_downloads_count() > 0 || ui.get_pending_downloads_count() > 0)
+                {
+                    ui.window().set_minimized(true);
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
 
     // Populate stored profiles for the multi-account profile selector
     let initial_profiles = settings.profiles.clone();
@@ -1142,6 +1313,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app_window.set_is_adding_account(initial_profiles.is_empty());
     spawn_avatar_loader(app_window.as_weak(), initial_profiles);
 
+    let discord_rpc = discord::DiscordPresenceHandle::spawn(
+        settings.discord_rpc_enabled,
+        settings.discord_rpc_privacy,
+        settings.theme_preset,
+    );
+
     let state = Arc::new(TokioMutex::new(AppState {
         client: None,
         queue_manager: None,
@@ -1150,6 +1327,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         settings: settings.clone(),
         all_courses: Vec::new(),
         search_index: Vec::new(),
+        diag_buffer: diag_buffer.clone(),
+        discord_rpc: discord_rpc.clone(),
+        pending_drive_action: None,
     }));
 
     // Theme mode, color palette presets, and dynamic localization event handlers
@@ -1175,10 +1355,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app_window.on_select_theme_preset(move |preset_idx| {
             let state = state.clone();
             if let Some(ui) = weak_window.upgrade() {
+                let idx = preset_idx.max(0) as usize;
                 ui.set_theme_preset(preset_idx);
                 tokio::spawn(async move {
                     let mut s = state.lock().await;
-                    s.settings.theme_preset = preset_idx.max(0) as usize;
+                    s.settings.theme_preset = idx;
+                    s.discord_rpc.set_theme(idx);
                     let _ = s.settings.save();
                 });
             }
@@ -1253,6 +1435,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let limiter = s.limiter.clone();
                         let max_c = s.settings.max_concurrent_downloads;
                         let (qm, _) = DownloadQueueManager::new(client.clone(), limiter, max_c);
+                        qm.set_schedule(
+                            s.settings.schedule_enabled,
+                            s.settings.schedule_start.clone(),
+                            s.settings.schedule_end.clone(),
+                        )
+                        .await;
 
                         s.client = Some(client.clone());
                         s.queue_manager = Some(qm.clone());
@@ -1279,17 +1467,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         });
 
-                        if let Some(old) = s
-                            .queue_listener
-                            .replace(spawn_queue_listener(weak_window.clone(), qm))
-                        {
+                        let rpc_for_q = s.discord_rpc.clone();
+                        rpc_for_q.set_business(client.credentials().subdomain.is_some());
+                        if let Some(old) = s.queue_listener.replace(spawn_queue_listener(
+                            weak_window.clone(),
+                            qm,
+                            rpc_for_q,
+                        )) {
                             old.abort();
                         }
 
                         if let Ok(courses) = client.fetch_subscribed_courses().await {
                             let count = courses.len();
                             s.all_courses = courses.clone();
-                            let dl_root = s.settings.resolve_effective_download_path();
+                            s.discord_rpc.set_activity(
+                                discord::PresenceActivity::BrowsingCourses {
+                                    course_count: count,
+                                },
+                            );
+                            let all_roots = tools::collect_all_storage_roots(&s.settings);
+                            let pinned_ids = s.settings.pinned_course_ids.clone();
                             let weak_c = weak_window.clone();
                             let courses_for_ui = courses.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -1299,7 +1496,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ui.set_library_status(
                                         format!("Loaded {} courses", count).into(),
                                     );
-                                    let course_items = to_course_items(&courses_for_ui, &dl_root);
+                                    let course_items =
+                                        to_course_items(&courses_for_ui, &all_roots, &pinned_ids);
                                     ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                                 }
                             });
@@ -1411,6 +1609,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let limiter = s.limiter.clone();
                         let max_c = s.settings.max_concurrent_downloads;
                         let (qm, _) = DownloadQueueManager::new(client.clone(), limiter, max_c);
+                        qm.set_schedule(
+                            s.settings.schedule_enabled,
+                            s.settings.schedule_start.clone(),
+                            s.settings.schedule_end.clone(),
+                        )
+                        .await;
 
                         s.client = Some(client.clone());
                         s.queue_manager = Some(qm.clone());
@@ -1436,17 +1640,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
 
                         spawn_avatar_loader(weak_window.clone(), updated_profiles);
-                        if let Some(old) = s
-                            .queue_listener
-                            .replace(spawn_queue_listener(weak_window.clone(), qm))
-                        {
+                        let rpc_for_q = s.discord_rpc.clone();
+                        rpc_for_q.set_business(client.credentials().subdomain.is_some());
+                        if let Some(old) = s.queue_listener.replace(spawn_queue_listener(
+                            weak_window.clone(),
+                            qm,
+                            rpc_for_q,
+                        )) {
                             old.abort();
                         }
 
                         if let Ok(courses) = client.fetch_subscribed_courses().await {
                             let count = courses.len();
                             s.all_courses = courses.clone();
-                            let dl_root = s.settings.resolve_effective_download_path();
+                            s.discord_rpc.set_activity(
+                                discord::PresenceActivity::BrowsingCourses {
+                                    course_count: count,
+                                },
+                            );
+                            let all_roots = tools::collect_all_storage_roots(&s.settings);
+                            let pinned_ids = s.settings.pinned_course_ids.clone();
                             let weak_c = weak_window.clone();
                             let courses_for_ui = courses.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -1456,7 +1669,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ui.set_library_status(
                                         format!("Loaded {} courses", count).into(),
                                     );
-                                    let course_items = to_course_items(&courses_for_ui, &dl_root);
+                                    let course_items =
+                                        to_course_items(&courses_for_ui, &all_roots, &pinned_ids);
                                     ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                                 }
                             });
@@ -1561,6 +1775,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let limiter = s.limiter.clone();
                         let max_c = s.settings.max_concurrent_downloads;
                         let (qm, _) = DownloadQueueManager::new(client.clone(), limiter, max_c);
+                        qm.set_schedule(
+                            s.settings.schedule_enabled,
+                            s.settings.schedule_start.clone(),
+                            s.settings.schedule_end.clone(),
+                        )
+                        .await;
 
                         s.client = Some(client.clone());
                         s.queue_manager = Some(qm.clone());
@@ -1586,17 +1806,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
 
                         spawn_avatar_loader(weak_window.clone(), updated_profiles);
-                        if let Some(old) = s
-                            .queue_listener
-                            .replace(spawn_queue_listener(weak_window.clone(), qm))
-                        {
+                        let rpc_for_q = s.discord_rpc.clone();
+                        rpc_for_q.set_business(client.credentials().subdomain.is_some());
+                        if let Some(old) = s.queue_listener.replace(spawn_queue_listener(
+                            weak_window.clone(),
+                            qm,
+                            rpc_for_q,
+                        )) {
                             old.abort();
                         }
 
                         if let Ok(courses) = client.fetch_subscribed_courses().await {
                             let count = courses.len();
                             s.all_courses = courses.clone();
-                            let dl_root = s.settings.resolve_effective_download_path();
+                            s.discord_rpc.set_activity(
+                                discord::PresenceActivity::BrowsingCourses {
+                                    course_count: count,
+                                },
+                            );
+                            let all_roots = tools::collect_all_storage_roots(&s.settings);
+                            let pinned_ids = s.settings.pinned_course_ids.clone();
                             let weak_c = weak_window.clone();
                             let courses_for_ui = courses.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -1606,7 +1835,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ui.set_library_status(
                                         format!("Loaded {} courses", count).into(),
                                     );
-                                    let course_items = to_course_items(&courses_for_ui, &dl_root);
+                                    let course_items =
+                                        to_course_items(&courses_for_ui, &all_roots, &pinned_ids);
                                     ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                                 }
                             });
@@ -1653,6 +1883,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     s.client = None;
                     s.all_courses.clear();
                     s.settings.active_profile_id = None;
+                    s.discord_rpc.set_business(false);
+                    s.discord_rpc
+                        .set_activity(discord::PresenceActivity::SignedOut);
                     let _ = s.settings.save();
                     !s.settings.profiles.is_empty()
                 };
@@ -1717,7 +1950,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 let mut s = state.lock().await;
                                 s.all_courses = courses.clone();
                             }
-                            let dl_root = state.lock().await.settings.resolve_effective_download_path();
+                            let (all_roots, pinned_ids) = {
+                                let s = state.lock().await;
+                                (
+                                    tools::collect_all_storage_roots(&s.settings),
+                                    s.settings.pinned_course_ids.clone(),
+                                )
+                            };
                             let weak_inner = weak_window.clone();
                             let courses_for_ui = courses.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -1727,7 +1966,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     ui.set_library_status(
                                         format!("Loaded {} courses", count).into(),
                                     );
-                                    let course_items = to_course_items(&courses_for_ui, &dl_root);
+                                    let course_items =
+                                        to_course_items(&courses_for_ui, &all_roots, &pinned_ids);
                                     ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                                 }
                             });
@@ -1759,11 +1999,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let state = state.clone();
             let weak_window = weak_window.clone();
             tokio::spawn(async move {
-                let (all, dl_root) = {
+                let (all, all_roots, pinned_ids) = {
                     let s = state.lock().await;
                     (
                         s.all_courses.clone(),
-                        s.settings.resolve_effective_download_path(),
+                        tools::collect_all_storage_roots(&s.settings),
+                        s.settings.pinned_course_ids.clone(),
                     )
                 };
                 let filtered: Vec<UdemyCourse> = if q.is_empty() {
@@ -1780,7 +2021,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(ui) = weak_inner.upgrade() {
                         ui.set_selected_courses_count(0);
                         ui.set_library_status(format!("Showing {} courses", count).into());
-                        let course_items = to_course_items(&filtered_clone, &dl_root);
+                        let course_items =
+                            to_course_items(&filtered_clone, &all_roots, &pinned_ids);
                         ui.set_courses(ModelRc::new(VecModel::from(course_items)));
                     }
                 });
@@ -1834,7 +2076,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Bulk course download dispatch handler
+    // Bulk course download dispatch handler (prompts for drive when external volumes exist)
     {
         let state = state.clone();
         let weak_window = app_window.as_weak();
@@ -1861,6 +2103,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let state = state.clone();
             let weak_window = weak_window.clone();
             tokio::spawn(async move {
+                let prompt_data = {
+                    let mut s = state.lock().await;
+                    if !s.settings.volumes.is_empty() {
+                        let count = selected_ids.len();
+                        let vols = to_volume_items(&s.settings.volumes);
+                        let def_path = s
+                            .settings
+                            .resolve_effective_download_path()
+                            .to_string_lossy()
+                            .to_string();
+                        s.pending_drive_action =
+                            Some(PendingDriveAction::DownloadBatch(selected_ids.clone()));
+                        Some((count, vols, def_path))
+                    } else {
+                        None
+                    }
+                };
+
+                if let Some((count, vols, def_path)) = prompt_data {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_storage_volumes(ModelRc::new(VecModel::from(vols)));
+                            ui.set_default_storage_path_display(def_path.into());
+                            ui.set_drive_picker_title("Choose Download Drive".into());
+                            ui.set_drive_picker_subtitle(
+                                format!("{} selected course(s)", count).into(),
+                            );
+                            ui.set_drive_picker_action_label("Download Selected Here".into());
+                            ui.set_drive_picker_selected_id("".into());
+                            ui.set_drive_picker_is_move_mode(false);
+                            ui.set_show_drive_picker_modal(true);
+                        }
+                    });
+                    return;
+                }
+
                 let (client_opt, qm_opt, settings, course_targets) = {
                     let s = state.lock().await;
                     let targets: Vec<(u64, String)> = selected_ids
@@ -1884,13 +2162,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
 
                 if let (Some(client), Some(qm)) = (client_opt, qm_opt) {
+                    let mut total_queued = 0usize;
                     for (course_id, course_title) in course_targets {
-                        queue_course_downloads(&client, &qm, &settings, course_id, &course_title)
-                            .await;
+                        total_queued += queue_course_downloads(
+                            &client,
+                            &qm,
+                            &settings,
+                            course_id,
+                            &course_title,
+                        )
+                        .await;
                     }
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak_window.upgrade() {
-                            ui.set_downloads_subtab(0);
+                            if total_queued > 0 {
+                                ui.set_downloads_subtab(0);
+                            } else {
+                                ui.set_downloads_subtab(1);
+                                ui.invoke_scan_offline_library();
+                            }
                             ui.set_active_tab(1);
                         }
                     });
@@ -1899,7 +2189,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Individual course download dispatch handler
+    // Individual course download dispatch handler (prompts for drive when external volumes exist)
     {
         let state = state.clone();
         let weak_window = app_window.as_weak();
@@ -1908,6 +2198,56 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let weak_window = weak_window.clone();
             let cid = course_id as u64;
             tokio::spawn(async move {
+                let prompt_data = {
+                    let mut s = state.lock().await;
+                    if !s.settings.volumes.is_empty() {
+                        let title = s
+                            .all_courses
+                            .iter()
+                            .find(|c| c.id == cid)
+                            .map(|c| c.title.clone())
+                            .unwrap_or_else(|| format!("Course_{}", cid));
+                        let vols = to_volume_items(&s.settings.volumes);
+                        let def_path = s
+                            .settings
+                            .resolve_effective_download_path()
+                            .to_string_lossy()
+                            .to_string();
+                        let mapped = s
+                            .settings
+                            .course_volumes
+                            .get(&cid)
+                            .filter(|vid| {
+                                s.settings
+                                    .volumes
+                                    .iter()
+                                    .any(|v| &v.id == *vid && v.is_online())
+                            })
+                            .cloned()
+                            .unwrap_or_default();
+                        s.pending_drive_action = Some(PendingDriveAction::DownloadSingle(cid));
+                        Some((title, vols, def_path, mapped))
+                    } else {
+                        None
+                    }
+                };
+
+                if let Some((title, vols, def_path, mapped)) = prompt_data {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_storage_volumes(ModelRc::new(VecModel::from(vols)));
+                            ui.set_default_storage_path_display(def_path.into());
+                            ui.set_drive_picker_title("Choose Download Drive".into());
+                            ui.set_drive_picker_subtitle(title.into());
+                            ui.set_drive_picker_action_label("Download Here".into());
+                            ui.set_drive_picker_selected_id(mapped.into());
+                            ui.set_drive_picker_is_move_mode(false);
+                            ui.set_show_drive_picker_modal(true);
+                        }
+                    });
+                    return;
+                }
+
                 let (client_opt, qm_opt, settings, course_title) = {
                     let s = state.lock().await;
                     let title = s
@@ -1924,10 +2264,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 };
                 if let (Some(client), Some(qm)) = (client_opt, qm_opt) {
-                    queue_course_downloads(&client, &qm, &settings, cid, &course_title).await;
+                    let queued =
+                        queue_course_downloads(&client, &qm, &settings, cid, &course_title).await;
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak_window.upgrade() {
-                            ui.set_downloads_subtab(0);
+                            if queued > 0 {
+                                ui.set_downloads_subtab(0);
+                            } else {
+                                ui.set_downloads_subtab(1);
+                                ui.invoke_scan_offline_library();
+                            }
                             ui.set_active_tab(1);
                         }
                     });
@@ -1948,6 +2294,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_curriculum_course_id(course_id);
                 ui.set_show_curriculum_modal(true);
                 ui.set_is_loading_curriculum(true);
+                ui.set_curriculum_all_saved(false);
+                ui.set_curriculum_saved_count(0);
+                ui.set_curriculum_remaining_count(0);
                 ui.set_curriculum_items(ModelRc::new(VecModel::default()));
 
                 let courses = ui.get_courses();
@@ -1965,7 +2314,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             tokio::spawn(async move {
-                let (client_opt, qm_opt, dl_root, course_title) = {
+                let (client_opt, qm_opt, all_roots, course_title, watched_ids, vol_id, vol_label) = {
                     let s = state.lock().await;
                     let title = s
                         .all_courses
@@ -1973,19 +2322,61 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .find(|c| c.id == course_id as u64)
                         .map(|c| c.title.clone())
                         .unwrap_or_default();
+                    s.discord_rpc
+                        .set_activity(discord::PresenceActivity::ViewingCurriculum {
+                            course_title: title.clone(),
+                        });
+                    let watched: std::collections::HashSet<u64> = s
+                        .settings
+                        .watch_progress
+                        .iter()
+                        .filter(|(_, p)| p.is_completed)
+                        .map(|(&id, _)| id)
+                        .collect();
+                    let mapped_vol_id = s
+                        .settings
+                        .course_volumes
+                        .get(&(course_id as u64))
+                        .cloned()
+                        .unwrap_or_default();
+                    let mapped_vol_label = if mapped_vol_id.is_empty() {
+                        "Default Storage".to_string()
+                    } else {
+                        s.settings
+                            .volumes
+                            .iter()
+                            .find(|v| v.id == mapped_vol_id)
+                            .map(|v| v.name.clone())
+                            .unwrap_or_else(|| "Default Storage".to_string())
+                    };
                     (
                         s.client.clone(),
                         s.queue_manager.clone(),
-                        s.settings.resolve_effective_download_path(),
+                        tools::collect_all_storage_roots(&s.settings),
                         title,
+                        watched,
+                        mapped_vol_id,
+                        mapped_vol_label,
                     )
                 };
+
+                {
+                    let weak_v = weak_window.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_v.upgrade() {
+                            ui.set_curriculum_volume_id(vol_id.into());
+                            ui.set_curriculum_volume_label(vol_label.into());
+                            ui.set_show_course_volume_picker(false);
+                            ui.set_curriculum_move_status("".into());
+                        }
+                    });
+                }
+
                 if let Some(client) = client_opt {
                     if let Ok(curriculum) = client.fetch_course_curriculum(course_id as u64).await {
-                        let course_dir = dl_root
-                            .join(udeler_downloader::downloader::sanitize_filename(&course_title));
+                        let c_title_scan = course_title.clone();
                         let downloaded_ids = tokio::task::spawn_blocking(move || {
-                            scan_course_downloaded_lecture_ids(&course_dir)
+                            scan_course_downloaded_ids_across_roots(&all_roots, &c_title_scan)
                         })
                         .await
                         .unwrap_or_default();
@@ -2030,7 +2421,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .asset
                                     .as_ref()
                                     .and_then(|a| a.time_estimation)
-                                    .map(|secs| format!("{}m", (secs + 59) / 60))
+                                    .map(|secs| format!("{}m", secs.div_ceil(60)))
                                     .unwrap_or_default();
                                 let is_drmed = item
                                     .asset
@@ -2058,6 +2449,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     asset_type: asset_type.into(),
                                     duration_text: duration_text.into(),
                                     status: status.into(),
+                                    is_watched: watched_ids.contains(&item.id),
                                 }
                             })
                             .collect();
@@ -2066,6 +2458,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(ui) = weak_inner.upgrade() {
                                 ui.set_curriculum_items(ModelRc::new(VecModel::from(lectures)));
+                                recompute_curriculum_saved_state(&ui);
                                 ui.set_is_loading_curriculum(false);
                             }
                         });
@@ -2083,11 +2476,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     {
+        let state = state.clone();
         let weak_window = app_window.as_weak();
         app_window.on_close_course_content(move || {
             if let Some(ui) = weak_window.upgrade() {
                 ui.set_show_curriculum_modal(false);
             }
+            let state = state.clone();
+            tokio::spawn(async move {
+                let s = state.lock().await;
+                s.discord_rpc
+                    .set_activity(discord::PresenceActivity::BrowsingCourses {
+                        course_count: s.all_courses.len(),
+                    });
+            });
         });
     }
 
@@ -2115,12 +2517,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 };
                 if let (Some(client), Some(qm)) = (client_opt, qm_opt) {
-                    queue_course_downloads(&client, &qm, &settings, cid, &course_title).await;
+                    let queued =
+                        queue_course_downloads(&client, &qm, &settings, cid, &course_title).await;
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak_window.upgrade() {
                             ui.set_show_curriculum_modal(false);
-                            ui.set_downloads_subtab(0);
-                            ui.set_active_tab(1);
+                            if queued > 0 {
+                                ui.set_downloads_subtab(0);
+                                ui.set_active_tab(1);
+                            }
                         }
                     });
                 }
@@ -2225,14 +2630,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_is_scanning_library(true);
             }
             tokio::spawn(async move {
-                let root_dir = {
+                let roots = {
                     let s = state.lock().await;
-                    s.settings.resolve_effective_download_path()
+                    tools::collect_all_storage_roots(&s.settings)
                 };
-                let scanned =
-                    tokio::task::spawn_blocking(move || scan_offline_library_dir(&root_dir))
-                        .await
-                        .unwrap_or_else(|_| (Vec::new(), 0, 0));
+                let scanned = tokio::task::spawn_blocking(move || scan_offline_library_all(&roots))
+                    .await
+                    .unwrap_or_else(|_| (Vec::new(), 0, 0));
 
                 let (items, total_files, total_bytes) = scanned;
                 let size_text = format_bytes(total_bytes);
@@ -2289,8 +2693,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        let state = state.clone();
         let weak_window = app_window.as_weak();
         app_window.on_open_offline_chapter(move |chapter_path, chapter_title| {
+            let state = state.clone();
             let weak_window = weak_window.clone();
             let path_buf = PathBuf::from(chapter_path.as_str());
             if let Some(ui) = weak_window.upgrade() {
@@ -2299,10 +2705,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_offline_player_status("".into());
             }
             tokio::spawn(async move {
-                let lessons =
-                    tokio::task::spawn_blocking(move || scan_offline_chapter_lessons(&path_buf))
-                        .await
-                        .unwrap_or_default();
+                let watched_ids: std::collections::HashSet<u64> = {
+                    let s = state.lock().await;
+                    s.settings
+                        .watch_progress
+                        .iter()
+                        .filter(|(_, p)| p.is_completed)
+                        .map(|(&id, _)| id)
+                        .collect()
+                };
+                let lessons = tokio::task::spawn_blocking(move || {
+                    scan_offline_chapter_lessons(&path_buf, &watched_ids)
+                })
+                .await
+                .unwrap_or_default();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak_window.upgrade() {
                         ui.set_active_offline_lessons(ModelRc::new(VecModel::from(lessons)));
@@ -2343,9 +2759,70 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        let state = state.clone();
         let weak_window = app_window.as_weak();
         app_window.on_open_offline_lesson(move |lesson_path, is_encrypted| {
             let path_str = lesson_path.to_string();
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+
+            // Update Discord Rich Presence with the lesson currently being studied
+            {
+                let course_title = weak_window
+                    .upgrade()
+                    .map(|ui| ui.get_active_offline_course_title().to_string())
+                    .unwrap_or_default();
+                let raw_name = std::path::Path::new(&path_str)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let stripped = raw_name.strip_suffix(".udeler").unwrap_or(&raw_name);
+                let stem = std::path::Path::new(stripped)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| stripped.to_string());
+                let clean_lesson = if let Some(idx) = stem.rfind(" [ID_") {
+                    stem[..idx].trim().to_string()
+                } else {
+                    stem
+                };
+                let st_rpc = state.clone();
+                tokio::spawn(async move {
+                    let s = st_rpc.lock().await;
+                    s.discord_rpc
+                        .set_activity(discord::PresenceActivity::StudyingOffline {
+                            course_title,
+                            lesson_title: clean_lesson,
+                        });
+                });
+            }
+
+            // Automatically mark lesson watched when opened
+            if let Some(lec_id) = extract_lecture_id_from_name(&path_str) {
+                let st_w = state.clone();
+                let weak_w = weak_window.clone();
+                tokio::spawn(async move {
+                    {
+                        let mut s = st_w.lock().await;
+                        s.settings.mark_lecture_watched(lec_id, true);
+                        let _ = s.settings.save();
+                    }
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_w.upgrade() {
+                            let model = ui.get_active_offline_lessons();
+                            for i in 0..model.row_count() {
+                                if let Some(mut row) = model.row_data(i) {
+                                    if row.lecture_id == lec_id as i32 && !row.is_watched {
+                                        row.is_watched = true;
+                                        model.set_row_data(i, row);
+                                    }
+                                }
+                            }
+                        }
+                    });
+                });
+            }
+
             if !is_encrypted {
                 let _ = open::that(&path_str);
                 return;
@@ -2407,20 +2884,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tokio::spawn(async move {
                 let _ = tokio::fs::remove_file(&target).await;
 
-                let root_dir = {
+                let (roots, watched_ids) = {
                     let s = state.lock().await;
-                    s.settings.resolve_effective_download_path()
+                    let watched: std::collections::HashSet<u64> = s
+                        .settings
+                        .watch_progress
+                        .iter()
+                        .filter(|(_, p)| p.is_completed)
+                        .map(|(&id, _)| id)
+                        .collect();
+                    (tools::collect_all_storage_roots(&s.settings), watched)
                 };
 
+                // Remove deleted file from its drive's .udeler-manifest.json
+                let target_for_manifest = target.clone();
+                let roots_for_manifest = roots.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    for (_, root) in &roots_for_manifest {
+                        if target_for_manifest.starts_with(root) {
+                            udeler_core::manifest::remove_manifest_entry(
+                                root,
+                                &target_for_manifest,
+                            );
+                        }
+                    }
+                })
+                .await;
+
                 let (courses, total_files, total_bytes) =
-                    tokio::task::spawn_blocking(move || scan_offline_library_dir(&root_dir))
+                    tokio::task::spawn_blocking(move || scan_offline_library_all(&roots))
                         .await
                         .unwrap_or_else(|_| (Vec::new(), 0, 0));
 
                 let lessons = if let Some(ch_dir) = chapter_dir {
-                    tokio::task::spawn_blocking(move || scan_offline_chapter_lessons(&ch_dir))
-                        .await
-                        .unwrap_or_default()
+                    tokio::task::spawn_blocking(move || {
+                        scan_offline_chapter_lessons(&ch_dir, &watched_ids)
+                    })
+                    .await
+                    .unwrap_or_default()
                 } else {
                     Vec::new()
                 };
@@ -2434,6 +2935,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
 
                 let size_text = format_bytes(total_bytes);
+                let weak_for_refresh = weak_window.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak_window.upgrade() {
                         ui.set_offline_courses(ModelRc::new(VecModel::from(courses)));
@@ -2443,6 +2945,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ui.set_active_offline_chapters(ModelRc::new(VecModel::from(chapters)));
                     }
                 });
+                refresh_course_downloaded_flags(state, weak_for_refresh);
             });
         });
     }
@@ -2456,31 +2959,59 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_is_deleting_all_downloads(true);
             }
             tokio::spawn(async move {
-                let root_dir = {
+                let (roots, qm_opt) = {
                     let s = state.lock().await;
-                    s.settings.resolve_effective_download_path()
+                    (
+                        tools::collect_all_storage_roots(&s.settings),
+                        s.queue_manager.clone(),
+                    )
                 };
-                if let Ok(mut entries) = tokio::fs::read_dir(&root_dir).await {
-                    while let Ok(Some(entry)) = entries.next_entry().await {
-                        let name = entry.file_name().to_string_lossy().to_string();
-                        if name.starts_with('.') {
-                            continue;
+
+                let roots_for_delete = roots.clone();
+                let (remaining_courses, remaining_files, remaining_bytes) =
+                    tokio::task::spawn_blocking(move || {
+                        let (offline_courses, _, _) = scan_offline_library_all(&roots_for_delete);
+
+                        for course in &offline_courses {
+                            let course_path = PathBuf::from(course.path.as_str());
+                            if course_path.is_dir() {
+                                let _ = std::fs::remove_dir_all(&course_path);
+                            } else if course_path.is_file() {
+                                let _ = std::fs::remove_file(&course_path);
+                            }
                         }
-                        let path = entry.path();
-                        if path.is_dir() {
-                            let _ = tokio::fs::remove_dir_all(&path).await;
-                        } else {
-                            let _ = tokio::fs::remove_file(&path).await;
+
+                        // Clean per-drive manifests and any leftover .blobs staging fragments
+                        for (_, root) in &roots_for_delete {
+                            let manifest_path =
+                                udeler_core::manifest::IntegrityManifest::manifest_path(root);
+                            if manifest_path.exists() {
+                                let _ = std::fs::remove_file(&manifest_path);
+                            }
+                            let blobs_dir = root.join(".blobs");
+                            if blobs_dir.is_dir() {
+                                let _ = std::fs::remove_dir_all(&blobs_dir);
+                            }
                         }
-                    }
+
+                        scan_offline_library_all(&roots_for_delete)
+                    })
+                    .await
+                    .unwrap_or_else(|_| (Vec::new(), 0, 0));
+
+                if let Some(qm) = qm_opt {
+                    qm.clear_completed().await;
                 }
+
+                let size_text = format_bytes(remaining_bytes);
+                let weak_for_refresh = weak_window.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak_window.upgrade() {
                         ui.set_is_deleting_all_downloads(false);
                         ui.set_show_delete_all_modal(false);
-                        ui.set_offline_courses(ModelRc::new(VecModel::default()));
-                        ui.set_library_total_files(0);
-                        ui.set_library_total_size_text("0 B".into());
+                        ui.set_offline_courses(ModelRc::new(VecModel::from(remaining_courses)));
+                        ui.set_library_total_files(remaining_files as i32);
+                        ui.set_library_total_size_text(size_text.into());
                         ui.set_active_offline_course_path("".into());
                         ui.set_active_offline_course_title("".into());
                         ui.set_active_offline_chapters(ModelRc::new(VecModel::default()));
@@ -2489,6 +3020,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ui.set_active_offline_lessons(ModelRc::new(VecModel::default()));
                     }
                 });
+                refresh_course_downloaded_flags(state, weak_for_refresh);
             });
         });
     }
@@ -2561,6 +3093,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let sched_start = ui.get_setting_schedule_start().to_string();
                 let sched_end = ui.get_setting_schedule_end().to_string();
                 let close_tray = ui.get_setting_close_to_tray();
+                let discord_en = ui.get_setting_discord_rpc_enabled();
+                let discord_priv = ui.get_setting_discord_rpc_privacy();
                 let vault_mode = ui.get_setting_vault_mode();
 
                 tokio::spawn(async move {
@@ -2575,20 +3109,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     s.settings.skip_attachments = skip_attach;
                     s.settings.auto_retry = auto_retry;
                     s.settings.schedule_enabled = sched_en;
-                    s.settings.schedule_start = sched_start;
-                    s.settings.schedule_end = sched_end;
+                    s.settings.schedule_start = sched_start.clone();
+                    s.settings.schedule_end = sched_end.clone();
                     s.settings.close_to_tray = close_tray;
+                    s.settings.discord_rpc_enabled = discord_en;
+                    s.settings.discord_rpc_privacy = discord_priv;
                     s.settings.vault_mode = vault_mode;
+                    s.discord_rpc.set_config(discord_en, discord_priv);
                     s.limiter.set_limit_kb(speed_limit_kb);
                     if let Some(qm) = &s.queue_manager {
                         qm.set_concurrency(max_concurrency).await;
+                        qm.set_schedule(sched_en, sched_start, sched_end).await;
                     }
                     let _ = s.settings.save();
+                    let def_path_str = s
+                        .settings
+                        .resolve_effective_download_path()
+                        .to_string_lossy()
+                        .to_string();
+                    let gc_stats =
+                        tools::compute_gc_stats(&s.settings.resolve_effective_download_path());
+                    let gc_text = format_bytes(gc_stats.staging_bytes + gc_stats.cache_bytes);
 
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak_window.upgrade() {
                             ui.set_has_unsaved_settings(false);
+                            ui.set_default_storage_path_display(def_path_str.into());
                             ui.set_settings_save_status("Settings Saved Successfully!".into());
+                            ui.set_gc_reclaimable_text(gc_text.into());
                         }
                     });
                 });
@@ -2598,13 +3146,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Unsaved settings navigation guard handler
     {
+        let state = state.clone();
         let weak_window = app_window.as_weak();
         app_window.on_confirm_discard_settings(move || {
-            if let Some(ui) = weak_window.upgrade() {
-                ui.set_show_unsaved_dialog(false);
-                ui.set_has_unsaved_settings(false);
-                ui.set_active_tab(ui.get_pending_tab_switch());
-            }
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let saved = state.lock().await.settings.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_setting_discord_rpc_enabled(saved.discord_rpc_enabled);
+                        ui.set_setting_discord_rpc_privacy(saved.discord_rpc_privacy);
+                        ui.set_setting_close_to_tray(saved.close_to_tray);
+                        ui.set_setting_vault_mode(saved.vault_mode);
+                        ui.set_show_unsaved_dialog(false);
+                        ui.set_has_unsaved_settings(false);
+                        let target = ui.get_pending_tab_switch();
+                        ui.set_active_tab(target);
+                        ui.invoke_active_tab_changed(target);
+                    }
+                });
+            });
         });
     }
     {
@@ -2648,7 +3210,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             *rel_cache.lock().await = Some(rel);
 
                             if !fetched_v.is_empty() && fetched_v > current_v {
-                                (format!("Udeler Reborn {} is available!", tag), true, html_url)
+                                (
+                                    format!("Udeler Reborn {} is available!", tag),
+                                    true,
+                                    html_url,
+                                )
                             } else if !fetched_v.is_empty() && current_v > fetched_v {
                                 (
                                     format!(
@@ -2734,9 +3300,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let w_done = weak_window.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(ui) = w_done.upgrade() {
-                                    ui.set_update_status_text(
-                                        "Restarting Udeler Reborn...".into(),
-                                    );
+                                    ui.set_update_status_text("Restarting Udeler Reborn...".into());
                                 }
                             });
                             tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
@@ -2752,8 +3316,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Some(ui) = w_err.upgrade() {
                                     ui.set_is_checking_updates(false);
                                     ui.set_update_status_text(
-                                        format!("Auto-update failed ({}). Opening release page...", err)
-                                            .into(),
+                                        format!(
+                                            "Auto-update failed ({}). Opening release page...",
+                                            err
+                                        )
+                                        .into(),
                                     );
                                 }
                             });
@@ -2786,11 +3353,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             tokio::spawn(async move {
-                let dl_root = state.lock().await.settings.resolve_effective_download_path();
-                let docs =
-                    tokio::task::spawn_blocking(move || rebuild_local_search_index(&dl_root))
-                        .await
-                        .unwrap_or_default();
+                let roots = {
+                    let s = state.lock().await;
+                    tools::collect_all_storage_roots(&s.settings)
+                };
+                let docs = tokio::task::spawn_blocking(move || {
+                    let mut all_docs = Vec::new();
+                    for (_, root) in &roots {
+                        all_docs.extend(rebuild_local_search_index(root));
+                    }
+                    all_docs
+                })
+                .await
+                .unwrap_or_default();
                 state.lock().await.search_index = docs;
 
                 let _ = slint::invoke_from_event_loop(move || {
@@ -2832,15 +3407,792 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Course Pinning handler
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_toggle_pin_course(move |course_id| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let (courses, all_roots, pinned_ids) = {
+                    let mut s = state.lock().await;
+                    s.settings.toggle_pin_course(course_id as u64);
+                    let _ = s.settings.save();
+                    (
+                        s.all_courses.clone(),
+                        tools::collect_all_storage_roots(&s.settings),
+                        s.settings.pinned_course_ids.clone(),
+                    )
+                };
+                let courses_for_thumbs = courses.clone();
+                let weak_inner = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_inner.upgrade() {
+                        let q = ui.get_search_query().to_string().trim().to_lowercase();
+                        let filtered: Vec<UdemyCourse> = if q.is_empty() {
+                            courses
+                        } else {
+                            courses
+                                .into_iter()
+                                .filter(|c| c.title.to_lowercase().contains(&q))
+                                .collect()
+                        };
+                        let items = to_course_items(&filtered, &all_roots, &pinned_ids);
+                        ui.set_courses(ModelRc::new(VecModel::from(items)));
+                    }
+                });
+                spawn_thumbnail_loader(weak_window, courses_for_thumbs);
+            });
+        });
+    }
+
+    // Queue Reordering & Prioritization handlers
+    {
+        let state = state.clone();
+        app_window.on_move_queue_item(move |lecture_id, delta| {
+            let state = state.clone();
+            tokio::spawn(async move {
+                if let Some(qm) = state.lock().await.queue_manager.clone() {
+                    qm.move_item(lecture_id as u64, delta).await;
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        app_window.on_prioritize_queue_item(move |lecture_id| {
+            let state = state.clone();
+            tokio::spawn(async move {
+                if let Some(qm) = state.lock().await.queue_manager.clone() {
+                    qm.prioritize_item(lecture_id as u64).await;
+                }
+            });
+        });
+    }
+
+    // Show Item in File Manager handler
+    {
+        app_window.on_show_in_folder(move |file_path| {
+            let p = PathBuf::from(file_path.as_str());
+            tools::reveal_in_file_manager(&p);
+        });
+    }
+
+    // Watch Progress Toggle handler
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_toggle_lesson_watched(move |lecture_id| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let new_val = {
+                    let mut s = state.lock().await;
+                    let currently = s.settings.is_lecture_watched(lecture_id as u64);
+                    s.settings
+                        .mark_lecture_watched(lecture_id as u64, !currently);
+                    let _ = s.settings.save();
+                    !currently
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        let model = ui.get_active_offline_lessons();
+                        for i in 0..model.row_count() {
+                            if let Some(mut row) = model.row_data(i) {
+                                if row.lecture_id == lecture_id {
+                                    row.is_watched = new_val;
+                                    model.set_row_data(i, row);
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // Library Health / SHA-256 Integrity Scanner handlers
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_run_health_scan(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            if let Some(ui) = weak_window.upgrade() {
+                ui.set_is_scanning_health(true);
+                ui.set_health_scanned_files(0);
+                ui.set_health_total_files(0);
+                ui.set_health_progress(0.0);
+                ui.set_health_current_file("Discovering files across online drives...".into());
+                ui.set_health_verified_bytes_text("0 B".into());
+                ui.set_health_baseline_indexed(0);
+                ui.set_integrity_issues(ModelRc::new(VecModel::default()));
+            }
+            tokio::spawn(async move {
+                let (roots, enrolled_courses) = {
+                    let s = state.lock().await;
+                    (
+                        tools::collect_all_storage_roots(&s.settings),
+                        s.all_courses.clone(),
+                    )
+                };
+
+                let weak_prog = weak_window.clone();
+                let report = tokio::task::spawn_blocking(move || {
+                    let mut last_emit = std::time::Instant::now()
+                        .checked_sub(std::time::Duration::from_millis(200))
+                        .unwrap_or_else(std::time::Instant::now);
+                    tools::scan_library_health_all_with_progress(&roots, |prog| {
+                        let is_last = prog.scanned_files == prog.total_files;
+                        if is_last || last_emit.elapsed() >= std::time::Duration::from_millis(80) {
+                            last_emit = std::time::Instant::now();
+                            let w = weak_prog.clone();
+                            let pct = if prog.total_files > 0 {
+                                (prog.scanned_files as f32) / (prog.total_files as f32)
+                            } else {
+                                1.0
+                            };
+                            let bytes_txt = format_bytes(prog.verified_bytes);
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = w.upgrade() {
+                                    ui.set_health_scanned_files(prog.scanned_files as i32);
+                                    ui.set_health_total_files(prog.total_files as i32);
+                                    ui.set_health_progress(pct);
+                                    ui.set_health_current_file(prog.current_file.into());
+                                    ui.set_health_verified_bytes_text(bytes_txt.into());
+                                }
+                            });
+                        }
+                    })
+                })
+                .await
+                .unwrap_or_default();
+
+                let ui_issues: Vec<IntegrityIssueItem> = report
+                    .issues
+                    .into_iter()
+                    .map(|iss| {
+                        let resolved_course_id = iss.course_id.or_else(|| {
+                            enrolled_courses
+                                .iter()
+                                .find(|c| {
+                                    udeler_downloader::downloader::sanitize_filename(&c.title)
+                                        == iss.course_name
+                                })
+                                .map(|c| c.id)
+                        });
+                        let can_repair = resolved_course_id.is_some()
+                            && iss.lecture_id.is_some()
+                            && iss.issue_tag != "DRM MANIFEST";
+                        IntegrityIssueItem {
+                            file_name: iss.file_name.into(),
+                            course_name: iss.course_name.into(),
+                            volume_name: iss.volume_name.into(),
+                            path: iss.path.to_string_lossy().to_string().into(),
+                            issue_reason: iss.issue_reason.into(),
+                            issue_tag: iss.issue_tag.into(),
+                            size_text: format_bytes(iss.size_bytes).into(),
+                            is_critical: iss.is_critical,
+                            course_id: resolved_course_id.unwrap_or(0) as i32,
+                            lecture_id: iss.lecture_id.unwrap_or(0) as i32,
+                            can_repair,
+                        }
+                    })
+                    .collect();
+
+                let verified_bytes_txt = format_bytes(report.verified_bytes);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_integrity_issues(ModelRc::new(VecModel::from(ui_issues)));
+                        ui.set_health_scanned_files(report.verified_files as i32);
+                        ui.set_health_total_files(report.total_files as i32);
+                        ui.set_health_progress(1.0);
+                        ui.set_health_current_file("".into());
+                        ui.set_health_verified_bytes_text(verified_bytes_txt.into());
+                        ui.set_health_drives_count(report.drives_scanned.max(1) as i32);
+                        ui.set_health_baseline_indexed(report.baseline_indexed as i32);
+                        ui.set_health_has_scanned(true);
+                        ui.set_is_scanning_health(false);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_repair_integrity_issue(move |course_id, lecture_id, path_str| {
+            let target = PathBuf::from(path_str.as_str());
+            let cid = course_id as u64;
+            let lid = lecture_id as u64;
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let _ = tokio::fs::remove_file(&target).await;
+                let (client_opt, qm_opt, settings, course_title, roots) = {
+                    let s = state.lock().await;
+                    let title = s
+                        .all_courses
+                        .iter()
+                        .find(|c| c.id == cid)
+                        .map(|c| c.title.clone())
+                        .unwrap_or_else(|| format!("Course_{}", cid));
+                    (
+                        s.client.clone(),
+                        s.queue_manager.clone(),
+                        s.settings.clone(),
+                        title,
+                        tools::collect_all_storage_roots(&s.settings),
+                    )
+                };
+                let t_manifest = target.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    for (_, root) in &roots {
+                        if t_manifest.starts_with(root) {
+                            udeler_core::manifest::remove_manifest_entry(root, &t_manifest);
+                        }
+                    }
+                })
+                .await;
+
+                if let (Some(client), Some(qm)) = (client_opt, qm_opt) {
+                    queue_single_lecture_download(&client, &qm, &settings, cid, &course_title, lid)
+                        .await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_show_health_modal(false);
+                            ui.set_downloads_subtab(0);
+                            ui.set_active_tab(1);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_delete_integrity_issue(move |path_str| {
+            let target = PathBuf::from(path_str.as_str());
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let _ = tokio::fs::remove_file(&target).await;
+                let roots = {
+                    let s = state.lock().await;
+                    tools::collect_all_storage_roots(&s.settings)
+                };
+                let t_manifest = target.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    for (_, root) in &roots {
+                        if t_manifest.starts_with(root) {
+                            udeler_core::manifest::remove_manifest_entry(root, &t_manifest);
+                        }
+                    }
+                })
+                .await;
+                let weak_ref = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.invoke_run_health_scan();
+                        ui.invoke_scan_offline_library();
+                    }
+                });
+                refresh_course_downloaded_flags(state, weak_ref);
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_clean_all_integrity_issues(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let roots = {
+                    let s = state.lock().await;
+                    tools::collect_all_storage_roots(&s.settings)
+                };
+                let _ = tokio::task::spawn_blocking(move || {
+                    let issues = tools::scan_library_health_all(&roots);
+                    for iss in issues {
+                        let _ = std::fs::remove_file(&iss.path);
+                        for (_, root) in &roots {
+                            if iss.path.starts_with(root) {
+                                udeler_core::manifest::remove_manifest_entry(root, &iss.path);
+                            }
+                        }
+                    }
+                })
+                .await;
+                let weak_ref = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.invoke_run_health_scan();
+                        ui.invoke_scan_offline_library();
+                    }
+                });
+                refresh_course_downloaded_flags(state, weak_ref);
+            });
+        });
+    }
+
+    // External Storage Volumes handlers
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_register_storage_volume(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                if let Some(folder) = rfd::AsyncFileDialog::new()
+                    .set_title("Select External Drive or Storage Volume Folder")
+                    .pick_folder()
+                    .await
+                {
+                    let root_path = folder.path().to_path_buf();
+                    let name = root_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("External Volume")
+                        .to_string();
+                    let vols = {
+                        let mut s = state.lock().await;
+                        s.settings.register_volume(name, root_path);
+                        let _ = s.settings.save();
+                        s.settings.volumes.clone()
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_storage_volumes(ModelRc::new(VecModel::from(to_volume_items(
+                                &vols,
+                            ))));
+                            ui.set_maintenance_status_text("External storage volume added.".into());
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_remove_storage_volume(move |vol_id| {
+            let vol_id_s = vol_id.to_string();
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let vols = {
+                    let mut s = state.lock().await;
+                    s.settings.remove_volume(&vol_id_s);
+                    let _ = s.settings.save();
+                    s.settings.volumes.clone()
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_storage_volumes(ModelRc::new(VecModel::from(to_volume_items(
+                            &vols,
+                        ))));
+                        ui.set_maintenance_status_text("External storage volume removed.".into());
+                    }
+                });
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_select_course_volume(move |course_id, volume_id| {
+            let vol_id_str = volume_id.to_string();
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                apply_course_volume_change(state, weak_window, course_id as u64, vol_id_str).await;
+            });
+        });
+    }
+
+    // Unified Storage Drive Picker Modal handlers
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_open_course_drive_picker(move |course_id| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let cid = course_id as u64;
+            tokio::spawn(async move {
+                let (title, vols, def_path, mapped) = {
+                    let mut s = state.lock().await;
+                    let title = s
+                        .all_courses
+                        .iter()
+                        .find(|c| c.id == cid)
+                        .map(|c| c.title.clone())
+                        .unwrap_or_else(|| format!("Course_{}", cid));
+                    let vols = to_volume_items(&s.settings.volumes);
+                    let def_path = s
+                        .settings
+                        .resolve_effective_download_path()
+                        .to_string_lossy()
+                        .to_string();
+                    let mapped = s
+                        .settings
+                        .course_volumes
+                        .get(&cid)
+                        .filter(|vid| {
+                            s.settings
+                                .volumes
+                                .iter()
+                                .any(|v| &v.id == *vid && v.is_online())
+                        })
+                        .cloned()
+                        .unwrap_or_default();
+                    s.pending_drive_action = Some(PendingDriveAction::ChangeCourseVolume(cid));
+                    (title, vols, def_path, mapped)
+                };
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_storage_volumes(ModelRc::new(VecModel::from(vols)));
+                        ui.set_default_storage_path_display(def_path.into());
+                        ui.set_drive_picker_title("Course Storage Location".into());
+                        ui.set_drive_picker_subtitle(title.into());
+                        ui.set_drive_picker_action_label("Apply Storage Drive".into());
+                        ui.set_drive_picker_selected_id(mapped.into());
+                        ui.set_drive_picker_is_move_mode(true);
+                        ui.set_show_drive_picker_modal(true);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_confirm_drive_picker(move |volume_id| {
+            let vol_id_str = volume_id.to_string();
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+
+            if let Some(ui) = weak_window.upgrade() {
+                ui.set_show_drive_picker_modal(false);
+            }
+
+            tokio::spawn(async move {
+                let action = {
+                    let mut s = state.lock().await;
+                    s.pending_drive_action.take()
+                };
+
+                let opt_vol = if vol_id_str.is_empty() {
+                    None
+                } else {
+                    Some(vol_id_str.clone())
+                };
+
+                match action {
+                    Some(PendingDriveAction::ChangeCourseVolume(cid)) => {
+                        apply_course_volume_change(state, weak_window, cid, vol_id_str).await;
+                    }
+                    Some(PendingDriveAction::DownloadSingle(cid)) => {
+                        let (client_opt, qm_opt, settings, course_title) = {
+                            let mut s = state.lock().await;
+                            s.settings.map_course_to_volume(cid, opt_vol);
+                            let _ = s.settings.save();
+                            let title = s
+                                .all_courses
+                                .iter()
+                                .find(|c| c.id == cid)
+                                .map(|c| c.title.clone())
+                                .unwrap_or_else(|| format!("Course_{}", cid));
+                            (
+                                s.client.clone(),
+                                s.queue_manager.clone(),
+                                s.settings.clone(),
+                                title,
+                            )
+                        };
+                        if let (Some(client), Some(qm)) = (client_opt, qm_opt) {
+                            let queued =
+                                queue_course_downloads(&client, &qm, &settings, cid, &course_title)
+                                    .await;
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_window.upgrade() {
+                                    if queued > 0 {
+                                        ui.set_downloads_subtab(0);
+                                    } else {
+                                        ui.set_downloads_subtab(1);
+                                        ui.invoke_scan_offline_library();
+                                    }
+                                    ui.set_active_tab(1);
+                                }
+                            });
+                        }
+                    }
+                    Some(PendingDriveAction::DownloadBatch(cids)) => {
+                        let (client_opt, qm_opt, settings, course_targets) = {
+                            let mut s = state.lock().await;
+                            for &cid in &cids {
+                                s.settings.map_course_to_volume(cid, opt_vol.clone());
+                            }
+                            let _ = s.settings.save();
+                            let targets: Vec<(u64, String)> = cids
+                                .into_iter()
+                                .map(|cid| {
+                                    let title = s
+                                        .all_courses
+                                        .iter()
+                                        .find(|c| c.id == cid)
+                                        .map(|c| c.title.clone())
+                                        .unwrap_or_else(|| format!("Course_{}", cid));
+                                    (cid, title)
+                                })
+                                .collect();
+                            (
+                                s.client.clone(),
+                                s.queue_manager.clone(),
+                                s.settings.clone(),
+                                targets,
+                            )
+                        };
+                        if let (Some(client), Some(qm)) = (client_opt, qm_opt) {
+                            let mut total_queued = 0usize;
+                            for (cid, course_title) in course_targets {
+                                total_queued += queue_course_downloads(
+                                    &client,
+                                    &qm,
+                                    &settings,
+                                    cid,
+                                    &course_title,
+                                )
+                                .await;
+                            }
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_window.upgrade() {
+                                    ui.invoke_select_all_courses(false);
+                                    if total_queued > 0 {
+                                        ui.set_downloads_subtab(0);
+                                    } else {
+                                        ui.set_downloads_subtab(1);
+                                        ui.invoke_scan_offline_library();
+                                    }
+                                    ui.set_active_tab(1);
+                                }
+                            });
+                        }
+                    }
+                    None => {}
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_cancel_drive_picker(move || {
+            if let Some(ui) = weak_window.upgrade() {
+                ui.set_show_drive_picker_modal(false);
+            }
+            let state = state.clone();
+            tokio::spawn(async move {
+                state.lock().await.pending_drive_action = None;
+            });
+        });
+    }
+
+    // Storage Garbage Collector handler
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_run_garbage_collector(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let root_dir = state
+                    .lock()
+                    .await
+                    .settings
+                    .resolve_effective_download_path();
+                let (removed, reclaimed, remaining) = tokio::task::spawn_blocking(move || {
+                    let (rem, bytes) = tools::run_garbage_collector(&root_dir);
+                    let stats = tools::compute_gc_stats(&root_dir);
+                    (rem, bytes, stats.staging_bytes + stats.cache_bytes)
+                })
+                .await
+                .unwrap_or((0, 0, 0));
+
+                let msg = format!(
+                    "Garbage collector cleaned {} file(s), reclaimed {}.",
+                    removed,
+                    format_bytes(reclaimed)
+                );
+                let rem_text = format_bytes(remaining);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_gc_reclaimable_text(rem_text.into());
+                        ui.set_maintenance_status_text(msg.into());
+                    }
+                });
+            });
+        });
+    }
+
+    // Move Existing Downloads Folder handler
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_move_downloads_folder(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                if let Some(dest) = rfd::AsyncFileDialog::new()
+                    .set_title("Select New Destination Folder for Existing Downloads")
+                    .pick_folder()
+                    .await
+                {
+                    let dst_path = dest.path().to_path_buf();
+                    let src_path = state
+                        .lock()
+                        .await
+                        .settings
+                        .resolve_effective_download_path();
+
+                    let w_busy = weak_window.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = w_busy.upgrade() {
+                            ui.set_maintenance_status_text("Moving downloaded files...".into());
+                        }
+                    });
+
+                    let dst_clone = dst_path.clone();
+                    let move_res = tokio::task::spawn_blocking(move || {
+                        tools::move_directory_contents(&src_path, &dst_clone)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+
+                    match move_res {
+                        Ok(count) => {
+                            {
+                                let mut s = state.lock().await;
+                                s.settings.download_path = dst_path.clone();
+                                let _ = s.settings.save();
+                            }
+                            let dst_str = dst_path.to_string_lossy().to_string();
+                            let msg = format!(
+                                "Moved {} item(s) to {} and updated download path.",
+                                count, dst_str
+                            );
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_window.upgrade() {
+                                    ui.set_setting_download_path(dst_str.clone().into());
+                                    ui.set_default_storage_path_display(dst_str.into());
+                                    ui.set_has_unsaved_settings(false);
+                                    ui.set_maintenance_status_text(msg.into());
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            let msg = format!("Failed to move downloads folder: {}", e);
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_window.upgrade() {
+                                    ui.set_maintenance_status_text(msg.into());
+                                }
+                            });
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    // Export Debug Logs handler
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_export_debug_logs(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                if let Some(file_handle) = rfd::AsyncFileDialog::new()
+                    .set_title("Save Udeler Reborn Diagnostic Logs")
+                    .set_file_name("udeler-debug-logs.txt")
+                    .add_filter("Text Files", &["txt"])
+                    .save_file()
+                    .await
+                {
+                    let report = {
+                        let s = state.lock().await;
+                        s.diag_buffer
+                            .format_report(&s.settings, s.all_courses.len())
+                    };
+                    let save_path = file_handle.path().to_path_buf();
+                    let status = match tokio::fs::write(&save_path, report).await {
+                        Ok(()) => format!("Diagnostic logs saved to {}", save_path.display()),
+                        Err(e) => format!("Failed to save diagnostic logs: {}", e),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_maintenance_status_text(status.into());
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    // Tab change handler for live Discord Rich Presence activity sync
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_active_tab_changed(move |tab| {
+            let (is_downloading, subtab, offline_count) = weak_window
+                .upgrade()
+                .map(|ui| {
+                    (
+                        ui.get_active_downloads_count() > 0 || ui.get_pending_downloads_count() > 0,
+                        ui.get_downloads_subtab(),
+                        ui.get_offline_courses().row_count(),
+                    )
+                })
+                .unwrap_or((false, 0, 0));
+
+            if is_downloading {
+                return;
+            }
+
+            let state = state.clone();
+            tokio::spawn(async move {
+                let s = state.lock().await;
+                let act = match tab {
+                    1 if subtab == 1 => discord::PresenceActivity::BrowsingOffline {
+                        offline_course_count: offline_count,
+                    },
+                    2 => discord::PresenceActivity::InSettings,
+                    _ => discord::PresenceActivity::BrowsingCourses {
+                        course_count: s.all_courses.len(),
+                    },
+                };
+                s.discord_rpc.set_activity(act);
+            });
+        });
+    }
+
     app_window.run()?;
+    discord_rpc.shutdown();
     Ok(())
 }
 
 fn spawn_queue_listener(
     weak_window: slint::Weak<MainWindow>,
     qm: DownloadQueueManager,
+    discord_rpc: discord::DiscordPresenceHandle,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        let mut seen_completed_ids: std::collections::HashSet<u64> =
+            std::collections::HashSet::new();
+        let mut was_downloading = false;
         loop {
             tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
             let snapshots = qm.get_snapshots().await;
@@ -2849,6 +4201,12 @@ fn spawn_queue_listener(
                 .iter()
                 .filter(|s| s.status == QueueStatus::Downloading)
                 .count() as i32;
+            let pending_count = snapshots
+                .iter()
+                .filter(|s| s.status == QueueStatus::Pending || s.status == QueueStatus::Paused)
+                .count() as i32;
+            let is_paused = qm.is_paused().await;
+            let waiting_schedule = qm.is_waiting_for_schedule().await;
             let completed_count = qm.get_completed_count().await as i32;
             let failed_count = snapshots
                 .iter()
@@ -2871,14 +4229,49 @@ fn spawn_queue_listener(
                 format!("{:.0} KB/s", total_bps / 1024.0)
             };
 
+            // Live Discord Rich Presence updates while downloading or when queue finishes
+            if active_count > 0 || pending_count > 0 || waiting_schedule {
+                let current_course = snapshots
+                    .iter()
+                    .find(|s| s.status == QueueStatus::Downloading)
+                    .or_else(|| {
+                        snapshots.iter().find(|s| {
+                            matches!(s.status, QueueStatus::Pending | QueueStatus::Paused)
+                        })
+                    })
+                    .map(|s| s.course_title.clone())
+                    .unwrap_or_default();
+                discord_rpc.set_activity(discord::PresenceActivity::Downloading {
+                    course_title: current_course,
+                    active_count,
+                    pending_count,
+                    speed_text: total_speed_text.clone(),
+                    is_paused,
+                    waiting_schedule,
+                });
+                was_downloading = true;
+            } else if was_downloading {
+                was_downloading = false;
+                discord_rpc
+                    .set_activity(discord::PresenceActivity::BrowsingCourses { course_count: 0 });
+            }
+
             let mut lecture_status_map: std::collections::HashMap<i32, &'static str> =
                 std::collections::HashMap::new();
+            let mut completed_course_titles: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
             for s in &snapshots {
                 let st = match &s.status {
                     QueueStatus::Pending | QueueStatus::Downloading | QueueStatus::Paused => {
                         "downloading"
                     }
-                    QueueStatus::Completed => "saved",
+                    QueueStatus::Completed => {
+                        completed_course_titles.insert(s.course_title.clone());
+                        if seen_completed_ids.insert(s.lecture_id) {
+                            completed_course_titles.insert(s.course_title.clone());
+                        }
+                        "saved"
+                    }
                     QueueStatus::Failed(err) => {
                         if err.to_lowercase().contains("drm") {
                             "drm"
@@ -2959,13 +4352,31 @@ fn spawn_queue_listener(
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_active_downloads_count(active_count);
+                    ui.set_pending_downloads_count(pending_count);
+                    ui.set_is_queue_paused(is_paused);
+                    ui.set_is_waiting_for_schedule(waiting_schedule);
                     ui.set_completed_downloads_count(completed_count);
                     ui.set_failed_downloads_count(failed_count);
                     ui.set_total_download_speed(total_speed_text.into());
                     ui.set_downloads(ModelRc::new(VecModel::from(rows)));
 
+                    if !completed_course_titles.is_empty() {
+                        let c_model = ui.get_courses();
+                        for i in 0..c_model.row_count() {
+                            if let Some(mut c) = c_model.row_data(i) {
+                                if !c.is_downloaded
+                                    && completed_course_titles.contains(c.title.as_str())
+                                {
+                                    c.is_downloaded = true;
+                                    c_model.set_row_data(i, c);
+                                }
+                            }
+                        }
+                    }
+
                     if ui.get_show_curriculum_modal() && !lecture_status_map.is_empty() {
                         let model = ui.get_curriculum_items();
+                        let mut changed = false;
                         for i in 0..model.row_count() {
                             if let Some(mut item) = model.row_data(i) {
                                 if item.item_type != "chapter" {
@@ -2975,10 +4386,14 @@ fn spawn_queue_listener(
                                         {
                                             item.status = new_st.into();
                                             model.set_row_data(i, item);
+                                            changed = true;
                                         }
                                     }
                                 }
                             }
+                        }
+                        if changed {
+                            recompute_curriculum_saved_state(&ui);
                         }
                     }
                 }
@@ -2987,23 +4402,192 @@ fn spawn_queue_listener(
     })
 }
 
+async fn apply_course_volume_change(
+    state: Arc<TokioMutex<AppState>>,
+    weak_window: slint::Weak<MainWindow>,
+    course_id: u64,
+    vol_id_str: String,
+) {
+    let (course_title, all_roots, new_root, new_label) = {
+        let mut s = state.lock().await;
+        let title = s
+            .all_courses
+            .iter()
+            .find(|c| c.id == course_id)
+            .map(|c| c.title.clone())
+            .unwrap_or_default();
+        let prev_roots = tools::collect_all_storage_roots(&s.settings);
+
+        let opt_id = if vol_id_str.is_empty() {
+            None
+        } else {
+            Some(vol_id_str.clone())
+        };
+        s.settings.map_course_to_volume(course_id, opt_id);
+        let _ = s.settings.save();
+
+        let resolved_new_root = s.settings.resolve_course_download_path(course_id);
+        let label = if vol_id_str.is_empty() {
+            "Default Storage".to_string()
+        } else {
+            s.settings
+                .volumes
+                .iter()
+                .find(|v| v.id == vol_id_str)
+                .map(|v| v.name.clone())
+                .unwrap_or_else(|| "Default Storage".to_string())
+        };
+        (title, prev_roots, resolved_new_root, label)
+    };
+
+    let clean_course = udeler_downloader::downloader::sanitize_filename(&course_title);
+    let dst_course_dir = new_root.join(&clean_course);
+
+    // Find if this course already has downloaded files on any other drive
+    let existing_sources: Vec<(PathBuf, PathBuf)> = all_roots
+        .into_iter()
+        .map(|(_, r)| (r.clone(), r.join(&clean_course)))
+        .filter(|(_, p)| p != &dst_course_dir && p.is_dir())
+        .collect();
+
+    let vol_id_ui = vol_id_str.clone();
+    let label_ui = new_label.clone();
+    let has_existing = !existing_sources.is_empty();
+    {
+        let weak_u = weak_window.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak_u.upgrade() {
+                ui.set_curriculum_volume_id(vol_id_ui.into());
+                ui.set_curriculum_volume_label(label_ui.clone().into());
+                ui.set_show_course_volume_picker(false);
+                if has_existing {
+                    ui.set_curriculum_move_status(
+                        format!(
+                            "Moving existing files to {} (SHA-256 verified)...",
+                            label_ui
+                        )
+                        .into(),
+                    );
+                } else {
+                    ui.set_curriculum_move_status(
+                        format!("Course storage set to {}.", label_ui).into(),
+                    );
+                }
+            }
+        });
+    }
+
+    if has_existing {
+        let dst_clone = dst_course_dir.clone();
+        let new_root_manifest = new_root.clone();
+        let clean_course_manifest = clean_course.clone();
+        let move_res = tokio::task::spawn_blocking(move || -> Result<usize, String> {
+            let mut total_moved = 0usize;
+            for (src_root, src_dir) in existing_sources {
+                total_moved += tools::move_directory_contents(&src_dir, &dst_clone)?;
+                let _ = std::fs::remove_dir_all(&src_dir);
+                udeler_core::manifest::remove_course_manifest_entries(
+                    &src_root,
+                    &clean_course_manifest,
+                );
+            }
+            // Re-index moved course files into destination drive's .udeler-manifest.json
+            let mut entries = Vec::new();
+            fn collect_moved(
+                dir: &std::path::Path,
+                root: &std::path::Path,
+                cid: u64,
+                out: &mut Vec<(String, udeler_core::manifest::ManifestEntry)>,
+            ) {
+                if let Ok(rd) = std::fs::read_dir(dir) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        if p.is_dir() {
+                            collect_moved(&p, root, cid, out);
+                        } else if p.is_file() {
+                            if let (Ok((sz, sha)), Some(rel)) = (
+                                udeler_core::manifest::compute_file_sha256(&p),
+                                udeler_core::manifest::normalize_rel_path(root, &p),
+                            ) {
+                                let is_vault = p
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().ends_with(".udeler"))
+                                    .unwrap_or(false);
+                                out.push((
+                                    rel,
+                                    udeler_core::manifest::ManifestEntry {
+                                        course_id: Some(cid),
+                                        lecture_id: extract_lecture_id_from_name(
+                                            &p.to_string_lossy(),
+                                        ),
+                                        size: sz,
+                                        sha256: sha,
+                                        is_vault,
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            collect_moved(&dst_clone, &new_root_manifest, course_id, &mut entries);
+            let _ = udeler_core::manifest::merge_manifest_entries(&new_root_manifest, entries);
+            Ok(total_moved)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+
+        let status_msg = match move_res {
+            Ok(n) => format!(
+                "Moved {} item(s) safely to {} (SHA-256 verified).",
+                n, new_label
+            ),
+            Err(e) => format!("Move failed (originals preserved): {}", e),
+        };
+
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak_window.upgrade() {
+                ui.set_curriculum_move_status(status_msg.into());
+                ui.invoke_scan_offline_library();
+            }
+        });
+    }
+}
+
 async fn queue_course_downloads(
     client: &UdemyClient,
     qm: &DownloadQueueManager,
     settings: &AppSettings,
     course_id: u64,
     course_title: &str,
-) {
+) -> usize {
     if let Ok(curriculum) = client.fetch_course_curriculum(course_id).await {
+        let all_roots = tools::collect_all_storage_roots(settings);
+        let c_title_scan = course_title.to_string();
+        let downloaded_ids = tokio::task::spawn_blocking(move || {
+            scan_course_downloaded_ids_across_roots(&all_roots, &c_title_scan)
+        })
+        .await
+        .unwrap_or_default();
+
         let mut chapter_title = "Introduction".to_string();
         let mut requests = Vec::new();
-        let effective_path = settings.resolve_effective_download_path();
+        let effective_path = settings.resolve_course_download_path(course_id);
 
         for item in curriculum {
             if item._class == "chapter" {
                 chapter_title = item.title;
             } else if item._class == "lecture" || item._class == "quiz" || item._class == "practice"
             {
+                let is_drmed = item
+                    .asset
+                    .as_ref()
+                    .and_then(|a| a.course_is_drmed)
+                    .unwrap_or(false);
+                if downloaded_ids.contains(&item.id) || is_drmed {
+                    continue;
+                }
+
                 let req = DownloadItemRequest {
                     course_id,
                     course_title: course_title.to_string(),
@@ -3032,8 +4616,13 @@ async fn queue_course_downloads(
             }
         }
 
-        qm.add_items(requests).await;
+        let queued_count = requests.len();
+        if queued_count > 0 {
+            qm.add_items(requests).await;
+        }
+        return queued_count;
     }
+    0
 }
 
 async fn queue_single_lecture_download(
@@ -3046,7 +4635,7 @@ async fn queue_single_lecture_download(
 ) {
     if let Ok(curriculum) = client.fetch_course_curriculum(course_id).await {
         let mut chapter_title = "Introduction".to_string();
-        let effective_path = settings.resolve_effective_download_path();
+        let effective_path = settings.resolve_course_download_path(course_id);
 
         for item in curriculum {
             if item._class == "chapter" {

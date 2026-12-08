@@ -1,0 +1,2136 @@
+import { VolumeItem, I18n, Theme } from "./theme.slint";
+import {
+    SvgIcon,
+    PillButton,
+    CustomStyledInput,
+    CustomToggleSwitch,
+} from "./components.slint";
+
+export component SettingsTab {
+    width: 100%;
+    height: 100%;
+
+    in-out property <int> settings_category: 0; // 0: Downloads & Network, 1: Storage & Drives, 2: Appearance, 3: Privacy & Integrations, 4: Diagnostics
+    in-out property <string> user_name: "Guest";
+    in-out property <bool> is_dark_mode <=> Theme.is_dark;
+    in-out property <int> theme_preset <=> Theme.preset;
+
+    in-out property <string> setting_download_path: "";
+    in-out property <int> setting_storage_mode: 0;
+    in-out property <string> setting_profile_custom_path: "";
+    in-out property <string> setting_video_quality: "Auto";
+    in-out property <int> setting_max_concurrency: 3;
+    in-out property <int> setting_speed_limit_kb: 0;
+    in-out property <bool> setting_skip_subtitles: false;
+    in-out property <bool> setting_skip_attachments: false;
+    in-out property <bool> setting_auto_retry: true;
+    in-out property <bool> setting_schedule_enabled: false;
+    in-out property <string> setting_schedule_start: "01:00";
+    in-out property <string> setting_schedule_end: "06:00";
+    in-out property <bool> setting_close_to_tray: false;
+    in-out property <bool> setting_discord_rpc_enabled: false;
+    in-out property <bool> setting_discord_rpc_privacy: false;
+    in-out property <bool> setting_vault_mode: false;
+    in-out property <string> settings_save_status: "";
+    in-out property <bool> has_unsaved_settings: false;
+    in-out property <[VolumeItem]> storage_volumes: [];
+    in-out property <string> gc_reclaimable_text: "0 KB";
+    in-out property <string> maintenance_status_text: "";
+    in-out property <bool> show_health_modal: false;
+
+    callback save_settings();
+    callback browse_download_path();
+    callback browse_profile_custom_path();
+    callback move_downloads_folder();
+    callback register_storage_volume();
+    callback remove_storage_volume(string);
+    callback run_garbage_collector();
+    callback toggle_theme();
+    callback select_theme_preset(int);
+    callback select_language(string);
+    callback run_health_scan();
+    callback export_debug_logs();
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        padding: 28px;
+        spacing: 20px;
+        alignment: start;
+
+        // Top Header Bar: Title + Unsaved Indicator + Primary Save Action
+        HorizontalLayout {
+            alignment: space-between;
+            spacing: 16px;
+
+            VerticalLayout {
+                spacing: 3px;
+
+                Text {
+                    text: I18n.t("views.settings.title", "Settings");
+                    font-size: 26px;
+                    font-weight: 900;
+                    letter-spacing: -0.6px;
+                    color: Theme.text_primary;
+                }
+
+                Text {
+                    text: root.settings_category == 0
+                        ? "Video quality, media filters, bandwidth limits, and download schedule."
+                        : (root.settings_category == 1
+                        ? "Default download folder, multi-account layout, external drives, and cache."
+                        : (root.settings_category == 2
+                        ? "Light or dark appearance, accent color theme, and interface language."
+                        : (root.settings_category == 3
+                        ? "AES-256 Vault encryption, Discord Rich Presence, and tray behavior."
+                        : "Library integrity scanner and clean diagnostic log exports.")));
+                    font-size: 12px;
+                    color: Theme.text_muted;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+
+                if root.has_unsaved_settings: VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 10px;
+                        background: #f59e0b1c;
+                        border-width: 1px;
+                        border-color: #f59e0b55;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 7px;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: #fbbf24;
+                                }
+                            }
+
+                            Text {
+                                text: I18n.t("views.settings.unsavedModal.banner", "Unsaved changes");
+                                color: #fbbf24;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        height: 40px;
+                        border-radius: 12px;
+                        background: touch_save_top.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                        border-width: 1px;
+                        border-color: Theme.btn_top_light_border;
+                        drop-shadow-blur: touch_save_top.has-hover ? 18px : 10px;
+                        drop-shadow-color: Theme.accent_glow;
+                        drop-shadow-offset-y: 3px;
+
+                        touch_save_top := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.save_settings(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            spacing: 8px;
+                            alignment: center;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M5 13l4 4L19 7";
+                                    size: 15px;
+                                    stroke_width: 2.5px;
+                                }
+                            }
+
+                            Text {
+                                text: !root.has_unsaved_settings && root.settings_save_status != ""
+                                    ? root.settings_save_status
+                                    : I18n.t("views.settings.buttons.saveAll", "Save Changes");
+                                color: #ffffff;
+                                font-size: 13px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full-Width Scrollable Settings Content (Extra bottom padding clears the floating dock)
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: settings_panel.preferred-height + 96px;
+
+            settings_panel := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: self.preferred-height;
+                spacing: 18px;
+                alignment: start;
+
+                // CATEGORY 0: DOWNLOADS & NETWORK
+                    if root.settings_category == 0: VerticalLayout {
+                    spacing: 18px;
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 16px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+
+                                Text {
+                                    text: I18n.t("views.settings.preferences.downloadPref", "Media & Download Preferences");
+                                    color: Theme.text_primary;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: "Choose your preferred resolution and optional lecture assets.";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 8px;
+
+                                Text {
+                                    text: "PREFERRED VIDEO QUALITY";
+                                    color: Theme.text_muted;
+                                    font-size: 10px;
+                                    font-weight: 800;
+                                    letter-spacing: 0.6px;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 7px;
+                                    for q in ["Auto", "Highest", "1080p", "720p", "480p", "360p", "Lowest"]: Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 36px;
+                                        border-radius: 10px;
+                                        background: root.setting_video_quality == q
+                                            ? Theme.btn_bg
+                                            : (touch_q_sel.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                        border-width: 1px;
+                                        border-color: root.setting_video_quality == q ? Theme.btn_top_light_border : Theme.border_subtle;
+                                        animate background, border-color { duration: 140ms; }
+
+                                        touch_q_sel := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.setting_video_quality = q;
+                                                root.has_unsaved_settings = true;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: q;
+                                            color: root.setting_video_quality == q ? #ffffff : Theme.text_secondary;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border_subtle;
+                            }
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.preferences.skipSub", "Skip Subtitles / Closed Captions (.vtt)");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                    }
+
+                                    Text {
+                                        text: "Don't download WebVTT caption tracks alongside lecture videos.";
+                                        color: Theme.text_muted;
+                                        font-size: 11px;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    CustomToggleSwitch {
+                                        checked <=> root.setting_skip_subtitles;
+                                        toggled => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border_subtle;
+                            }
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.preferences.skipAttachments", "Skip Supplementary Attachments");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                    }
+
+                                    Text {
+                                        text: "Skip downloadable PDFs, code archives, and extra resources.";
+                                        color: Theme.text_muted;
+                                        font-size: 11px;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    CustomToggleSwitch {
+                                        checked <=> root.setting_skip_attachments;
+                                        toggled => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border_subtle;
+                            }
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.preferences.autoRetry", "Auto-Retry Failed Transfers");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                    }
+
+                                    Text {
+                                        text: "Automatically resume interrupted downloads up to 5 times with backoff.";
+                                        color: Theme.text_muted;
+                                        font-size: 11px;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    CustomToggleSwitch {
+                                        checked <=> root.setting_auto_retry;
+                                        toggled => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 16px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+
+                                Text {
+                                    text: I18n.t("views.settings.network.title", "Network & Performance");
+                                    color: Theme.text_primary;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: "Control maximum bandwidth usage and simultaneous download workers.";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 10px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 16px;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: I18n.t("views.settings.network.maxDownload", "Bandwidth Speed Limit");
+                                            color: Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                        }
+
+                                        Text {
+                                            text: root.setting_speed_limit_kb == 0
+                                                ? "Currently unlimited (full line speed)."
+                                                : "Capped at \{root.setting_speed_limit_kb} KB/s across all active downloads.";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+
+                                        Rectangle {
+                                            width: 34px;
+                                            height: 34px;
+                                            border-radius: 9px;
+                                            background: touch_spd_dec.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                            border-width: 1px;
+                                            border-color: Theme.border_subtle;
+
+                                            touch_spd_dec := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.setting_speed_limit_kb = Math.max(0, root.setting_speed_limit_kb - 250);
+                                                    root.has_unsaved_settings = true;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: "-";
+                                                color: Theme.text_primary;
+                                                font-size: 16px;
+                                                font-weight: 800;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 110px;
+                                            height: 34px;
+                                            border-radius: 9px;
+                                            background: Theme.bg_input;
+                                            border-width: 1px;
+                                            border-color: Theme.border_input;
+
+                                            Text {
+                                                text: root.setting_speed_limit_kb == 0
+                                                    ? I18n.t("words.unlimited", "Unlimited")
+                                                    : "\{root.setting_speed_limit_kb} KB/s";
+                                                color: root.setting_speed_limit_kb == 0 ? Theme.text_primary : Theme.accent;
+                                                font-size: 12px;
+                                                font-weight: 800;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 34px;
+                                            height: 34px;
+                                            border-radius: 9px;
+                                            background: touch_spd_inc.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                            border-width: 1px;
+                                            border-color: Theme.border_subtle;
+
+                                            touch_spd_inc := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.setting_speed_limit_kb = root.setting_speed_limit_kb + 250;
+                                                    root.has_unsaved_settings = true;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: "+";
+                                                color: Theme.text_primary;
+                                                font-size: 16px;
+                                                font-weight: 800;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    for preset in [
+                                        { label: "Unlimited", kb: 0 },
+                                        { label: "1 MB/s", kb: 1000 },
+                                        { label: "2.5 MB/s", kb: 2500 },
+                                        { label: "5 MB/s", kb: 5000 },
+                                        { label: "10 MB/s", kb: 10000 }
+                                    ]: Rectangle {
+                                        height: 28px;
+                                        border-radius: 8px;
+                                        background: root.setting_speed_limit_kb == preset.kb
+                                            ? Theme.accent.transparentize(0.84)
+                                            : (touch_sp.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                        border-width: 1px;
+                                        border-color: root.setting_speed_limit_kb == preset.kb
+                                            ? Theme.accent
+                                            : Theme.border_subtle;
+
+                                        touch_sp := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.setting_speed_limit_kb = preset.kb;
+                                                root.has_unsaved_settings = true;
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 11px;
+                                            padding-right: 11px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: preset.label;
+                                                color: root.setting_speed_limit_kb == preset.kb ? Theme.accent : Theme.text_secondary;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border_subtle;
+                            }
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.network.maxConcurrency", "Simultaneous Download Workers");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                    }
+
+                                    Text {
+                                        text: "How many lectures download in parallel (1 – 10). 3–4 is optimal for most connections.";
+                                        color: Theme.text_muted;
+                                        font-size: 11px;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 9px;
+                                        background: touch_conc_dec.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        touch_conc_dec := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if root.setting_max_concurrency > 1 {
+                                                    root.setting_max_concurrency = root.setting_max_concurrency - 1;
+                                                    root.has_unsaved_settings = true;
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "-";
+                                            color: Theme.text_primary;
+                                            font-size: 16px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 110px;
+                                        height: 34px;
+                                        border-radius: 9px;
+                                        background: Theme.bg_input;
+                                        border-width: 1px;
+                                        border-color: Theme.border_input;
+
+                                        Text {
+                                            text: "\{root.setting_max_concurrency} workers";
+                                            color: Theme.text_primary;
+                                            font-size: 12px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 9px;
+                                        background: touch_conc_inc.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        touch_conc_inc := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if root.setting_max_concurrency < 10 {
+                                                    root.setting_max_concurrency = root.setting_max_concurrency + 1;
+                                                    root.has_unsaved_settings = true;
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "+";
+                                            color: Theme.text_primary;
+                                            font-size: 16px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: root.setting_schedule_enabled ? Theme.accent.transparentize(0.5) : Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.schedule.enable", "Scheduled Download Window");
+                                        color: Theme.text_primary;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                    }
+
+                                    Text {
+                                        text: "Automatically pause queued downloads outside off-peak hours (24h local time).";
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    CustomToggleSwitch {
+                                        checked <=> root.setting_schedule_enabled;
+                                        toggled => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+
+                            if root.setting_schedule_enabled: HorizontalLayout {
+                                spacing: 14px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 5px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.schedule.startTime", "Start Time (HH:MM)");
+                                        color: Theme.text_secondary;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                    }
+
+                                    CustomStyledInput {
+                                        height: 40px;
+                                        placeholder: "01:00";
+                                        text <=> root.setting_schedule_start;
+                                        icon_commands: "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z";
+                                        edited => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 5px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.schedule.endTime", "End Time (HH:MM)");
+                                        color: Theme.text_secondary;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                    }
+
+                                    CustomStyledInput {
+                                        height: 40px;
+                                        placeholder: "06:00";
+                                        text <=> root.setting_schedule_end;
+                                        icon_commands: "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z";
+                                        edited => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // CATEGORY 1: STORAGE & DRIVES
+                    if root.settings_category == 1: VerticalLayout {
+                    spacing: 18px;
+
+                    if root.maintenance_status_text != "": Rectangle {
+                        background: Theme.accent.transparentize(0.88);
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.accent.transparentize(0.55);
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 10px;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
+                                    stroke_color: Theme.accent;
+                                    size: 16px;
+                                }
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.maintenance_status_text;
+                                color: Theme.text_primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 16px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+
+                                Text {
+                                    text: I18n.t("views.settings.location.downloadLocation", "Primary Download Location");
+                                    color: Theme.text_primary;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: "Default destination for saved courses, with SHA-256 verified folder migration.";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 6px;
+
+                                Text {
+                                    text: root.setting_storage_mode == 1
+                                        ? I18n.t("views.settings.location.baseFolderHint", "BASE FOLDER (<BASE>/<PROFILE>/<COURSE>)")
+                                        : I18n.t("views.settings.location.globalFolder", "GLOBAL DOWNLOAD FOLDER");
+                                    color: Theme.text_muted;
+                                    font-size: 10px;
+                                    font-weight: 800;
+                                    letter-spacing: 0.6px;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    CustomStyledInput {
+                                        horizontal-stretch: 1;
+                                        height: 40px;
+                                        text <=> root.setting_download_path;
+                                        icon_commands: "M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z";
+                                        edited => { root.has_unsaved_settings = true; }
+                                    }
+
+                                    Rectangle {
+                                        width: 96px;
+                                        height: 40px;
+                                        border-radius: 11px;
+                                        background: touch_browse.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                        border-width: 1px;
+                                        border-color: Theme.btn_top_light_border;
+
+                                        touch_browse := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.browse_download_path(); }
+                                        }
+
+                                        Text {
+                                            text: I18n.t("views.settings.location.browse", "Browse...");
+                                            color: #ffffff;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 112px;
+                                        height: 40px;
+                                        border-radius: 11px;
+                                        background: touch_move_dl.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: touch_move_dl.has-hover ? Theme.accent : Theme.border_subtle;
+
+                                        touch_move_dl := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.move_downloads_folder(); }
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 6px;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4";
+                                                    stroke_color: Theme.accent;
+                                                    size: 14px;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: "Move Files";
+                                                color: Theme.text_primary;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border_subtle;
+                            }
+
+                            VerticalLayout {
+                                spacing: 8px;
+
+                                Text {
+                                    text: "MULTI-ACCOUNT FOLDER ORGANIZATION";
+                                    color: Theme.text_muted;
+                                    font-size: 10px;
+                                    font-weight: 800;
+                                    letter-spacing: 0.6px;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    for mode[idx] in [
+                                        { name: "Shared Pool", desc: "All profiles share one root folder" },
+                                        { name: "Profile Subfolder", desc: "<Base>/<Profile Name>/<Course>" },
+                                        { name: "Per-Profile Path", desc: "Custom folder per Udemy account" }
+                                    ]: Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 60px;
+                                        border-radius: 12px;
+                                        background: root.setting_storage_mode == idx
+                                            ? Theme.accent.transparentize(0.86)
+                                            : (touch_sm.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                        border-width: root.setting_storage_mode == idx ? 1.5px : 1px;
+                                        border-color: root.setting_storage_mode == idx ? Theme.accent : Theme.border_subtle;
+                                        animate background, border-color { duration: 140ms; }
+
+                                        touch_sm := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.setting_storage_mode = idx;
+                                                root.has_unsaved_settings = true;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            alignment: center;
+                                            spacing: 2px;
+
+                                            Text {
+                                                text: mode.name;
+                                                color: root.setting_storage_mode == idx ? Theme.accent : Theme.text_primary;
+                                                font-size: 12px;
+                                                font-weight: 800;
+                                            }
+
+                                            Text {
+                                                text: mode.desc;
+                                                color: Theme.text_muted;
+                                                font-size: 10px;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.setting_storage_mode == 2: VerticalLayout {
+                                    spacing: 6px;
+                                    padding-top: 6px;
+
+                                    Text {
+                                        text: "DEDICATED FOLDER FOR \{root.user_name}";
+                                        color: Theme.accent;
+                                        font-size: 10px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.5px;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+
+                                        CustomStyledInput {
+                                            horizontal-stretch: 1;
+                                            height: 40px;
+                                            placeholder: "Select custom download folder for this profile...";
+                                            text <=> root.setting_profile_custom_path;
+                                            icon_commands: "M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4";
+                                            edited => { root.has_unsaved_settings = true; }
+                                        }
+
+                                        Rectangle {
+                                            width: 96px;
+                                            height: 40px;
+                                            border-radius: 11px;
+                                            background: touch_browse_prof.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                            border-width: 1px;
+                                            border-color: Theme.btn_top_light_border;
+
+                                            touch_browse_prof := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.browse_profile_custom_path(); }
+                                            }
+
+                                            Text {
+                                                text: I18n.t("views.settings.location.browse", "Browse...");
+                                                color: #ffffff;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: "External Storage Drives";
+                                        color: Theme.text_primary;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                    }
+
+                                    Text {
+                                        text: "Register extra drives or NAS folders to choose where each course installs.";
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        height: 36px;
+                                        border-radius: 10px;
+                                        background: touch_add_drv.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                        border-width: 1px;
+                                        border-color: Theme.btn_top_light_border;
+
+                                        touch_add_drv := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.register_storage_volume(); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 6px;
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M12 4v16m8-8H4";
+                                                    size: 14px;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: "Add Drive";
+                                                color: #ffffff;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.storage_volumes.length == 0: Rectangle {
+                                height: 60px;
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                Text {
+                                    text: "No external drives registered yet. Click Add Drive to attach an external SSD, HDD, or NAS folder.";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            for vol in root.storage_volumes: Rectangle {
+                                height: 54px;
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 12px;
+                                    alignment: space-between;
+                                    spacing: 10px;
+
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 12px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                width: 32px;
+                                                height: 32px;
+                                                border-radius: 9px;
+                                                background: vol.is_online ? #10b9811f : #ef44441f;
+
+                                                HorizontalLayout {
+                                                    alignment: center;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        SvgIcon {
+                                                            commands: "M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2";
+                                                            stroke_color: vol.is_online ? #10b981 : #f87171;
+                                                            size: 15px;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 2px;
+
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                alignment: start;
+
+                                                Text {
+                                                    text: vol.name;
+                                                    color: Theme.text_primary;
+                                                    font-size: 13px;
+                                                    font-weight: 700;
+                                                    overflow: elide;
+                                                }
+
+                                                Rectangle {
+                                                    height: 18px;
+                                                    border-radius: 5px;
+                                                    background: vol.is_online ? #10b98122 : #ef444422;
+
+                                                    HorizontalLayout {
+                                                        padding-left: 6px;
+                                                        padding-right: 6px;
+                                                        alignment: center;
+
+                                                        Text {
+                                                            text: vol.is_online ? "Online" : "Offline";
+                                                            color: vol.is_online ? #10b981 : #f87171;
+                                                            font-size: 9.5px;
+                                                            font-weight: 800;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                text: vol.root_path;
+                                                color: Theme.text_muted;
+                                                font-size: 11px;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        Rectangle {
+                                            height: 28px;
+                                            border-radius: 8px;
+                                            background: touch_rm_vol.has-hover ? #ef4444 : #ef44441a;
+                                            border-width: 1px;
+                                            border-color: #ef444444;
+
+                                            touch_rm_vol := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.remove_storage_volume(vol.id); }
+                                            }
+
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                alignment: center;
+
+                                                Text {
+                                                    text: "Remove";
+                                                    color: touch_rm_vol.has-hover ? #ffffff : #fca5a5;
+                                                    font-size: 11px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            padding: 20px;
+                            alignment: space-between;
+                            spacing: 16px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+
+                                Text {
+                                    text: "Temporary Cache & Staging Cleanup";
+                                    color: Theme.text_primary;
+                                    font-size: 14px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: "Reclaimable partial fragments & decrypted playback cache: \{root.gc_reclaimable_text}";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                PillButton {
+                                    icon_commands: "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16";
+                                    icon_color: #f59e0b;
+                                    text: "Clean Cache";
+                                    clicked => { root.run_garbage_collector(); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // CATEGORY 2: APPEARANCE & LANGUAGE
+                    if root.settings_category == 2: VerticalLayout {
+                    spacing: 18px;
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+
+                                Text {
+                                    text: "Interface Mode";
+                                    color: Theme.text_primary;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: "Switch instantly between dark obsidian and crisp daylight surfaces.";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 12px;
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 68px;
+                                    border-radius: 14px;
+                                    background: root.is_dark_mode
+                                        ? Theme.accent.transparentize(0.86)
+                                        : (touch_dm.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                    border-width: root.is_dark_mode ? 1.5px : 1px;
+                                    border-color: root.is_dark_mode ? Theme.accent : Theme.border_subtle;
+
+                                    touch_dm := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            if (!root.is_dark_mode) { root.toggle_theme(); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 12px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                width: 34px;
+                                                height: 34px;
+                                                border-radius: 10px;
+                                                background: #0b0c10;
+                                                border-width: 1px;
+                                                border-color: #ffffff28;
+
+                                                HorizontalLayout {
+                                                    alignment: center;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        SvgIcon {
+                                                            commands: "M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z";
+                                                            stroke_color: #c084fc;
+                                                            size: 16px;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 2px;
+
+                                            Text {
+                                                text: "Dark Mode";
+                                                color: Theme.text_primary;
+                                                font-size: 13px;
+                                                font-weight: 800;
+                                            }
+
+                                            Text {
+                                                text: "Deep neutral charcoal canvas";
+                                                color: Theme.text_muted;
+                                                font-size: 11px;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 68px;
+                                    border-radius: 14px;
+                                    background: !root.is_dark_mode
+                                        ? Theme.accent.transparentize(0.86)
+                                        : (touch_lm.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                    border-width: !root.is_dark_mode ? 1.5px : 1px;
+                                    border-color: !root.is_dark_mode ? Theme.accent : Theme.border_subtle;
+
+                                    touch_lm := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            if (root.is_dark_mode) { root.toggle_theme(); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 12px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                width: 34px;
+                                                height: 34px;
+                                                border-radius: 10px;
+                                                background: #f8fafc;
+                                                border-width: 1px;
+                                                border-color: #cbd5e1;
+
+                                                HorizontalLayout {
+                                                    alignment: center;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        SvgIcon {
+                                                            commands: "M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z";
+                                                            stroke_color: #f59e0b;
+                                                            size: 16px;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 2px;
+
+                                            Text {
+                                                text: "Light Mode";
+                                                color: Theme.text_primary;
+                                                font-size: 13px;
+                                                font-weight: 800;
+                                            }
+
+                                            Text {
+                                                text: "Clean daylight workspace";
+                                                color: Theme.text_muted;
+                                                font-size: 11px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+
+                                Text {
+                                    text: I18n.t("views.settings.language.accentPalette", "Accent Color Theme");
+                                    color: Theme.text_primary;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: "Applies across buttons, highlights, brand emblem, and Discord Rich Presence icon.";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                for pal[idx] in [
+                                    { name: "Cyber", color: #9333ea },
+                                    { name: "Ocean", color: #2563eb },
+                                    { name: "Emerald", color: #10b981 },
+                                    { name: "Crimson", color: #e11d48 },
+                                    { name: "Amber", color: #f59e0b }
+                                ]: Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 64px;
+                                    border-radius: 13px;
+                                    background: root.theme_preset == idx
+                                        ? pal.color.transparentize(0.84)
+                                        : (touch_pal.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                    border-width: root.theme_preset == idx ? 1.5px : 1px;
+                                    border-color: root.theme_preset == idx ? pal.color : Theme.border_subtle;
+
+                                    touch_pal := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.select_theme_preset(idx); }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 6px;
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                width: 22px;
+                                                height: 22px;
+                                                border-radius: 11px;
+                                                background: pal.color;
+                                                border-width: root.theme_preset == idx ? 2px : 0px;
+                                                border-color: #ffffff;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: pal.name;
+                                            color: root.theme_preset == idx ? Theme.text_primary : Theme.text_secondary;
+                                            font-size: 11px;
+                                            font-weight: root.theme_preset == idx ? 800 : 600;
+                                            horizontal-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                spacing: 2px;
+
+                                Text {
+                                    text: "Application Language";
+                                    color: Theme.text_primary;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: "Changes apply immediately without restarting.";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                for loc in I18n.locales: Rectangle {
+                                    height: 40px;
+                                    horizontal-stretch: 1;
+                                    border-radius: 10px;
+                                    background: I18n.current_code == loc.code
+                                        ? Theme.btn_bg
+                                        : (touch_loc.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                                    border-width: 1px;
+                                    border-color: I18n.current_code == loc.code ? Theme.btn_top_light_border : Theme.border_subtle;
+
+                                    touch_loc := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.select_language(loc.code); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: "\{loc.name} (\{loc.country_code})";
+                                            color: I18n.current_code == loc.code ? #ffffff : Theme.text_primary;
+                                            font-size: 12px;
+                                            font-weight: I18n.current_code == loc.code ? 800 : 600;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // CATEGORY 3: PRIVACY & INTEGRATIONS
+                    if root.settings_category == 3: VerticalLayout {
+                    spacing: 18px;
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: root.setting_vault_mode ? 1.5px : 1px;
+                        border-color: root.setting_vault_mode ? Theme.accent : Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 14px;
+
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        Rectangle {
+                                            width: 38px;
+                                            height: 38px;
+                                            border-radius: 11px;
+                                            background: root.setting_vault_mode ? Theme.btn_bg : Theme.bg_card_secondary;
+
+                                            HorizontalLayout {
+                                                alignment: center;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+
+                                                    SvgIcon {
+                                                        commands: "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z";
+                                                        stroke_color: root.setting_vault_mode ? #ffffff : Theme.accent;
+                                                        size: 18px;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: I18n.t("views.settings.vault.title", "Vault Mode (AES-256-GCM)");
+                                            color: Theme.text_primary;
+                                            font-size: 15px;
+                                            font-weight: 800;
+                                        }
+
+                                        Text {
+                                            text: I18n.t("views.settings.vault.subtitle", "Encrypts downloaded videos, subtitles, and attachments into protected .udeler containers on disk.");
+                                            color: Theme.text_muted;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    CustomToggleSwitch {
+                                        checked <=> root.setting_vault_mode;
+                                        toggled => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: root.setting_discord_rpc_enabled ? 1.5px : 1px;
+                        border-color: root.setting_discord_rpc_enabled ? #5865f288 : Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 14px;
+
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        Rectangle {
+                                            width: 38px;
+                                            height: 38px;
+                                            border-radius: 11px;
+                                            background: root.setting_discord_rpc_enabled ? #5865f2 : Theme.bg_card_secondary;
+
+                                            HorizontalLayout {
+                                                alignment: center;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+
+                                                    SvgIcon {
+                                                        commands: "M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z";
+                                                        stroke_color: root.setting_discord_rpc_enabled ? #ffffff : #5865f2;
+                                                        size: 18px;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: "Discord Rich Presence";
+                                            color: Theme.text_primary;
+                                            font-size: 15px;
+                                            font-weight: 800;
+                                        }
+
+                                        Text {
+                                            text: "Show your active Udeler Reborn theme icon, downloading progress, or study activity on Discord.";
+                                            color: Theme.text_muted;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    CustomToggleSwitch {
+                                        checked <=> root.setting_discord_rpc_enabled;
+                                        toggled => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+
+                            if root.setting_discord_rpc_enabled: Rectangle {
+                                height: 1px;
+                                background: Theme.border_subtle;
+                            }
+
+                            if root.setting_discord_rpc_enabled: HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: "Hide Course & Lesson Titles (Privacy Mode)";
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                    }
+
+                                    Text {
+                                        text: "Display generic activity like \"Downloading Udemy Courses\" without revealing specific titles.";
+                                        color: Theme.text_muted;
+                                        font-size: 11px;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    CustomToggleSwitch {
+                                        checked <=> root.setting_discord_rpc_privacy;
+                                        toggled => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            padding: 20px;
+                            alignment: space-between;
+                            spacing: 16px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+
+                                Text {
+                                    text: I18n.t("views.settings.preferences.runBackground", "Keep Running in Background (Close to Tray)");
+                                    color: Theme.text_primary;
+                                    font-size: 14px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: "Minimize the window instead of exiting when closing while downloads are still in progress.";
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                CustomToggleSwitch {
+                                    checked <=> root.setting_close_to_tray;
+                                    toggled => { root.has_unsaved_settings = true; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // CATEGORY 4: DIAGNOSTICS & LOGS
+                    if root.settings_category == 4: VerticalLayout {
+                    spacing: 18px;
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            padding: 20px;
+                            alignment: space-between;
+                            spacing: 16px;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 38px;
+                                        height: 38px;
+                                        border-radius: 11px;
+                                        background: #10b9811f;
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z";
+                                                    stroke_color: #10b981;
+                                                    size: 19px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: "Library Health & SHA-256 Integrity";
+                                        color: Theme.text_primary;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                    }
+
+                                    Text {
+                                        text: "Verify SHA-256 checksums, Vault containers, and incomplete files across all drives.";
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                PillButton {
+                                    icon_commands: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z";
+                                    icon_color: #10b981;
+                                    text: "Open Scanner";
+                                    clicked => {
+                                        root.show_health_modal = true;
+                                        root.run_health_scan();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
+
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        Rectangle {
+                                            width: 38px;
+                                            height: 38px;
+                                            border-radius: 11px;
+                                            background: Theme.accent.transparentize(0.86);
+
+                                            HorizontalLayout {
+                                                alignment: center;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+
+                                                    SvgIcon {
+                                                        commands: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z";
+                                                        stroke_color: Theme.accent;
+                                                        size: 18px;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: I18n.t("views.settings.debug.title", "Diagnostics & Debug Logs");
+                                            color: Theme.text_primary;
+                                            font-size: 15px;
+                                            font-weight: 800;
+                                        }
+
+                                        Text {
+                                            text: I18n.t("views.settings.debug.subtitle", "Export clean application logs (excluding OS event-loop noise) to help diagnose download or login issues.");
+                                            color: Theme.text_muted;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        height: 40px;
+                                        border-radius: 11px;
+                                        background: touch_exp_logs.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                                        border-width: 1px;
+                                        border-color: Theme.btn_top_light_border;
+
+                                        touch_exp_logs := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.export_debug_logs(); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 16px;
+                                            spacing: 8px;
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                                    size: 15px;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: "Export Debug Logs";
+                                                color: #ffffff;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.maintenance_status_text != "": Rectangle {
+                                background: Theme.bg_card_secondary;
+                                border-radius: 10px;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                HorizontalLayout {
+                                    padding: 10px;
+
+                                    Text {
+                                        text: root.maintenance_status_text;
+                                        color: Theme.accent;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Bottom Floating Category Dock Bar
+    HorizontalLayout {
+        x: 0px;
+        y: parent.height - 76px;
+        width: 100%;
+        height: 56px;
+        alignment: center;
+
+        Rectangle {
+            height: 54px;
+            border-radius: 18px;
+            background: Theme.bg_card;
+            border-width: 1px;
+            border-color: Theme.border_input;
+            drop-shadow-blur: 28px;
+            drop-shadow-color: Theme.is_dark ? #000000bb : #0f172a26;
+            drop-shadow-offset-y: 8px;
+
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 5px;
+                alignment: center;
+
+                for cat[idx] in [
+                    {
+                        title: "Downloads",
+                        icon: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                    },
+                    {
+                        title: "Storage",
+                        icon: "M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2"
+                    },
+                    {
+                        title: "Appearance",
+                        icon: "M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"
+                    },
+                    {
+                        title: "Privacy",
+                        icon: "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                    },
+                    {
+                        title: "Diagnostics",
+                        icon: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                    }
+                ]: Rectangle {
+                    height: 42px;
+                    border-radius: 13px;
+                    background: root.settings_category == idx
+                        ? Theme.btn_bg
+                        : (touch_dock.has-hover ? Theme.bg_card_hover : transparent);
+                    border-width: root.settings_category == idx ? 1px : 0px;
+                    border-color: Theme.btn_top_light_border;
+                    drop-shadow-blur: root.settings_category == idx ? 10px : 0px;
+                    drop-shadow-color: Theme.accent_glow;
+                    animate background { duration: 140ms; }
+
+                    touch_dock := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.settings_category = idx; }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 16px;
+                        spacing: 8px;
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            SvgIcon {
+                                commands: cat.icon;
+                                stroke_color: root.settings_category == idx ? #ffffff : Theme.text_secondary;
+                                size: 15px;
+                            }
+                        }
+
+                        Text {
+                            text: cat.title;
+                            color: root.settings_category == idx ? #ffffff : Theme.text_secondary;
+                            font-size: 12.5px;
+                            font-weight: root.settings_category == idx ? 800 : 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

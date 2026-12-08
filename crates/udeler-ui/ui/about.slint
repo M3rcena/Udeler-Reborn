@@ -1,0 +1,816 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n, Theme } from "./theme.slint";
+import { SvgIcon, BrandMark } from "./components.slint";
+
+export component AboutTab {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> is_checking_updates: false;
+    in-out property <string> update_status_text: "Udeler Reborn v4.0.0 is the latest version available.";
+    in-out property <bool> update_available: false;
+
+    callback check_for_updates();
+    callback install_update();
+    callback open_external_url(string);
+
+    VerticalLayout {
+        padding: 26px;
+        spacing: 20px;
+
+        // TOP HERO BANNER
+        Rectangle {
+            vertical-stretch: 0;
+            background: Theme.bg_card;
+            border-radius: 22px;
+            border-width: 1px;
+            border-color: Theme.border_subtle;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: Theme.card_shadow_color;
+            drop-shadow-offset-y: 5px;
+            clip: true;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    BrandMark {
+                        size: 60px;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+
+                        Text {
+                            text: "UDELER";
+                            font-size: 26px;
+                            font-weight: 900;
+                            letter-spacing: 1.5px;
+                            color: Theme.text_primary;
+                        }
+
+                        Text {
+                            text: "REBORN";
+                            font-size: 26px;
+                            font-weight: 900;
+                            letter-spacing: 1.5px;
+                            color: Theme.text_gradient;
+                        }
+                    }
+
+                    Text {
+                        text: I18n.t("views.about.tagline", "The modern, native Rust way to archive, encrypt, and organize your Udemy courses for offline viewing.");
+                        color: Theme.text_secondary;
+                        font-size: 13px;
+                        font-weight: 500;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // Integrated Tech Stack Badges
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    padding-top: 4px;
+
+                    for badge_text in [
+                        "RUST 2024",
+                        "SLINT V1.9",
+                        "TOKIO ASYNC",
+                        "REQWEST",
+                        "AES-256-GCM",
+                        "CHROME CDP"
+                    ]: Rectangle {
+                        height: 28px;
+                        border-radius: 14px;
+                        background: Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+
+                            Text {
+                                text: badge_text;
+                                color: Theme.text_muted;
+                                font-size: 10px;
+                                font-weight: 800;
+                                letter-spacing: 0.7px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // MIDDLE 2-COLUMN ROW (Natural compact height)
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 20px;
+
+            // LEFT CARD: Version & Updates
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.bg_card;
+                border-radius: 22px;
+                border-width: 1px;
+                border-color: Theme.border_subtle;
+                drop-shadow-blur: 14px;
+                drop-shadow-color: Theme.card_shadow_color;
+                drop-shadow-offset-y: 4px;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 16px;
+                    alignment: center;
+
+                    // Single Clean Status Icon
+                    HorizontalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 72px;
+                            height: 72px;
+                            border-radius: 36px;
+                            background: root.update_available ? #f59e0b1a : #22c55e1a;
+                            border-width: 1.5px;
+                            border-color: root.update_available ? #fbbf2466 : #22c55e66;
+
+                            HorizontalLayout {
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: root.update_available
+                                            ? "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                                            : "M5 13l4 4L19 7";
+                                        stroke_color: root.update_available ? #fbbf24 : #4ade80;
+                                        size: 30px;
+                                        stroke_width: 2.5px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Title + Version + Status Copy
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 5px;
+
+                        Text {
+                            text: root.update_available
+                                ? I18n.t("views.about.updateAvailable", "Update Available!")
+                                : I18n.t("views.about.upToDate", "You're up to date!");
+                            color: root.update_available ? #fbbf24 : #4ade80;
+                            font-size: 21px;
+                            font-weight: 900;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: "Version v4.0.0 • Pure Rust";
+                            color: Theme.text_primary;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: root.update_status_text;
+                            color: Theme.text_muted;
+                            font-size: 12px;
+                            font-weight: 500;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // Centered Action Button
+                    HorizontalLayout {
+                        alignment: center;
+                        padding-top: 6px;
+
+                        Rectangle {
+                            height: 42px;
+                            border-radius: 12px;
+                            background: root.update_available
+                                ? (touch_upd_card.has-hover ? Theme.btn_bg_hover : Theme.btn_bg)
+                                : (touch_upd_card.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
+                            border-width: 1px;
+                            border-color: root.update_available
+                                ? #ffffff30
+                                : (touch_upd_card.has-hover ? Theme.accent : Theme.border_subtle);
+                            drop-shadow-blur: root.update_available ? 14px : 0px;
+                            drop-shadow-color: Theme.accent_glow;
+                            animate background, border-color { duration: 140ms; }
+
+                            touch_upd_card := TouchArea {
+                                enabled: !root.is_checking_updates;
+                                mouse-cursor: root.is_checking_updates ? default : pointer;
+                                clicked => {
+                                    if root.update_available {
+                                        root.install_update();
+                                    } else {
+                                        root.check_for_updates();
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 22px;
+                                padding-right: 22px;
+                                spacing: 8px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
+                                        stroke_color: root.update_available ? #ffffff : Theme.accent;
+                                        size: 15px;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.is_checking_updates
+                                        ? I18n.t("views.about.checking", "Checking...")
+                                        : (root.update_available
+                                        ? I18n.t("views.about.downloadUpdate", "Download Update")
+                                        : I18n.t("views.about.checkUpdates", "Check for Updates"));
+                                    color: root.update_available ? #ffffff : Theme.text_primary;
+                                    font-size: 12px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // RIGHT CARD: Community & Resources + Architecture Specs
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.bg_card;
+                border-radius: 22px;
+                border-width: 1px;
+                border-color: Theme.border_subtle;
+                drop-shadow-blur: 14px;
+                drop-shadow-color: Theme.card_shadow_color;
+                drop-shadow-offset-y: 4px;
+
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 16px;
+                    alignment: start;
+
+                    // Top Group: Title + 3 Fixed-Height Links
+                    VerticalLayout {
+                        spacing: 11px;
+
+                        Text {
+                            text: I18n.t("views.about.resources", "Community & Resources");
+                            color: Theme.text_primary;
+                            font-size: 16px;
+                            font-weight: 800;
+                        }
+
+                        // GitHub Repository
+                        Rectangle {
+                            height: 56px;
+                            border-radius: 13px;
+                            background: touch_gh.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                            border-width: 1px;
+                            border-color: touch_gh.has-hover ? Theme.accent : Theme.border_subtle;
+                            animate background, border-color { duration: 140ms; }
+
+                            touch_gh := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open_external_url("https://github.com/M3rcena/Udeler-Reborn"); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                alignment: space-between;
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z";
+                                            fill_color: Theme.text_primary;
+                                            stroke_width: 0px;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+
+                                        Text {
+                                            text: "GitHub Repository";
+                                            color: Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                        }
+
+                                        Text {
+                                            text: "M3rcena/Udeler-Reborn";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14";
+                                        stroke_color: touch_gh.has-hover ? Theme.accent : Theme.text_muted;
+                                        size: 15px;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Discord Server
+                        Rectangle {
+                            height: 56px;
+                            border-radius: 13px;
+                            background: touch_dc.has-hover
+                                ? (Theme.is_dark ? #5865F222 : #eef2ff)
+                                : Theme.bg_card_secondary;
+                            border-width: 1px;
+                            border-color: touch_dc.has-hover ? #5865F2 : Theme.border_subtle;
+                            animate background, border-color { duration: 140ms; }
+
+                            touch_dc := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open_external_url("https://discord.gg/ZgXKk6eTfC"); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                alignment: space-between;
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M13.545 2.907a13.2 13.2 0 0 0-3.257-1.011.05.05 0 0 0-.052.025c-.141.25-.297.577-.406.833a12.2 12.2 0 0 0-3.658 0 8 8 0 0 0-.412-.833.05.05 0 0 0-.052-.025c-1.125.194-2.22.534-3.257 1.011a.04.04 0 0 0-.021.018C.356 6.024-.213 9.047.066 12.032q.003.022.021.037a13.3 13.3 0 0 0 3.995 2.02.05.05 0 0 0 .056-.019q.463-.63.818-1.329a.05.05 0 0 0-.01-.059l-.018-.011a9 9 0 0 1-1.248-.595.05.05 0 0 1-.02-.066l.015-.019q.127-.095.248-.195a.05.05 0 0 1 .051-.007c2.619 1.196 5.454 1.196 8.041 0a.05.05 0 0 1 .053.007q.121.1.248.195a.05.05 0 0 1-.004.085 8 8 0 0 1-1.249.594.05.05 0 0 0-.03.03.05.05 0 0 0 .003.041c.24.465.515.909.817 1.329a.05.05 0 0 0 .056.019 13.2 13.2 0 0 0 4.001-2.02.05.05 0 0 0 .021-.037c.334-3.451-.559-6.449-2.366-9.106a.03.03 0 0 0-.02-.019m-8.198 7.307c-.789 0-1.438-.724-1.438-1.612s.637-1.613 1.438-1.613c.807 0 1.45.73 1.438 1.613 0 .888-.637 1.612-1.438 1.612m5.316 0c-.788 0-1.438-.724-1.438-1.612s.637-1.613 1.438-1.613c.807 0 1.451.73 1.438 1.613 0 .888-.631 1.612-1.438 1.612";
+                                            fill_color: #5865F2;
+                                            stroke_width: 0px;
+                                            viewbox_width: 16;
+                                            viewbox_height: 16;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+
+                                        Text {
+                                            text: "Join the Discord";
+                                            color: Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                        }
+
+                                        Text {
+                                            text: "Help, feedback & previews";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14";
+                                        stroke_color: touch_dc.has-hover ? #5865F2 : Theme.text_muted;
+                                        size: 15px;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Report an Issue
+                        Rectangle {
+                            height: 56px;
+                            border-radius: 13px;
+                            background: touch_issues.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                            border-width: 1px;
+                            border-color: touch_issues.has-hover ? Theme.accent : Theme.border_subtle;
+                            animate background, border-color { duration: 140ms; }
+
+                            touch_issues := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open_external_url("https://github.com/M3rcena/Udeler-Reborn/issues"); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                alignment: space-between;
+
+                                HorizontalLayout {
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z";
+                                            stroke_color: #fbbf24;
+                                            size: 19px;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 1px;
+
+                                        Text {
+                                            text: "Report a Bug or Request";
+                                            color: Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                        }
+
+                                        Text {
+                                            text: "Open an issue on GitHub";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14";
+                                        stroke_color: touch_issues.has-hover ? Theme.accent : Theme.text_muted;
+                                        size: 15px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom Group: Divider + 3 Structured Engine Spec Tiles
+                    VerticalLayout {
+                        spacing: 12px;
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 54px;
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: "RUNTIME";
+                                        color: Theme.text_muted;
+                                        font-size: 9px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.7px;
+                                        horizontal-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: "Rust + Tokio";
+                                        color: Theme.text_primary;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 54px;
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: "UI ENGINE";
+                                        color: Theme.text_muted;
+                                        font-size: 9px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.7px;
+                                        horizontal-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: "Slint GPU";
+                                        color: Theme.text_primary;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 54px;
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: "VAULT CIPHER";
+                                        color: Theme.text_muted;
+                                        font-size: 9px;
+                                        font-weight: 800;
+                                        letter-spacing: 0.7px;
+                                        horizontal-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: "AES-256-GCM";
+                                        color: Theme.accent;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Natural breathing gap keeping the Remade banner pinned at the bottom
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        // BOTTOM FULL-WIDTH SHOWCASE: Remade by M3rcena
+        Rectangle {
+            vertical-stretch: 0;
+            height: 120px;
+            background: Theme.bg_card;
+            border-radius: 22px;
+            border-width: 1px;
+            border-color: touch_sponsors.has-hover ? Theme.accent : Theme.border_subtle;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: Theme.card_shadow_color;
+            drop-shadow-offset-y: 4px;
+            clip: true;
+            animate border-color { duration: 180ms; }
+
+            // Subtle decorative particle dots
+            Path {
+                x: parent.width * 0.42;
+                y: 8px;
+                width: 240px;
+                height: 104px;
+                viewbox-width: 240;
+                viewbox-height: 104;
+                fill: Theme.logo_gradient;
+                opacity: 0.2;
+                commands: "M 20 22 A 3 3 0 1 0 20 28 A 3 3 0 1 0 20 22 Z " +
+                    "M 72 14 A 2 2 0 1 0 72 18 A 2 2 0 1 0 72 14 Z " +
+                    "M 126 34 A 3.5 3.5 0 1 0 126 41 A 3.5 3.5 0 1 0 126 34 Z " +
+                    "M 184 20 A 2.5 2.5 0 1 0 184 25 A 2.5 2.5 0 1 0 184 20 Z " +
+                    "M 44 80 A 2.5 2.5 0 1 0 44 85 A 2.5 2.5 0 1 0 44 80 Z " +
+                    "M 104 88 A 3 3 0 1 0 104 94 A 3 3 0 1 0 104 88 Z " +
+                    "M 168 74 A 2 2 0 1 0 168 78 A 2 2 0 1 0 168 74 Z " +
+                    "M 218 86 A 3 3 0 1 0 218 92 A 3 3 0 1 0 218 86 Z";
+            }
+
+            // Oversized faded BrandMark watermark on the right
+            BrandMark {
+                x: parent.width - 155px;
+                y: -24px;
+                size: 168px;
+                opacity: 0.1;
+            }
+
+            // Foreground Content
+            HorizontalLayout {
+                padding-left: 26px;
+                padding-right: 26px;
+                spacing: 20px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 16px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 50px;
+                            height: 50px;
+                            border-radius: 15px;
+                            background: Theme.logo_gradient;
+
+                            HorizontalLayout {
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
+                                        fill_color: #ffffff;
+                                        stroke_width: 0px;
+                                        size: 22px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            spacing: 7px;
+                            alignment: start;
+
+                            Text {
+                                text: "Remade by";
+                                color: Theme.text_primary;
+                                font-size: 18px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: "M3rcena";
+                                color: Theme.text_gradient;
+                                font-size: 18px;
+                                font-weight: 900;
+                                letter-spacing: 0.4px;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: "Built in Pure Rust & Slint to keep Udeler fast, encrypted, and free for everyone.";
+                            color: Theme.text_secondary;
+                            font-size: 12px;
+                            font-weight: 500;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            height: 40px;
+                            border-radius: 12px;
+                            background: touch_gh_author.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                            border-width: 1px;
+                            border-color: touch_gh_author.has-hover ? Theme.accent : Theme.border_subtle;
+                            animate background, border-color { duration: 140ms; }
+
+                            touch_gh_author := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open_external_url("https://github.com/M3rcena"); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z";
+                                        fill_color: Theme.text_primary;
+                                        stroke_width: 0px;
+                                        size: 16px;
+                                    }
+                                }
+
+                                Text {
+                                    text: "@M3rcena";
+                                    color: Theme.text_primary;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            height: 40px;
+                            border-radius: 12px;
+                            background: touch_sponsors.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+                            border-width: 1px;
+                            border-color: Theme.btn_top_light_border;
+                            drop-shadow-blur: touch_sponsors.has-hover ? 18px : 10px;
+                            drop-shadow-color: Theme.accent_glow;
+
+                            touch_sponsors := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open_external_url("https://github.com/sponsors/M3rcena"); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
+                                        fill_color: #ffffff;
+                                        stroke_width: 0px;
+                                        size: 15px;
+                                    }
+                                }
+
+                                Text {
+                                    text: I18n.t("views.about.sponsorBtn", "GitHub Sponsors");
+                                    color: #ffffff;
+                                    font-size: 12px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

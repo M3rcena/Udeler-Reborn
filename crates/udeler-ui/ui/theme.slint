@@ -1,0 +1,199 @@
+import { ScrollView } from "std-widgets.slint";
+import "./fonts/Inter.ttf";
+
+export struct ProfileItem {
+    id: string,
+    name: string,
+    initials: string,
+    subdomain: string,
+    is_business: bool,
+    avatar: image,
+    has_avatar: bool,
+    color_index: int,
+}
+
+export struct CourseItem {
+    id: int,
+    title: string,
+    image_url: string,
+    thumb: image,
+    url: string,
+    selected: bool,
+    is_downloaded: bool,
+    is_pinned: bool,
+}
+
+export struct DownloadRow {
+    lecture_id: int,
+    course_title: string,
+    lecture_title: string,
+    status_text: string,
+    progress: float,
+    progress_text: string,
+    speed_text: string,
+    eta_text: string,
+    is_active: bool,
+}
+
+export struct OfflineCourseItem {
+    title: string,
+    path: string,
+    file_count: int,
+    size_text: string,
+    volume_name: string,
+}
+
+export struct OfflineChapterItem {
+    title: string,
+    path: string,
+    file_count: int,
+    size_text: string,
+}
+
+export struct OfflineLessonItem {
+    title: string,
+    path: string,
+    file_type: string, // "Video", "Article", "Subtitle", "Attachment"
+    size_text: string,
+    is_encrypted: bool,
+    lecture_id: int,
+    is_watched: bool,
+}
+
+export struct CurriculumLecture {
+    id: int,
+    index: int,
+    title: string,
+    item_type: string, // "chapter", "lecture", "quiz", "practice"
+    asset_type: string, // "Video", "Article", "Quiz"
+    duration_text: string,
+    status: string, // "", "saved", "downloading", "drm", "error"
+    is_watched: bool,
+}
+
+export struct IntegrityIssueItem {
+    file_name: string,
+    course_name: string,
+    volume_name: string,
+    path: string,
+    issue_reason: string,
+    issue_tag: string,
+    size_text: string,
+    is_critical: bool,
+    course_id: int,
+    lecture_id: int,
+    can_repair: bool,
+}
+
+export struct VolumeItem {
+    id: string,
+    name: string,
+    root_path: string,
+    is_online: bool,
+}
+
+export struct SearchResultItem {
+    lecture_id: int,
+    course_title: string,
+    chapter_title: string,
+    lecture_title: string,
+    text_snippet: string,
+    file_path: string,
+    is_encrypted: bool,
+    match_type: string, // "title" or "transcript"
+}
+
+export struct LocaleOption {
+    code: string,
+    name: string,
+    country_code: string,
+}
+
+export global I18n {
+    in-out property <[LocaleOption]> locales: [{ code: "EnglishUS", name: "English (US)", country_code: "US" }];
+    in-out property <string> current_code: "EnglishUS";
+    in-out property <string> current_name: "English (US)";
+    in-out property <int> revision: 0;
+
+    pure callback translate(string, string, int) -> string;
+
+    public pure function t(key: string, fallback: string) -> string {
+        return root.translate(key, fallback, root.revision);
+    }
+}
+
+// Global Theme Configuration
+export global Theme {
+    in-out property <bool> is_dark: true;
+    in-out property <int> preset: 0; // 0: Cyber Purple/Cyan, 1: Ocean Blue, 2: Emerald, 3: Crimson Rose, 4: Amber Gold
+
+    // Primary & Secondary Accent Colors
+    out property <color> accent: root.preset == 1 ? #2563eb
+        : (root.preset == 2 ? #10b981
+        : (root.preset == 3 ? #e11d48
+        : (root.preset == 4 ? #f59e0b : #9333ea)));
+
+    out property <color> accent_secondary: root.preset == 1 ? #00e5ff
+        : (root.preset == 2 ? #34d399
+        : (root.preset == 3 ? #fb7185
+        : (root.preset == 4 ? #fbbf24 : #00e5ff)));
+
+    out property <color> accent_glow: root.preset == 1 ? #2563eb55
+        : (root.preset == 2 ? #10b98155
+        : (root.preset == 3 ? #e11d4855
+        : (root.preset == 4 ? #f59e0b55 : #b400ff55)));
+
+    out property <color> accent_hover: root.preset == 1 ? #1d4ed8
+        : (root.preset == 2 ? #059669
+        : (root.preset == 3 ? #be123c
+        : (root.preset == 4 ? #d97706 : #7e22ce)));
+
+    out property <color> btn_bg: root.preset == 1 ? #1d4ed8
+        : (root.preset == 2 ? #059669
+        : (root.preset == 3 ? #be123c
+        : (root.preset == 4 ? #d97706 : #7e22ce)));
+
+    out property <color> btn_bg_hover: root.preset == 1 ? #1e40af
+        : (root.preset == 2 ? #047857
+        : (root.preset == 3 ? #9f1239
+        : (root.preset == 4 ? #b45309 : #6b21a8)));
+
+    out property <brush> btn_top_light_border: @linear-gradient(180deg, #ffffff66 0%, #ffffff18 45%, #ffffff05 100%);
+
+    // Dynamic vector emblem gradients with theme palette adaptation
+    out property <brush> logo_gradient: root.preset == 1
+        ? @linear-gradient(90deg, #00e5ff 0%, #2563eb 100%)
+        : (root.preset == 2
+        ? @linear-gradient(90deg, #6ee7b7 0%, #059669 100%)
+        : (root.preset == 3
+        ? @linear-gradient(90deg, #fda4af 0%, #e11d48 100%)
+        : (root.preset == 4
+        ? @linear-gradient(90deg, #fde047 0%, #ea580c 100%)
+        : @linear-gradient(90deg, #00e5ff 0%, #b400ff 100%))));
+
+    out property <brush> text_gradient: root.preset == 1
+        ? @linear-gradient(90deg, #38bdf8 0%, #2563eb 100%)
+        : (root.preset == 2
+        ? @linear-gradient(90deg, #34d399 0%, #059669 100%)
+        : (root.preset == 3
+        ? @linear-gradient(90deg, #fb7185 0%, #e11d48 100%)
+        : (root.preset == 4
+        ? @linear-gradient(90deg, #fbbf24 0%, #ea580c 100%)
+        : @linear-gradient(90deg, #2563eb 0%, #a855f7 100%))));
+
+    // Neutral application background surfaces (theme preset accents buttons, text, and highlights)
+    out property <color> bg_app: root.is_dark ? #0b0c10 : #f8fafc;
+    out property <color> bg_sidebar: root.is_dark ? #111216 : #ffffff;
+    out property <color> bg_card: root.is_dark ? #16171c : #ffffff;
+    out property <color> bg_card_hover: root.is_dark ? #1e2027 : #f1f5f9;
+    out property <color> bg_card_secondary: root.is_dark ? #1c1e24 : #f1f5f9;
+    out property <color> bg_input: root.is_dark ? #0f1014 : #ffffff;
+
+    out property <color> border_subtle: root.is_dark ? #ffffff18 : #e2e8f0;
+    out property <color> border_hover: root.accent;
+    out property <color> border_input: root.is_dark ? #ffffff24 : #cbd5e1;
+    out property <color> text_primary: root.is_dark ? #ffffff : #0f172a;
+    out property <color> text_secondary: root.is_dark ? #cbd5e1 : #475569;
+    out property <color> text_muted: root.is_dark ? #64748b : #94a3b8;
+    out property <color> card_shadow_color: root.is_dark ? #00000088 : #64748b26;
+}

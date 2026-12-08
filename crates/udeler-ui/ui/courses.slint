@@ -1,0 +1,367 @@
+import { ScrollView } from "std-widgets.slint";
+import { CourseItem, I18n, Theme } from "./theme.slint";
+import {
+    SvgIcon,
+    BrandMark,
+    PillButton,
+    CustomStyledInput,
+    CourseCard,
+} from "./components.slint";
+
+export component CoursesTab {
+    width: 100%;
+    height: 100%;
+
+    in-out property <int> selected_courses_count: 0;
+    in-out property <[CourseItem]> courses: [];
+    in-out property <string> search_query: "";
+    in-out property <bool> is_loading_courses: false;
+    in-out property <string> library_status: "";
+
+    callback refresh_courses();
+    callback search_query_changed(string);
+    callback toggle_course_selection(int);
+    callback select_all_courses(bool);
+    callback download_selected_courses();
+    callback download_single_course(int);
+    callback open_course_content(int);
+    callback toggle_pin_course(int);
+
+    VerticalLayout {
+        padding: 28px;
+        spacing: 22px;
+
+        // Top Header Row: Title + Course Count Pill + Refresh
+        HorizontalLayout {
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: start;
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    Text {
+                        text: I18n.t("views.courses.title", "My Courses");
+                        color: Theme.text_primary;
+                        font-size: 28px;
+                        font-weight: 900;
+                        letter-spacing: -0.6px;
+                    }
+
+                    Text {
+                        text: root.library_status != ""
+                            ? root.library_status
+                            : I18n.t("views.courses.subtitle", "Browse your enrolled library or batch-download courses for offline viewing.");
+                        color: Theme.text_muted;
+                        font-size: 13px;
+                        font-weight: 500;
+                    }
+                }
+
+                if root.courses.length > 0: VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        height: 28px;
+                        border-radius: 14px;
+                        background: Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+
+                            Text {
+                                text: "\{root.courses.length}";
+                                color: Theme.accent;
+                                font-size: 12px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick Refresh Pill
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    PillButton {
+                        icon_commands: "M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15";
+                        icon_color: Theme.accent;
+                        text: root.is_loading_courses
+                            ? I18n.t("views.courses.syncing", "Syncing...")
+                            : I18n.t("views.courses.refresh", "Refresh");
+                        clicked => { root.refresh_courses(); }
+                    }
+                }
+            }
+        }
+
+        // Unified Command Bar: Search + Select All + Batch Download
+        Rectangle {
+            height: 68px;
+            border-radius: 18px;
+            background: Theme.bg_card;
+            border-width: 1px;
+            border-color: Theme.border_subtle;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: Theme.card_shadow_color;
+            drop-shadow-offset-y: 4px;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+
+                    CustomStyledInput {
+                        placeholder: I18n.t("views.courses.searchPlaceholder", "Search your courses by title...");
+                        text <=> root.search_query;
+                        icon_commands: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z";
+                        edited => { root.search_query_changed(root.search_query); }
+                    }
+                }
+
+                // Select All / Deselect All Button
+                VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: touch_sel_all.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: root.selected_courses_count > 0 ? Theme.accent : Theme.border_subtle;
+
+                        touch_sel_all := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.select_all_courses(root.selected_courses_count < root.courses.length);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 8px;
+                            alignment: center;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: root.selected_courses_count > 0 && root.selected_courses_count == root.courses.length
+                                        ? "M6 18L18 6M6 6l12 12"
+                                        : "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z";
+                                    stroke_color: Theme.accent;
+                                    size: 16px;
+                                }
+                            }
+
+                            Text {
+                                text: root.selected_courses_count > 0 && root.selected_courses_count == root.courses.length
+                                    ? I18n.t("views.courses.deselectAll", "Deselect All")
+                                    : I18n.t("views.courses.selectAll", "Select All");
+                                color: Theme.text_primary;
+                                font-size: 13px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Batch Download Selected Button
+                VerticalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: root.selected_courses_count > 0
+                            ? (touch_dl_sel.has-hover ? Theme.btn_bg_hover : Theme.btn_bg)
+                            : Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: root.selected_courses_count > 0 ? Theme.btn_top_light_border : Theme.border_subtle;
+                        drop-shadow-blur: root.selected_courses_count > 0 ? 14px : 0px;
+                        drop-shadow-color: Theme.accent_glow;
+
+                        touch_dl_sel := TouchArea {
+                            enabled: root.selected_courses_count > 0;
+                            mouse-cursor: root.selected_courses_count > 0 ? pointer : default;
+                            clicked => { root.download_selected_courses(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            spacing: 8px;
+                            alignment: center;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                    stroke_color: root.selected_courses_count > 0 ? #ffffff : Theme.text_muted;
+                                    size: 16px;
+                                }
+                            }
+
+                            Text {
+                                text: root.selected_courses_count > 0
+                                    ? "\{I18n.t("views.courses.downloadSelected", "Download Selected")} (\{root.selected_courses_count})"
+                                    : I18n.t("views.courses.downloadSelected", "Download Selected");
+                                color: root.selected_courses_count > 0 ? #ffffff : Theme.text_muted;
+                                font-size: 13px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Loading State
+        if root.is_loading_courses && root.courses.length == 0: Rectangle {
+            vertical-stretch: 1;
+            border-radius: 24px;
+            background: Theme.bg_card;
+            border-width: 1px;
+            border-color: Theme.border_subtle;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    BrandMark {
+                        size: 68px;
+                    }
+                }
+
+                Text {
+                    text: I18n.t("views.courses.loadingTitle", "Loading your Udemy library...");
+                    color: Theme.text_primary;
+                    font-size: 18px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: I18n.t("views.courses.loadingSub", "Fetching enrolled, subscribed, and archived courses.");
+                    color: Theme.text_muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // Empty State
+        if !root.is_loading_courses && root.courses.length == 0: Rectangle {
+            vertical-stretch: 1;
+            border-radius: 24px;
+            background: Theme.bg_card;
+            border-width: 1px;
+            border-color: Theme.border_subtle;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    Rectangle {
+                        width: 64px;
+                        height: 64px;
+                        border-radius: 20px;
+                        background: Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        HorizontalLayout {
+                            alignment: center;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253";
+                                    stroke_color: Theme.accent;
+                                    size: 28px;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.search_query != ""
+                        ? I18n.t("views.courses.noSearchMatches", "No courses match your search")
+                        : I18n.t("views.courses.noCourses", "No courses found yet");
+                    color: Theme.text_primary;
+                    font-size: 18px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.search_query != ""
+                        ? I18n.t("views.courses.tryDifferentQuery", "Try clearing your search filter or checking the spelling.")
+                        : I18n.t("views.courses.clickRefreshHint", "Click Refresh to sync your Udemy account library.");
+                    color: Theme.text_muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // Responsive Multi-Column Course Grid (Hidden Scrollbar)
+        if root.courses.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: grid.total_height;
+
+            grid := Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                property <length> gap: 20px;
+                property <int> cols: self.width > 1320px ? 4 : (self.width > 960px ? 3 : (self.width > 620px ? 2 : 1));
+                property <length> card_w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+                property <length> card_h: 286px;
+                property <int> row_count: Math.floor((root.courses.length - 1) / self.cols) + 1;
+                property <length> total_height: self.row_count * (self.card_h + self.gap) + 16px;
+                height: self.total_height;
+
+                for course[idx] in root.courses: CourseCard {
+                    x: Math.mod(idx, parent.cols) * (parent.card_w + parent.gap);
+                    y: Math.floor(idx / parent.cols) * (parent.card_h + parent.gap);
+                    width: parent.card_w;
+                    height: parent.card_h;
+                    course: course;
+                    toggle_select => { root.toggle_course_selection(course.id); }
+                    toggle_pin => { root.toggle_pin_course(course.id); }
+                    open_contents => { root.open_course_content(course.id); }
+                    download_now => { root.download_single_course(course.id); }
+                }
+            }
+        }
+    }
+}
