@@ -3,3 +3,7 @@ Cargo.lock
 old/
 .DS_Store
 *.log*
+.env.crowdin
+crowdin-export/
+crowdin-pulled/
+
