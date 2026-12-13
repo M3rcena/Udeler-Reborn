@@ -1,0 +1,83 @@
+{
+  "_meta": {
+    "name": "Italiano (IT)",
+    "countryCode": "it",
+    "dir": "ltr"
+  },
+  "words": {
+    "unlimited": "Illimitato",
+    "cancel": "Annulla",
+    "drmProtected": "DRM Protetto",
+    "offline": "Disconnesso"
+  },
+  "components": {
+    "sidebar": {
+      "courses": "I miei corsi",
+      "downloads": "Downloads",
+      "settings": "Impostazioni",
+      "about": "Info su",
+      "lightMode": "☀️ Modalità Chiara",
+      "darkMode": "🌙 Modalità Scura",
+      "logout": "Esci"
+    },
+    "helpModal": {
+      "locateToken": "Individua il tuo Token",
+      "followSteps": "Segui questi passaggi nel tuo browser per collegare in modo sicuro il tuo account.",
+      "gotToken": "Ho il mio token"
+    }
+  },
+  "views": {
+    "login": {
+      "businessAccount": "Account Udemy Business",
+      "orgSubdomain": "Sottodominio Organizzazione",
+      "waitingLogin": "In attesa del login...",
+      "signInBusiness": "Accedi tramite Udemy Business",
+      "signInNormal": "Accedi in modo sicuro tramite Udemy",
+      "manualToken": "Oppure token manuale",
+      "udemyAccessToken": "Token Di Accesso Udemy",
+      "howTo": "Come trovare il tuo token",
+      "connecting": "Connessione a Udemy...",
+      "manualLogin": "Login Manuale",
+      "endToEnd": "Archiviazione Crittografata End-to-End"
+    },
+    "courses": {
+      "title": "I miei corsi",
+      "noCourses": "Nessun corso trovato"
+    },
+    "settings": {
+      "title": "Impostazioni dell'applicazione",
+      "location": {
+        "downloadLocation": "Posizione del download",
+        "browse": "Sfoglia..."
+      },
+      "preferences": {
+        "downloadPref": "Preferenze Di Download",
+        "videoQual": "Qualità video",
+        "skipAttachments": "Salta Allegati Al Corso",
+        "skipSub": "Salta Sottotitoli / Sottotitoli Chiusi",
+        "autoRetry": "Riprova automaticamente in errore di rete",
+        "runBackground": "Mantieni in esecuzione in background quando chiuso"
+      },
+      "network": {
+        "title": "Rete & Pianificazione",
+        "maxDownload": "Velocità Massima Di Download (Kb/s)"
+      },
+      "schedule": {
+        "enable": "Abilita Scaricamenti Pianificati",
+        "startTime": "Ora di inizio",
+        "endTime": "Ora di fine"
+      },
+      "vault": {
+        "title": "Modalità Cassaforte (Archiviazione Crittografata)",
+        "subtitle": "Crittografa i video scaricati e i token di autenticazione sul disco utilizzando il tuo sistema operativo Keychain."
+      },
+      "debug": {
+        "title": "Risoluzione Dei Problemi E Diagnostica",
+        "subtitle": "Se si verificano problemi con i corsi mancanti, download falliti, o crash imprevisti, generare un file di registro diagnostico per aiutare a identificare il problema."
+      },
+      "buttons": {
+        "saveAll": "Salva Tutte Le Impostazioni"
+      }
+    }
+  }
+}

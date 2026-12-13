@@ -8,7 +8,16 @@
     "unlimited": "Unlimited",
     "cancel": "Cancel",
     "done": "DONE",
-    "pro": "PRO"
+    "pro": "PRO",
+    "saved": "Saved",
+    "downloading": "Downloading...",
+    "drmProtected": "DRM Protected",
+    "retry": "Retry",
+    "search": "Search",
+    "online": "Online",
+    "offline": "Offline",
+    "remove": "Remove",
+    "close": "Close"
   },
   "components": {
     "sidebar": {
@@ -19,7 +28,8 @@
       "lightMode": "Light Mode",
       "darkMode": "Dark Mode",
       "logout": "Switch Profile",
-      "support": "Support me"
+      "support": "Support me",
+      "supportSub": "Keep Udeler Reborn free, fast & open-source."
     },
     "helpModal": {
       "locateToken": "Locate Your Token",
@@ -29,6 +39,69 @@
       "step3": "Navigate to the Application tab (Chrome/Edge) or Storage tab (Firefox).",
       "step4": "Expand Cookies -> click https://www.udemy.com -> copy the value of access_token.",
       "gotToken": "I've got my token"
+    },
+    "pathAlert": {
+      "gotIt": "Got it"
+    },
+    "search": {
+      "placeholder": "Search transcripts, courses, and lectures...",
+      "customEngine": "Local Library & Transcript Search",
+      "hint": "Type to search downloaded course titles, chapters, lectures, and subtitles.",
+      "noResultsPrefix": "No results found for",
+      "titleMatches": "TITLE MATCHES",
+      "categoryMatches": "COURSE & SECTION MATCHES",
+      "transcriptMatches": "TRANSCRIPT MATCHES",
+      "closeKey": "ESC to close"
+    }
+  },
+  "modals": {
+    "curriculum": {
+      "subtitle": "Course Curriculum",
+      "changeDrive": "Change",
+      "allSaved": "All Saved",
+      "downloadMissing": "Download Missing",
+      "downloadAll": "Download All",
+      "loading": "Loading Course Curriculum..."
+    },
+    "drivePicker": {
+      "defaultStorage": "Default Storage",
+      "primaryBadge": "Primary",
+      "moveNotice": "Existing downloaded files for this course will be safely moved with SHA-256 verification."
+    },
+    "toast": {
+      "queuePaused": "Queue Paused",
+      "scheduled": "Scheduled",
+      "active": "active",
+      "queued": "queued",
+      "clickToView": "Click to view"
+    },
+    "whatsNew": {
+      "subtitle": "Udeler Reborn has been updated to the latest release.",
+      "defaultBody": "Bug fixes, performance improvements, and stability updates.",
+      "viewRelease": "View Release Notes"
+    },
+    "health": {
+      "title": "Library Health & Integrity",
+      "subtitle": "SHA-256 checksum verification, Vault frame checks & partial file detection across all online drives",
+      "filesVerified": "FILES VERIFIED",
+      "shaChecked": "SHA-256 CHECKED",
+      "integrityStatus": "INTEGRITY STATUS",
+      "healthy": "100% Healthy",
+      "issuesSuffix": "Issue(s)",
+      "verifying": "Verifying SHA-256 checksums & Vault containers...",
+      "discovering": "Discovering files across online drives...",
+      "failedCount": "file(s) failed integrity verification",
+      "removeAllBroken": "Remove All Broken",
+      "allHealthyTitle": "Your Offline Library Is 100% Healthy",
+      "readyTitle": "Ready to Scan Your Library",
+      "indexedPrefix": "Verified",
+      "indexedSuffix": "Indexed into .udeler-manifest.json for future bit-rot detection:",
+      "verifiedPrefix": "Verified",
+      "zeroCorruption": "all SHA-256 manifest checksums matched with zero corruption.",
+      "readyDesc": "Click Re-Scan Library to verify SHA-256 checksums, Vault encryption frames, and incomplete downloads across all drives.",
+      "autoRepair": "Auto-Repair",
+      "manifestNote": "Per-drive SHA-256 manifest (.udeler-manifest.json) — no duplicate blobs needed",
+      "rescan": "Re-Scan Library"
     }
   },
   "views": {
@@ -91,6 +164,7 @@
       "emptyTitle": "No active downloads",
       "removeAll": "Remove All",
       "refreshDisk": "Refresh Disk",
+      "libraryHealth": "Library Health",
       "libraryCrumb": "Library",
       "goBack": "Go Back",
       "playVideo": "Play Video",
@@ -101,55 +175,109 @@
       "deleting": "Deleting...",
       "deleteAllBtn": "Delete All",
       "emptySub": "Select courses in My Courses and click Download to queue them here.",
-      "downloading": "Downloading",
       "libCourses": "Downloaded Courses",
       "libFiles": "Total Files",
       "libSize": "Disk Usage",
       "scanning": "Scanning...",
       "openFolder": "Open Folder",
       "libEmptyTitle": "Your offline library is empty",
-      "libEmptySub": "Downloaded course folders in your configured directory will appear here automatically."
+      "libEmptySub": "Downloaded course folders in your configured directory will appear here automatically.",
+      "scheduledBanner": "Scheduled downloads active — queued items will start automatically between"
     },
     "settings": {
       "title": "Application Settings",
+      "tabs": {
+        "downloads": "Downloads",
+        "storage": "Storage",
+        "appearance": "Appearance",
+        "privacy": "Privacy",
+        "diagnostics": "Diagnostics"
+      },
       "location": {
         "downloadLocation": "Download Location",
-        "orgLabel": "Multi-Account Folder Organization",
-        "modeShared": "Shared Pool (All Accounts Together)",
-        "modeSubfolders": "Organized by Profile Subfolder",
-        "modeSeparate": "Separate Custom Path per Profile",
-        "baseFolderHint": "Base Folder (Saves into <Base Folder>/<Profile>/<Course>)",
-        "globalFolder": "Global Download Folder",
-        "dedicatedFolder": "Dedicated Folder for Active Profile",
-        "browse": "Browse..."
+        "subtitle": "Default destination for saved courses, with SHA-256 verified folder migration.",
+        "orgLabel": "MULTI-ACCOUNT FOLDER ORGANIZATION",
+        "modeSharedShort": "Shared Pool",
+        "modeSharedDesc": "All profiles share one root folder",
+        "modeSubfoldersShort": "Profile Subfolder",
+        "modeSubfoldersDesc": "<Base>/<Profile Name>/<Course>",
+        "modeSeparateShort": "Per-Profile Path",
+        "modeSeparateDesc": "Custom folder per Udemy account",
+        "baseFolderHint": "BASE FOLDER (<BASE>/<PROFILE>/<COURSE>)",
+        "globalFolder": "GLOBAL DOWNLOAD FOLDER",
+        "dedicatedFolder": "DEDICATED FOLDER FOR",
+        "browse": "Browse...",
+        "moveFiles": "Move Files"
+      },
+      "storage": {
+        "drivesTitle": "External Storage Drives",
+        "drivesSubtitle": "Register extra drives or NAS folders to choose where each course installs.",
+        "addDrive": "Add Drive",
+        "noDrives": "No external drives registered yet. Click Add Drive to attach an external SSD, HDD, or NAS folder.",
+        "cacheTitle": "Temporary Cache & Staging Cleanup",
+        "cacheDesc": "Reclaimable partial fragments & decrypted playback cache:",
+        "cleanCache": "Clean Cache"
+      },
+      "appearance": {
+        "modeTitle": "Interface Mode",
+        "modeSubtitle": "Switch instantly between dark obsidian and crisp daylight surfaces.",
+        "darkDesc": "Deep neutral charcoal canvas",
+        "lightDesc": "Clean daylight workspace",
+        "accentSubtitle": "Applies across buttons, highlights, brand emblem, and Discord Rich Presence icon."
       },
       "language": {
-        "title": "Application Language & Theme",
-        "select": "Interface Language (Auto-discovered from locales/)",
-        "accentPalette": "Accent Theme Palette"
+        "appLanguage": "Application Language",
+        "instantApply": "Changes apply immediately without restarting.",
+        "accentPalette": "Accent Color Theme"
       },
       "preferences": {
-        "downloadPref": "Download Preferences",
-        "videoQual": "Preferred Video Quality",
-        "skipAttachments": "Skip Course Supplementary Attachments",
+        "downloadPref": "Media & Download Preferences",
+        "downloadPrefSub": "Choose your preferred resolution and optional lecture assets.",
+        "videoQual": "PREFERRED VIDEO QUALITY",
+        "skipAttachments": "Skip Supplementary Attachments",
+        "skipAttachmentsDesc": "Skip downloadable PDFs, code archives, and extra resources.",
         "skipSub": "Skip Subtitles / Closed Captions (.vtt)",
-        "autoRetry": "Auto-Retry on Network Error (up to 5x)",
-        "runBackground": "Keep running in background when closed (Close to Tray)"
+        "skipSubDesc": "Don't download WebVTT caption tracks alongside lecture videos.",
+        "autoRetry": "Auto-Retry Failed Transfers",
+        "autoRetryDesc": "Automatically resume interrupted downloads up to 5 times with backoff.",
+        "runBackground": "Keep Running in Background (Close to Tray)",
+        "runBackgroundDesc": "Keep Udeler Reborn running in the system tray when closing the window."
       },
       "network": {
-        "title": "Network, Concurrency & Scheduling",
-        "maxDownload": "Max Download Speed (KB/s)",
-        "maxConcurrency": "Max Concurrent Downloads",
-        "maxConcurrencySub": "Simultaneous active lecture downloads (1 - 10)"
+        "title": "Network & Performance",
+        "subtitle": "Control maximum bandwidth usage and simultaneous download workers.",
+        "maxDownload": "Bandwidth Speed Limit",
+        "unlimitedDesc": "Currently unlimited (full line speed).",
+        "cappedPrefix": "Capped at",
+        "maxConcurrency": "Simultaneous Download Workers",
+        "maxConcurrencySub": "How many lectures download in parallel (1 – 10). 3–4 is optimal for most connections.",
+        "workersUnit": "workers"
       },
       "schedule": {
-        "enable": "Enable Scheduled Downloads",
+        "enable": "Scheduled Download Window",
+        "desc": "Automatically pause queued downloads outside off-peak hours (24h local time).",
         "startTime": "Start Time (HH:MM)",
         "endTime": "End Time (HH:MM)"
       },
       "vault": {
-        "title": "Vault Mode (AES-256-GCM Encrypted Storage)",
-        "subtitle": "Encrypts downloaded videos, subtitles, and auth tokens on disk."
+        "title": "Vault Mode (AES-256-GCM)",
+        "subtitle": "Encrypts downloaded videos, subtitles, and attachments into protected .udeler containers on disk."
+      },
+      "discord": {
+        "title": "Discord Rich Presence",
+        "subtitle": "Show your active Udeler Reborn theme icon, downloading progress, or study activity on Discord.",
+        "privacyTitle": "Hide Course & Lesson Titles (Privacy Mode)",
+        "privacyDesc": "Display generic activity like \"Downloading Udemy Courses\" without revealing specific titles."
+      },
+      "diagnostics": {
+        "healthTitle": "Library Health & SHA-256 Integrity",
+        "healthSubtitle": "Verify SHA-256 checksums, Vault containers, and incomplete files across all drives.",
+        "openScanner": "Open Scanner"
+      },
+      "debug": {
+        "title": "Diagnostics & Debug Logs",
+        "subtitle": "Export clean application logs (excluding OS event-loop noise) to help diagnose download or login issues.",
+        "exportBtn": "Export Debug Logs"
       },
       "unsavedModal": {
         "banner": "You have unsaved changes",
@@ -161,6 +289,23 @@
       "buttons": {
         "saveAll": "Save All Settings"
       }
+    },
+    "about": {
+      "tagline": "The modern, native Rust way to archive, encrypt, and organize your Udemy courses for offline viewing.",
+      "upToDate": "You're up to date!",
+      "updateAvailable": "Update Available!",
+      "checkUpdates": "Check for Updates",
+      "checking": "Checking...",
+      "downloadUpdate": "Download Update",
+      "resources": "Community & Resources",
+      "githubRepo": "GitHub Repository",
+      "joinDiscord": "Join the Discord",
+      "joinDiscordSub": "Help, feedback & previews",
+      "reportBug": "Report a Bug or Request",
+      "reportBugSub": "Open an issue on GitHub",
+      "remadeBy": "Remade by",
+      "footerTagline": "Built in Pure Rust & Slint to keep Udeler fast, encrypted, and free for everyone.",
+      "sponsorBtn": "GitHub Sponsors"
     }
   }
 }

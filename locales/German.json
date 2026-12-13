@@ -1,0 +1,126 @@
+{
+  "_meta": {
+    "name": "Deutsch (DE)",
+    "countryCode": "de",
+    "dir": "ltr"
+  },
+  "words": {
+    "unlimited": "Unbegrenzt",
+    "cancel": "Abbrechen",
+    "drmProtected": "DRM Geschützt",
+    "offline": "Offline"
+  },
+  "components": {
+    "sidebar": {
+      "courses": "Meine Kurse",
+      "downloads": "Downloads",
+      "settings": "Einstellungen",
+      "about": "Über",
+      "lightMode": "Heller Modus",
+      "darkMode": "Dunkler Modus",
+      "logout": "Ausloggen",
+      "support": "Unterstütze mich"
+    },
+    "helpModal": {
+      "locateToken": "Finde deinen Token",
+      "followSteps": "Folgen Sie diesen Schritten in Ihrem Browser, um Ihr Konto sicher zu verknüpfen.",
+      "gotToken": "Ich habe meinen Token"
+    },
+    "pathAlert": {
+      "gotIt": "Verstanden"
+    },
+    "search": {
+      "customEngine": "Eigene lokale Engine",
+      "titleMatches": "Titel Treffer",
+      "transcriptMatches": "Übersetzungs-Übereinstimmungen",
+      "closeKey": "ESC zum Schließen"
+    }
+  },
+  "modals": {
+    "health": {
+      "title": "Bibliothek Gesundheit & Integrität",
+      "autoRepair": "Automatisch beheben"
+    }
+  },
+  "views": {
+    "login": {
+      "businessAccount": "Udemy-Firmenkonto",
+      "orgSubdomain": "Subdomain der Organisation",
+      "waitingLogin": "Warte auf Login...",
+      "signInBusiness": "Über Udemy Business anmelden",
+      "signInNormal": "Sicher über Udemy anmelden",
+      "manualToken": "Oder manueller Token",
+      "udemyAccessToken": "Udemy-Zugangstoken",
+      "howTo": "So finden Sie Ihren Token",
+      "connecting": "Mit Udemy verbinden...",
+      "manualLogin": "Manueller Login",
+      "endToEnd": "Ende-zu-Ende verschlüsselter Speicher"
+    },
+    "courses": {
+      "title": "Meine Kurse",
+      "selectAll": "Alle auswählen",
+      "deselectAll": "Alle abwählen",
+      "noCourses": "Keine Kurse gefunden"
+    },
+    "downloads": {
+      "title": "Warteschlange & Bibliothek",
+      "statCompleted": "Abgeschlossen",
+      "statFailed": "Fehlgeschlagen",
+      "removeAll": "Alle entfernen",
+      "refreshDisk": "Festplatte aktualisieren",
+      "libraryCrumb": "Bibliothek",
+      "goBack": "Zurück",
+      "playVideo": "Video ansehen",
+      "readContent": "Inhalt lesen",
+      "deleting": "Wird gelöscht..."
+    },
+    "settings": {
+      "title": "Anwendungseinstellungen",
+      "tabs": {
+        "storage": "Speicher"
+      },
+      "location": {
+        "downloadLocation": "Download-Verzeichnis",
+        "browse": "Durchsuchen..."
+      },
+      "language": {
+        "appLanguage": "Anwendungssprache"
+      },
+      "preferences": {
+        "downloadPref": "Downloadeinstellungen",
+        "videoQual": "Videoqualität",
+        "skipAttachments": "Anhänge des Kurses überspringen",
+        "skipSub": "Untertitel / Untertitel für Hörgeschädigte überspringen",
+        "autoRetry": "Automatische Wiederholung bei Netzwerkfehler",
+        "runBackground": "Im Hintergrund weiterlaufen lassen, wenn das Programm geschlossen ist"
+      },
+      "network": {
+        "title": "Netzwerk & Zeitplan",
+        "maxDownload": "Max. Downloadgeschwindigkeit (KB/s)"
+      },
+      "schedule": {
+        "enable": "Geplante Downloads aktivieren",
+        "startTime": "Startzeit",
+        "endTime": "Endzeit"
+      },
+      "vault": {
+        "title": "Vault-Modus (verschlüsselter Speicher)",
+        "subtitle": "Verschlüsselt heruntergeladene Videos und Authentifizierungstoken auf der Festplatte mithilfe des Schlüsselbunds Ihres Betriebssystems."
+      },
+      "debug": {
+        "title": "Fehlerbehebung & Diagnose",
+        "subtitle": "Wenn Sie Probleme mit fehlenden Kursen, fehlgeschlagenen Downloads oder unerwarteten Abstürzen haben, erstellen Sie eine Diagnoseprotokolldatei, um dabei zu helfen, das Problem zu identifizieren.",
+        "exportBtn": "Debug-Logs exportieren"
+      },
+      "buttons": {
+        "saveAll": "Alle Einstellungen speichern"
+      }
+    },
+    "about": {
+      "upToDate": "Du bist auf dem neuesten Stand!",
+      "updateAvailable": "Update verfügbar",
+      "checkUpdates": "Auf Updates prüfen",
+      "joinDiscord": "Tritt dem Discord bei"
+    }
+  }
+}

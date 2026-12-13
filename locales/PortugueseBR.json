@@ -1,0 +1,129 @@
+{
+  "_meta": {
+    "name": "Português (BR)",
+    "countryCode": "br",
+    "dir": "ltr"
+  },
+  "words": {
+    "unlimited": "Ilimitado",
+    "cancel": "Cancelar",
+    "drmProtected": "DRM protegido",
+    "offline": "Desligado"
+  },
+  "components": {
+    "sidebar": {
+      "courses": "Meus Cursos",
+      "downloads": "Baixados",
+      "settings": "Configurações",
+      "about": "Sobre",
+      "lightMode": "Modo Claro",
+      "darkMode": "Modo Escuro",
+      "logout": "Sair",
+      "support": "Me ajude"
+    },
+    "helpModal": {
+      "locateToken": "Localize seu “id”",
+      "followSteps": "Siga estes passos no seu navegador para vincular a sua conta com segurança.",
+      "gotToken": "Eu tenho o meu \"totens\""
+    },
+    "pathAlert": {
+      "gotIt": "Entendi"
+    },
+    "search": {
+      "customEngine": "Mecanismo Local Personalizado",
+      "titleMatches": "Jogos de Título",
+      "transcriptMatches": "Correspondências de Transcrição",
+      "closeKey": "ESC Para fechar"
+    }
+  },
+  "modals": {
+    "health": {
+      "title": "Saúde da Biblioteca e Integridade",
+      "autoRepair": "Auto-Repara"
+    }
+  },
+  "views": {
+    "login": {
+      "businessAccount": "Conta empresarial Udemy",
+      "orgSubdomain": "Subdomínio da Organização",
+      "waitingLogin": "Aguardando ‘login’...",
+      "signInBusiness": "Fazer ‘login’ através da Udemy Negócio",
+      "signInNormal": "Faça ‘login’ com segurança através do Udemy",
+      "manualToken": "Ou tomento manual",
+      "udemyAccessToken": "Tomento de acesso Udemy",
+      "howTo": "Como encontrar seu tomento",
+      "connecting": "Conectando-se ao Udemy...",
+      "manualLogin": "‘Login’ manual",
+      "endToEnd": "Armazenamento Entrada-a-Final criptografado"
+    },
+    "courses": {
+      "title": "Meus Cursos",
+      "selectAll": "Marcar todos",
+      "deselectAll": "Desmarcar tudo",
+      "download": "Baixados",
+      "noCourses": "Nenhum curso encontrado"
+    },
+    "downloads": {
+      "title": "Fila e Biblioteca",
+      "statCompleted": "Concluído",
+      "statFailed": "Falhou",
+      "removeAll": "Excluir todos",
+      "refreshDisk": "Atualizar Disco",
+      "libraryCrumb": "Biblioteca",
+      "goBack": "Voltar",
+      "playVideo": "Reproduzir vídeo",
+      "readContent": "Ler Conteúdo",
+      "deleting": "Excluindo..."
+    },
+    "settings": {
+      "title": "Configurações do aplicativo",
+      "tabs": {
+        "downloads": "Baixados",
+        "storage": "Armazenamento"
+      },
+      "location": {
+        "downloadLocation": "Local do baixar",
+        "browse": "Buscar..."
+      },
+      "language": {
+        "appLanguage": "Idioma do aplicativo"
+      },
+      "preferences": {
+        "downloadPref": "Preferências de transferência",
+        "videoQual": "Qualidade do vídeo",
+        "skipAttachments": "Pular anexos do curso",
+        "skipSub": "Pular Legendas / Legendas Fechadas",
+        "autoRetry": "Repetir automaticamente no erro de rede",
+        "runBackground": "Continuar executando em segundo plano quando fechado"
+      },
+      "network": {
+        "title": "Rede e agendamento",
+        "maxDownload": "Velocidade Máxima de Baixar (KB/s)"
+      },
+      "schedule": {
+        "enable": "Habilitar transferências agendados",
+        "startTime": "Tempo Inicial",
+        "endTime": "Fim Do Horário De"
+      },
+      "vault": {
+        "title": "Modo Cofre (Armazenamento Encriptado)",
+        "subtitle": "Criptografa vídeos baixados e totens de autenticação no disco usando seu Chaina do SO."
+      },
+      "debug": {
+        "title": "Solução de Problemas & Diagnósticos",
+        "subtitle": "Se você estiver enfrentando problemas com cursos faltantes, transferências falhados ou falhas inesperadas, gere um arquivo de log. de diagnóstico para ajudar a identificar o problema.",
+        "exportBtn": "Exportar dados de Depuração"
+      },
+      "buttons": {
+        "saveAll": "Salvar todas as configurações"
+      }
+    },
+    "about": {
+      "upToDate": "Você está atualizado!",
+      "updateAvailable": "Atualização disponível",
+      "checkUpdates": "Verificar Atualizações",
+      "githubRepo": "Repositório GitHub",
+      "joinDiscord": "Entre no Discord"
+    }
+  }
+}

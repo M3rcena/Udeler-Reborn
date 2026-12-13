@@ -1,0 +1,59 @@
+{
+  "_meta": {
+    "name": "Türkçe (TR)",
+    "countryCode": "tr",
+    "dir": "ltr"
+  },
+  "words": {
+    "unlimited": "Sınırsız",
+    "cancel": "İptal",
+    "drmProtected": "DRM Korumalı",
+    "offline": "Çevrimdışı"
+  },
+  "components": {
+    "sidebar": {
+      "courses": "Kurslarım",
+      "downloads": "İndirmeler",
+      "settings": "Ayarlar",
+      "about": "Hakkında",
+      "lightMode": "Açık Mod",
+      "darkMode": "Koyu Mod",
+      "logout": "Çıkış"
+    }
+  },
+  "views": {
+    "login": {
+      "waitingLogin": "Giriş bekleniyor...",
+      "manualLogin": "Elle Giriş"
+    },
+    "courses": {
+      "title": "Kurslarım",
+      "noCourses": "Kurs bulunmuyor"
+    },
+    "downloads": {
+      "title": "Kuyruk & Kitaplık",
+      "refreshDisk": "Diski Yenile",
+      "playVideo": "Video Oynat",
+      "readContent": "İçeriği Oku"
+    },
+    "settings": {
+      "title": "Uygulama Ayarları",
+      "location": {
+        "downloadLocation": "İndirme Konumu",
+        "browse": "Gözat..."
+      },
+      "preferences": {
+        "downloadPref": "İndirme Tercihleri",
+        "videoQual": "Video Kalitesi",
+        "skipAttachments": "Kurs Eklerini Atla"
+      },
+      "schedule": {
+        "startTime": "Başlangıç Zamanı",
+        "endTime": "Bitiş Zamanı"
+      },
+      "debug": {
+        "title": "Sorun Giderme & Arıza Tespiti"
+      }
+    }
+  }
+}
