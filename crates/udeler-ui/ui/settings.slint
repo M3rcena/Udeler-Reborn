@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { VolumeItem, I18n, Theme } from "./theme.slint";
 import {
     SvgIcon,
@@ -37,6 +38,7 @@ export component SettingsTab {
     in-out property <string> gc_reclaimable_text: "0 KB";
     in-out property <string> maintenance_status_text: "";
     in-out property <bool> show_health_modal: false;
+    private property <bool> show_language_dropdown: false;
 
     callback save_settings();
     callback browse_download_path();
@@ -218,7 +220,7 @@ export component SettingsTab {
                                 }
 
                                 Text {
-                                    text: "Choose your preferred resolution and optional lecture assets.";
+                                    text: I18n.t("views.settings.preferences.downloadPrefSub", "Choose your preferred resolution and optional lecture assets.");
                                     color: Theme.text_muted;
                                     font-size: 12px;
                                 }
@@ -228,7 +230,7 @@ export component SettingsTab {
                                 spacing: 8px;
 
                                 Text {
-                                    text: "PREFERRED VIDEO QUALITY";
+                                    text: I18n.t("views.settings.preferences.videoQual", "PREFERRED VIDEO QUALITY");
                                     color: Theme.text_muted;
                                     font-size: 10px;
                                     font-weight: 800;
@@ -289,7 +291,7 @@ export component SettingsTab {
                                     }
 
                                     Text {
-                                        text: "Don't download WebVTT caption tracks alongside lecture videos.";
+                                        text: I18n.t("views.settings.preferences.skipSubDesc", "Don't download WebVTT caption tracks alongside lecture videos.");
                                         color: Theme.text_muted;
                                         font-size: 11px;
                                     }
@@ -326,7 +328,7 @@ export component SettingsTab {
                                     }
 
                                     Text {
-                                        text: "Skip downloadable PDFs, code archives, and extra resources.";
+                                        text: I18n.t("views.settings.preferences.skipAttachmentsDesc", "Skip downloadable PDFs, code archives, and extra resources.");
                                         color: Theme.text_muted;
                                         font-size: 11px;
                                     }
@@ -363,7 +365,7 @@ export component SettingsTab {
                                     }
 
                                     Text {
-                                        text: "Automatically resume interrupted downloads up to 5 times with backoff.";
+                                        text: I18n.t("views.settings.preferences.autoRetryDesc", "Automatically resume interrupted downloads up to 5 times with backoff.");
                                         color: Theme.text_muted;
                                         font-size: 11px;
                                     }
@@ -402,7 +404,7 @@ export component SettingsTab {
                                 }
 
                                 Text {
-                                    text: "Control maximum bandwidth usage and simultaneous download workers.";
+                                    text: I18n.t("views.settings.network.subtitle", "Control maximum bandwidth usage and simultaneous download workers.");
                                     color: Theme.text_muted;
                                     font-size: 12px;
                                 }
@@ -428,8 +430,8 @@ export component SettingsTab {
 
                                         Text {
                                             text: root.setting_speed_limit_kb == 0
-                                                ? "Currently unlimited (full line speed)."
-                                                : "Capped at \{root.setting_speed_limit_kb} KB/s across all active downloads.";
+                                                ? I18n.t("views.settings.network.unlimitedDesc", "Currently unlimited (full line speed).")
+                                                : "\{I18n.t("views.settings.network.cappedPrefix", "Capped at")} \{root.setting_speed_limit_kb} KB/s";
                                             color: Theme.text_muted;
                                             font-size: 11px;
                                         }
@@ -515,7 +517,7 @@ export component SettingsTab {
                                 HorizontalLayout {
                                     spacing: 6px;
                                     for preset in [
-                                        { label: "Unlimited", kb: 0 },
+                                        { label: I18n.t("words.unlimited", "Unlimited"), kb: 0 },
                                         { label: "1 MB/s", kb: 1000 },
                                         { label: "2.5 MB/s", kb: 2500 },
                                         { label: "5 MB/s", kb: 5000 },
@@ -577,7 +579,7 @@ export component SettingsTab {
                                     }
 
                                     Text {
-                                        text: "How many lectures download in parallel (1 – 10). 3–4 is optimal for most connections.";
+                                        text: I18n.t("views.settings.network.maxConcurrencySub", "How many lectures download in parallel (1 – 10). 3–4 is optimal for most connections.");
                                         color: Theme.text_muted;
                                         font-size: 11px;
                                     }
@@ -623,7 +625,7 @@ export component SettingsTab {
                                         border-color: Theme.border_input;
 
                                         Text {
-                                            text: "\{root.setting_max_concurrency} workers";
+                                            text: "\{root.setting_max_concurrency} \{I18n.t("views.settings.network.workersUnit", "workers")}";
                                             color: Theme.text_primary;
                                             font-size: 12px;
                                             font-weight: 800;
@@ -690,7 +692,7 @@ export component SettingsTab {
                                     }
 
                                     Text {
-                                        text: "Automatically pause queued downloads outside off-peak hours (24h local time).";
+                                        text: I18n.t("views.settings.schedule.desc", "Automatically pause queued downloads outside off-peak hours (24h local time).");
                                         color: Theme.text_muted;
                                         font-size: 12px;
                                     }
@@ -774,7 +776,7 @@ export component SettingsTab {
                                 alignment: center;
 
                                 SvgIcon {
-                                    commands: "M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
+                                    commands: "M12 16v-4M12 8.3a0.45 0.45 0 110-0.9 0.45 0.45 0 010 0.9zM21 12a9 9 0 11-18 0 9 9 0 0118 0z";
                                     stroke_color: Theme.accent;
                                     size: 16px;
                                 }
@@ -813,7 +815,7 @@ export component SettingsTab {
                                 }
 
                                 Text {
-                                    text: "Default destination for saved courses, with SHA-256 verified folder migration.";
+                                    text: I18n.t("views.settings.location.subtitle", "Default destination for saved courses, with SHA-256 verified folder migration.");
                                     color: Theme.text_muted;
                                     font-size: 12px;
                                 }
@@ -894,7 +896,7 @@ export component SettingsTab {
                                             }
 
                                             Text {
-                                                text: "Move Files";
+                                                text: I18n.t("views.settings.location.moveFiles", "Move Files");
                                                 color: Theme.text_primary;
                                                 font-size: 12px;
                                                 font-weight: 700;
@@ -914,7 +916,7 @@ export component SettingsTab {
                                 spacing: 8px;
 
                                 Text {
-                                    text: "MULTI-ACCOUNT FOLDER ORGANIZATION";
+                                    text: I18n.t("views.settings.location.orgLabel", "MULTI-ACCOUNT FOLDER ORGANIZATION");
                                     color: Theme.text_muted;
                                     font-size: 10px;
                                     font-weight: 800;
@@ -924,9 +926,18 @@ export component SettingsTab {
                                 HorizontalLayout {
                                     spacing: 10px;
                                     for mode[idx] in [
-                                        { name: "Shared Pool", desc: "All profiles share one root folder" },
-                                        { name: "Profile Subfolder", desc: "<Base>/<Profile Name>/<Course>" },
-                                        { name: "Per-Profile Path", desc: "Custom folder per Udemy account" }
+                                        {
+                                            name: I18n.t("views.settings.location.modeSharedShort", "Shared Pool"),
+                                            desc: I18n.t("views.settings.location.modeSharedDesc", "All profiles share one root folder")
+                                        },
+                                        {
+                                            name: I18n.t("views.settings.location.modeSubfoldersShort", "Profile Subfolder"),
+                                            desc: I18n.t("views.settings.location.modeSubfoldersDesc", "<Base>/<Profile Name>/<Course>")
+                                        },
+                                        {
+                                            name: I18n.t("views.settings.location.modeSeparateShort", "Per-Profile Path"),
+                                            desc: I18n.t("views.settings.location.modeSeparateDesc", "Custom folder per Udemy account")
+                                        }
                                     ]: Rectangle {
                                         horizontal-stretch: 1;
                                         height: 60px;
@@ -974,7 +985,7 @@ export component SettingsTab {
                                     padding-top: 6px;
 
                                     Text {
-                                        text: "DEDICATED FOLDER FOR \{root.user_name}";
+                                        text: "\{I18n.t("views.settings.location.dedicatedFolder", "DEDICATED FOLDER FOR")} \{root.user_name}";
                                         color: Theme.accent;
                                         font-size: 10px;
                                         font-weight: 800;
@@ -1040,14 +1051,14 @@ export component SettingsTab {
                                     spacing: 2px;
 
                                     Text {
-                                        text: "External Storage Drives";
+                                        text: I18n.t("views.settings.storage.drivesTitle", "External Storage Drives");
                                         color: Theme.text_primary;
                                         font-size: 15px;
                                         font-weight: 800;
                                     }
 
                                     Text {
-                                        text: "Register extra drives or NAS folders to choose where each course installs.";
+                                        text: I18n.t("views.settings.storage.drivesSubtitle", "Register extra drives or NAS folders to choose where each course installs.");
                                         color: Theme.text_muted;
                                         font-size: 12px;
                                     }
@@ -1084,7 +1095,7 @@ export component SettingsTab {
                                             }
 
                                             Text {
-                                                text: "Add Drive";
+                                                text: I18n.t("views.settings.storage.addDrive", "Add Drive");
                                                 color: #ffffff;
                                                 font-size: 12px;
                                                 font-weight: 700;
@@ -1103,7 +1114,7 @@ export component SettingsTab {
                                 border-color: Theme.border_subtle;
 
                                 Text {
-                                    text: "No external drives registered yet. Click Add Drive to attach an external SSD, HDD, or NAS folder.";
+                                    text: I18n.t("views.settings.storage.noDrives", "No external drives registered yet. Click Add Drive to attach an external SSD, HDD, or NAS folder.");
                                     color: Theme.text_muted;
                                     font-size: 12px;
                                     horizontal-alignment: center;
@@ -1181,7 +1192,7 @@ export component SettingsTab {
                                                         alignment: center;
 
                                                         Text {
-                                                            text: vol.is_online ? "Online" : "Offline";
+                                                            text: vol.is_online ? I18n.t("words.online", "Online") : I18n.t("words.offline", "Offline");
                                                             color: vol.is_online ? #10b981 : #f87171;
                                                             font-size: 9.5px;
                                                             font-weight: 800;
@@ -1221,7 +1232,7 @@ export component SettingsTab {
                                                 alignment: center;
 
                                                 Text {
-                                                    text: "Remove";
+                                                    text: I18n.t("words.remove", "Remove");
                                                     color: touch_rm_vol.has-hover ? #ffffff : #fca5a5;
                                                     font-size: 11px;
                                                     font-weight: 700;
@@ -1251,14 +1262,14 @@ export component SettingsTab {
                                 spacing: 2px;
 
                                 Text {
-                                    text: "Temporary Cache & Staging Cleanup";
+                                    text: I18n.t("views.settings.storage.cacheTitle", "Temporary Cache & Staging Cleanup");
                                     color: Theme.text_primary;
                                     font-size: 14px;
                                     font-weight: 800;
                                 }
 
                                 Text {
-                                    text: "Reclaimable partial fragments & decrypted playback cache: \{root.gc_reclaimable_text}";
+                                    text: "\{I18n.t("views.settings.storage.cacheDesc", "Reclaimable partial fragments & decrypted playback cache:")} \{root.gc_reclaimable_text}";
                                     color: Theme.text_muted;
                                     font-size: 12px;
                                 }
@@ -1270,7 +1281,7 @@ export component SettingsTab {
                                 PillButton {
                                     icon_commands: "M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-4v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16";
                                     icon_color: #f59e0b;
-                                    text: "Clean Cache";
+                                    text: I18n.t("views.settings.storage.cleanCache", "Clean Cache");
                                     clicked => { root.run_garbage_collector(); }
                                 }
                             }
@@ -1296,14 +1307,14 @@ export component SettingsTab {
                                 spacing: 2px;
 
                                 Text {
-                                    text: "Interface Mode";
+                                    text: I18n.t("views.settings.appearance.modeTitle", "Interface Mode");
                                     color: Theme.text_primary;
                                     font-size: 15px;
                                     font-weight: 800;
                                 }
 
                                 Text {
-                                    text: "Switch instantly between dark obsidian and crisp daylight surfaces.";
+                                    text: I18n.t("views.settings.appearance.modeSubtitle", "Switch instantly between dark obsidian and crisp daylight surfaces.");
                                     color: Theme.text_muted;
                                     font-size: 12px;
                                 }
@@ -1366,14 +1377,14 @@ export component SettingsTab {
                                             spacing: 2px;
 
                                             Text {
-                                                text: "Dark Mode";
+                                                text: I18n.t("components.sidebar.darkMode", "Dark Mode");
                                                 color: Theme.text_primary;
                                                 font-size: 13px;
                                                 font-weight: 800;
                                             }
 
                                             Text {
-                                                text: "Deep neutral charcoal canvas";
+                                                text: I18n.t("views.settings.appearance.darkDesc", "Deep neutral charcoal canvas");
                                                 color: Theme.text_muted;
                                                 font-size: 11px;
                                             }
@@ -1435,14 +1446,14 @@ export component SettingsTab {
                                             spacing: 2px;
 
                                             Text {
-                                                text: "Light Mode";
+                                                text: I18n.t("components.sidebar.lightMode", "Light Mode");
                                                 color: Theme.text_primary;
                                                 font-size: 13px;
                                                 font-weight: 800;
                                             }
 
                                             Text {
-                                                text: "Clean daylight workspace";
+                                                text: I18n.t("views.settings.appearance.lightDesc", "Clean daylight workspace");
                                                 color: Theme.text_muted;
                                                 font-size: 11px;
                                             }
@@ -1474,7 +1485,7 @@ export component SettingsTab {
                                 }
 
                                 Text {
-                                    text: "Applies across buttons, highlights, brand emblem, and Discord Rich Presence icon.";
+                                    text: I18n.t("views.settings.appearance.accentSubtitle", "Applies across buttons, highlights, brand emblem, and Discord Rich Presence icon.");
                                     color: Theme.text_muted;
                                     font-size: 12px;
                                 }
@@ -1537,58 +1548,146 @@ export component SettingsTab {
                         background: Theme.bg_card;
                         border-radius: 18px;
                         border-width: 1px;
-                        border-color: Theme.border_subtle;
+                        border-color: root.show_language_dropdown ? Theme.accent.transparentize(0.4) : Theme.border_subtle;
 
                         VerticalLayout {
                             padding: 20px;
                             spacing: 14px;
 
-                            VerticalLayout {
-                                spacing: 2px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
 
-                                Text {
-                                    text: "Application Language";
-                                    color: Theme.text_primary;
-                                    font-size: 15px;
-                                    font-weight: 800;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.language.appLanguage", "Application Language");
+                                        color: Theme.text_primary;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                    }
+
+                                    Text {
+                                        text: I18n.t("views.settings.language.instantApply", "Changes apply immediately without restarting.");
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                    }
                                 }
 
-                                Text {
-                                    text: "Changes apply immediately without restarting.";
-                                    color: Theme.text_muted;
-                                    font-size: 12px;
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        min-width: 210px;
+                                        height: 40px;
+                                        border-radius: 11px;
+                                        background: touch_lang_dd.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: root.show_language_dropdown || touch_lang_dd.has-hover ? Theme.accent : Theme.border_subtle;
+
+                                        touch_lang_dd := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.show_language_dropdown = !root.show_language_dropdown; }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 12px;
+                                            alignment: space-between;
+                                            spacing: 10px;
+
+                                            HorizontalLayout {
+                                                spacing: 8px;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+
+                                                    SvgIcon {
+                                                        commands: "M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9";
+                                                        stroke_color: Theme.accent;
+                                                        size: 16px;
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: I18n.current_name;
+                                                    color: Theme.text_primary;
+                                                    font-size: 13px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: root.show_language_dropdown ? "▴" : "▾";
+                                                color: Theme.text_muted;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
-                            HorizontalLayout {
-                                spacing: 8px;
-                                for loc in I18n.locales: Rectangle {
-                                    height: 40px;
-                                    horizontal-stretch: 1;
-                                    border-radius: 10px;
-                                    background: I18n.current_code == loc.code
-                                        ? Theme.btn_bg
-                                        : (touch_loc.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary);
-                                    border-width: 1px;
-                                    border-color: I18n.current_code == loc.code ? Theme.btn_top_light_border : Theme.border_subtle;
+                            if root.show_language_dropdown: Rectangle {
+                                height: Math.min(224px, I18n.locales.length * 42px + 12px);
+                                border-radius: 12px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+                                clip: true;
 
-                                    touch_loc := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.select_language(loc.code); }
-                                    }
+                                ScrollView {
+                                    width: 100%;
+                                    height: 100%;
 
-                                    HorizontalLayout {
-                                        padding-left: 12px;
-                                        padding-right: 12px;
-                                        alignment: center;
+                                    VerticalLayout {
+                                        padding: 6px;
+                                        spacing: 4px;
 
-                                        Text {
-                                            text: "\{loc.name} (\{loc.country_code})";
-                                            color: I18n.current_code == loc.code ? #ffffff : Theme.text_primary;
-                                            font-size: 12px;
-                                            font-weight: I18n.current_code == loc.code ? 800 : 600;
-                                            vertical-alignment: center;
-                                            overflow: elide;
+                                        for loc in I18n.locales: Rectangle {
+                                            height: 38px;
+                                            border-radius: 9px;
+                                            background: I18n.current_code == loc.code
+                                                ? Theme.btn_bg
+                                                : (touch_loc.has-hover ? Theme.bg_card_hover : transparent);
+                                            border-width: I18n.current_code == loc.code ? 1px : 0px;
+                                            border-color: Theme.btn_top_light_border;
+
+                                            touch_loc := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.select_language(loc.code);
+                                                    root.show_language_dropdown = false;
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                alignment: space-between;
+
+                                                Text {
+                                                    text: loc.name;
+                                                    color: I18n.current_code == loc.code ? #ffffff : Theme.text_primary;
+                                                    font-size: 12.5px;
+                                                    font-weight: I18n.current_code == loc.code ? 800 : 600;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+
+                                                if I18n.current_code == loc.code: Text {
+                                                    text: "✓";
+                                                    color: #ffffff;
+                                                    font-size: 13px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1726,14 +1825,14 @@ export component SettingsTab {
                                         spacing: 2px;
 
                                         Text {
-                                            text: "Discord Rich Presence";
+                                            text: I18n.t("views.settings.discord.title", "Discord Rich Presence");
                                             color: Theme.text_primary;
                                             font-size: 15px;
                                             font-weight: 800;
                                         }
 
                                         Text {
-                                            text: "Show your active Udeler Reborn theme icon, downloading progress, or study activity on Discord.";
+                                            text: I18n.t("views.settings.discord.subtitle", "Show your active Udeler Reborn theme icon, downloading progress, or study activity on Discord.");
                                             color: Theme.text_muted;
                                             font-size: 12px;
                                             wrap: word-wrap;
@@ -1765,14 +1864,14 @@ export component SettingsTab {
                                     spacing: 2px;
 
                                     Text {
-                                        text: "Hide Course & Lesson Titles (Privacy Mode)";
+                                        text: I18n.t("views.settings.discord.privacyTitle", "Hide Course & Lesson Titles (Privacy Mode)");
                                         color: Theme.text_primary;
                                         font-size: 13px;
                                         font-weight: 700;
                                     }
 
                                     Text {
-                                        text: "Display generic activity like \"Downloading Udemy Courses\" without revealing specific titles.";
+                                        text: I18n.t("views.settings.discord.privacyDesc", "Display generic activity like \"Downloading Udemy Courses\" without revealing specific titles.");
                                         color: Theme.text_muted;
                                         font-size: 11px;
                                     }
@@ -1813,7 +1912,7 @@ export component SettingsTab {
                                 }
 
                                 Text {
-                                    text: "Minimize the window instead of exiting when closing while downloads are still in progress.";
+                                    text: I18n.t("views.settings.preferences.runBackgroundDesc", "Keep Udeler Reborn running in the system tray when closing the window.");
                                     color: Theme.text_muted;
                                     font-size: 12px;
                                     wrap: word-wrap;
@@ -1882,14 +1981,14 @@ export component SettingsTab {
                                     spacing: 2px;
 
                                     Text {
-                                        text: "Library Health & SHA-256 Integrity";
+                                        text: I18n.t("views.settings.diagnostics.healthTitle", "Library Health & SHA-256 Integrity");
                                         color: Theme.text_primary;
                                         font-size: 15px;
                                         font-weight: 800;
                                     }
 
                                     Text {
-                                        text: "Verify SHA-256 checksums, Vault containers, and incomplete files across all drives.";
+                                        text: I18n.t("views.settings.diagnostics.healthSubtitle", "Verify SHA-256 checksums, Vault containers, and incomplete files across all drives.");
                                         color: Theme.text_muted;
                                         font-size: 12px;
                                         wrap: word-wrap;
@@ -1903,7 +2002,7 @@ export component SettingsTab {
                                 PillButton {
                                     icon_commands: "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z";
                                     icon_color: #10b981;
-                                    text: "Open Scanner";
+                                    text: I18n.t("views.settings.diagnostics.openScanner", "Open Scanner");
                                     clicked => {
                                         root.show_health_modal = true;
                                         root.run_health_scan();
@@ -2008,7 +2107,7 @@ export component SettingsTab {
                                             }
 
                                             Text {
-                                                text: "Export Debug Logs";
+                                                text: I18n.t("views.settings.debug.exportBtn", "Export Debug Logs");
                                                 color: #ffffff;
                                                 font-size: 12px;
                                                 font-weight: 700;
@@ -2069,23 +2168,23 @@ export component SettingsTab {
 
                 for cat[idx] in [
                     {
-                        title: "Downloads",
+                        title: I18n.t("views.settings.tabs.downloads", "Downloads"),
                         icon: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
                     },
                     {
-                        title: "Storage",
+                        title: I18n.t("views.settings.tabs.storage", "Storage"),
                         icon: "M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2"
                     },
                     {
-                        title: "Appearance",
+                        title: I18n.t("views.settings.tabs.appearance", "Appearance"),
                         icon: "M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"
                     },
                     {
-                        title: "Privacy",
+                        title: I18n.t("views.settings.tabs.privacy", "Privacy"),
                         icon: "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
                     },
                     {
-                        title: "Diagnostics",
+                        title: I18n.t("views.settings.tabs.diagnostics", "Diagnostics"),
                         icon: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
                     }
                 ]: Rectangle {

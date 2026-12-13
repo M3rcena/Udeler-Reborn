@@ -688,7 +688,7 @@ export component DownloadsTab {
                     }
 
                     Text {
-                        text: "Scheduled downloads active — queued items will start automatically between \{root.setting_schedule_start} and \{root.setting_schedule_end}.";
+                        text: "\{I18n.t("views.downloads.scheduledBanner", "Scheduled downloads active — queued items will start automatically between")} \{root.setting_schedule_start} - \{root.setting_schedule_end}.";
                         color: Theme.text_primary;
                         font-size: 12px;
                         font-weight: 600;

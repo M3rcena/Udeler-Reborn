@@ -509,7 +509,7 @@ export component AuthView {
                                     alignment: center;
 
                                     SvgIcon {
-                                        commands: "M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
+                                        commands: "M12 16v-4M12 8.3a0.45 0.45 0 110-0.9 0.45 0.45 0 010 0.9zM21 12a9 9 0 11-18 0 9 9 0 0118 0z";
                                         stroke_color: touch_help.has-hover ? Theme.accent : Theme.text_muted;
                                         size: 14px;
                                     }
@@ -583,7 +583,7 @@ export component AuthView {
             x: 32px;
             y: 78px;
             width: 240px;
-            height: Math.min(320px, I18n.locales.length * 44px + 16px);
+            height: Math.min(264px, I18n.locales.length * 44px + 16px);
             background: Theme.bg_card;
             border-radius: 16px;
             border-width: 1px;
@@ -593,17 +593,11 @@ export component AuthView {
             drop-shadow-offset-y: 8px;
             clip: true;
 
-            Flickable {
+            ScrollView {
                 width: 100%;
                 height: 100%;
-                content-width: self.width;
-                content-height: lang_list.preferred-height;
 
-                lang_list := VerticalLayout {
-                    x: 0px;
-                    y: 0px;
-                    width: parent.width;
-                    height: self.preferred-height;
+                VerticalLayout {
                     padding: 8px;
                     spacing: 4px;
 
@@ -625,11 +619,12 @@ export component AuthView {
                             alignment: space-between;
 
                             Text {
-                                text: "\{loc.name} (\{loc.country_code})";
+                                text: loc.name;
                                 color: I18n.current_code == loc.code ? #ffffff : Theme.text_primary;
                                 font-size: 13px;
                                 font-weight: I18n.current_code == loc.code ? 700 : 500;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
 
                             if I18n.current_code == loc.code: Text {

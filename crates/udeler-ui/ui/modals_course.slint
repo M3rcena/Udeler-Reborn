@@ -96,7 +96,7 @@ export component CurriculumModal {
                                         alignment: start;
 
                                         Text {
-                                            text: "Course Curriculum";
+                                            text: I18n.t("modals.curriculum.subtitle", "Course Curriculum");
                                             color: Theme.accent;
                                             font-size: 13px;
                                             font-weight: 600;
@@ -149,7 +149,7 @@ export component CurriculumModal {
                                                 }
 
                                                 Text {
-                                                    text: "Change";
+                                                    text: I18n.t("modals.curriculum.changeDrive", "Change");
                                                     color: Theme.accent;
                                                     font-size: 11px;
                                                     font-weight: 700;
@@ -213,10 +213,10 @@ export component CurriculumModal {
 
                                         Text {
                                             text: root.curriculum_all_saved
-                                                ? "All Saved"
+                                                ? I18n.t("modals.curriculum.allSaved", "All Saved")
                                                 : (root.curriculum_saved_count > 0 && root.curriculum_remaining_count > 0
-                                                ? "Download Missing (\{root.curriculum_remaining_count})"
-                                                : "Download All");
+                                                ? "\{I18n.t("modals.curriculum.downloadMissing", "Download Missing")} (\{root.curriculum_remaining_count})"
+                                                : I18n.t("modals.curriculum.downloadAll", "Download All"));
                                             color: root.curriculum_all_saved
                                                 ? #10b981
                                                 : ((root.is_loading_curriculum || root.curriculum_remaining_count == 0)
@@ -320,7 +320,7 @@ export component CurriculumModal {
                             }
 
                             Text {
-                                text: "Loading Course Curriculum...";
+                                text: I18n.t("modals.curriculum.loading", "Loading Course Curriculum...");
                                 color: Theme.text_secondary;
                                 font-size: 14px;
                                 font-weight: 600;
@@ -762,7 +762,7 @@ export component DrivePickerModal {
                                                 spacing: 2px;
 
                                                 Text {
-                                                    text: "Default Storage";
+                                                    text: I18n.t("modals.drivePicker.defaultStorage", "Default Storage");
                                                     color: Theme.text_primary;
                                                     font-size: 13px;
                                                     font-weight: 800;
@@ -793,7 +793,7 @@ export component DrivePickerModal {
                                                     alignment: center;
 
                                                     Text {
-                                                        text: "Primary";
+                                                        text: I18n.t("modals.drivePicker.primaryBadge", "Primary");
                                                         color: #10b981;
                                                         font-size: 10px;
                                                         font-weight: 800;
@@ -907,7 +907,7 @@ export component DrivePickerModal {
                                                     }
 
                                                     Text {
-                                                        text: vol.is_online ? "Online" : "Offline";
+                                                        text: vol.is_online ? I18n.t("words.online", "Online") : I18n.t("words.offline", "Offline");
                                                         color: vol.is_online ? #10b981 : #f87171;
                                                         font-size: 10px;
                                                         font-weight: 800;
@@ -943,7 +943,7 @@ export component DrivePickerModal {
 
                                 Text {
                                     horizontal-stretch: 1;
-                                    text: "Existing downloaded files for this course will be safely moved with SHA-256 verification.";
+                                    text: I18n.t("modals.drivePicker.moveNotice", "Existing downloaded files for this course will be safely moved with SHA-256 verification.");
                                     color: Theme.text_secondary;
                                     font-size: 11px;
                                     font-weight: 600;
@@ -1093,10 +1093,10 @@ export component FloatingDownloadWidget {
 
                     Text {
                         text: root.is_queue_paused
-                            ? "Queue Paused (\{root.pending_downloads_count} queued)"
+                            ? "\{I18n.t("modals.toast.queuePaused", "Queue Paused")} (\{root.pending_downloads_count})"
                             : (root.is_waiting_for_schedule
-                            ? "Scheduled (\{root.pending_downloads_count} queued)"
-                            : "\{root.active_downloads_count} active • \{root.pending_downloads_count} queued");
+                            ? "\{I18n.t("modals.toast.scheduled", "Scheduled")} (\{root.pending_downloads_count})"
+                            : "\{root.active_downloads_count} \{I18n.t("modals.toast.active", "active")} • \{root.pending_downloads_count} \{I18n.t("modals.toast.queued", "queued")}");
                         color: Theme.text_primary;
                         font-size: 12px;
                         font-weight: 700;
@@ -1104,7 +1104,7 @@ export component FloatingDownloadWidget {
                     }
 
                     Text {
-                        text: "\{root.total_download_speed}  •  Click to view";
+                        text: "\{root.total_download_speed}  •  \{I18n.t("modals.toast.clickToView", "Click to view")}";
                         color: Theme.accent;
                         font-size: 11px;
                         font-weight: 600;

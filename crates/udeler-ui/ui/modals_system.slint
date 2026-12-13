@@ -453,7 +453,7 @@ export component WhatsNewModal {
                                     padding: 16px;
 
                                     Text {
-                                        text: root.whats_new_body != "" ? root.whats_new_body : "Bug fixes, performance improvements, and stability updates.";
+                                        text: root.whats_new_body != "" ? root.whats_new_body : I18n.t("modals.whatsNew.defaultBody", "Bug fixes, performance improvements, and stability updates.");
                                         color: Theme.text_secondary;
                                         font-size: 13px;
                                         wrap: word-wrap;
@@ -1022,14 +1022,14 @@ export component LibraryHealthModal {
                                     spacing: 3px;
 
                                     Text {
-                                        text: "Library Health & Integrity";
+                                        text: I18n.t("modals.health.title", "Library Health & Integrity");
                                         color: Theme.text_primary;
                                         font-size: 18px;
                                         font-weight: 800;
                                     }
 
                                     Text {
-                                        text: "SHA-256 checksum verification, Vault frame checks & partial file detection across all online drives";
+                                        text: I18n.t("modals.health.subtitle", "SHA-256 checksum verification, Vault frame checks & partial file detection across all online drives");
                                         color: Theme.text_secondary;
                                         font-size: 12px;
                                         font-weight: 500;
@@ -1089,7 +1089,7 @@ export component LibraryHealthModal {
                                     spacing: 3px;
 
                                     Text {
-                                        text: "FILES VERIFIED";
+                                        text: I18n.t("modals.health.filesVerified", "FILES VERIFIED");
                                         color: Theme.text_muted;
                                         font-size: 10px;
                                         font-weight: 800;
@@ -1137,7 +1137,7 @@ export component LibraryHealthModal {
                                     spacing: 3px;
 
                                     Text {
-                                        text: "SHA-256 CHECKED";
+                                        text: I18n.t("modals.health.shaChecked", "SHA-256 CHECKED");
                                         color: Theme.text_muted;
                                         font-size: 10px;
                                         font-weight: 800;
@@ -1172,7 +1172,7 @@ export component LibraryHealthModal {
                                     spacing: 3px;
 
                                     Text {
-                                        text: "INTEGRITY STATUS";
+                                        text: I18n.t("modals.health.integrityStatus", "INTEGRITY STATUS");
                                         color: Theme.text_muted;
                                         font-size: 10px;
                                         font-weight: 800;
@@ -1181,10 +1181,10 @@ export component LibraryHealthModal {
 
                                     Text {
                                         text: root.is_scanning_health
-                                            ? "Scanning..."
+                                            ? I18n.t("views.downloads.scanning", "Scanning...")
                                             : (root.integrity_issues.length == 0
-                                            ? "100% Healthy"
-                                            : "\{root.integrity_issues.length} Issue(s)");
+                                            ? I18n.t("modals.health.healthy", "100% Healthy")
+                                            : "\{root.integrity_issues.length} \{I18n.t("modals.health.issuesSuffix", "Issue(s)")}");
                                         color: root.is_scanning_health
                                             ? Theme.accent
                                             : (root.integrity_issues.length == 0 ? #10b981 : #f87171);
@@ -1209,7 +1209,7 @@ export component LibraryHealthModal {
                                     alignment: space-between;
 
                                     Text {
-                                        text: "Verifying SHA-256 checksums & Vault containers...";
+                                        text: I18n.t("modals.health.verifying", "Verifying SHA-256 checksums & Vault containers...");
                                         color: Theme.text_primary;
                                         font-size: 12px;
                                         font-weight: 700;
@@ -1240,7 +1240,7 @@ export component LibraryHealthModal {
                                 }
 
                                 Text {
-                                    text: root.health_current_file != "" ? root.health_current_file : "Discovering files across online drives...";
+                                    text: root.health_current_file != "" ? root.health_current_file : I18n.t("modals.health.discovering", "Discovering files across online drives...");
                                     color: Theme.text_muted;
                                     font-size: 11px;
                                     overflow: elide;
@@ -1267,7 +1267,7 @@ export component LibraryHealthModal {
                                         alignment: space-between;
 
                                         Text {
-                                            text: "\{root.integrity_issues.length} file(s) failed integrity verification";
+                                            text: "\{root.integrity_issues.length} \{I18n.t("modals.health.failedCount", "file(s) failed integrity verification")}";
                                             color: #f87171;
                                             font-size: 12px;
                                             font-weight: 800;
@@ -1295,7 +1295,7 @@ export component LibraryHealthModal {
                                                     alignment: center;
 
                                                     Text {
-                                                        text: "Remove All Broken";
+                                                        text: I18n.t("modals.health.removeAllBroken", "Remove All Broken");
                                                         color: touch_clean_all.has-hover ? #ffffff : #fca5a5;
                                                         font-size: 11px;
                                                         font-weight: 700;
@@ -1348,8 +1348,8 @@ export component LibraryHealthModal {
 
                                     Text {
                                         text: root.health_has_scanned
-                                            ? "Your Offline Library Is 100% Healthy"
-                                            : "Ready to Scan Your Library";
+                                            ? I18n.t("modals.health.allHealthyTitle", "Your Offline Library Is 100% Healthy")
+                                            : I18n.t("modals.health.readyTitle", "Ready to Scan Your Library");
                                         color: Theme.text_primary;
                                         font-size: 16px;
                                         font-weight: 800;
@@ -1359,9 +1359,9 @@ export component LibraryHealthModal {
                                     Text {
                                         text: root.health_has_scanned
                                             ? (root.health_baseline_indexed > 0
-                                            ? "Verified \{root.health_scanned_files} file(s) (\{root.health_verified_bytes_text}). Indexed \{root.health_baseline_indexed} existing file(s) into .udeler-manifest.json for future bit-rot detection."
-                                            : "All \{root.health_scanned_files} file(s) (\{root.health_verified_bytes_text}) matched their SHA-256 manifest checksums with zero corruption.")
-                                            : "Click Run Scan to verify SHA-256 checksums, Vault encryption frames, and incomplete downloads across all drives.";
+                                            ? "\{I18n.t("modals.health.indexedPrefix", "Verified")} \{root.health_scanned_files} (\{root.health_verified_bytes_text}). \{I18n.t("modals.health.indexedSuffix", "Indexed into .udeler-manifest.json for future bit-rot detection:")} \{root.health_baseline_indexed}"
+                                            : "\{I18n.t("modals.health.verifiedPrefix", "Verified")} \{root.health_scanned_files} (\{root.health_verified_bytes_text}) — \{I18n.t("modals.health.zeroCorruption", "all SHA-256 manifest checksums matched with zero corruption.")}")
+                                            : I18n.t("modals.health.readyDesc", "Click Re-Scan Library to verify SHA-256 checksums, Vault encryption frames, and incomplete downloads across all drives.");
                                         color: Theme.text_secondary;
                                         font-size: 12px;
                                         horizontal-alignment: center;
@@ -1508,7 +1508,7 @@ export component LibraryHealthModal {
                                                                 }
 
                                                                 Text {
-                                                                    text: "Auto-Repair";
+                                                                    text: I18n.t("modals.health.autoRepair", "Auto-Repair");
                                                                     color: #ffffff;
                                                                     font-size: 11px;
                                                                     font-weight: 700;
@@ -1539,7 +1539,7 @@ export component LibraryHealthModal {
                                                                 alignment: center;
 
                                                                 Text {
-                                                                    text: "Remove";
+                                                                    text: I18n.t("words.remove", "Remove");
                                                                     color: touch_del_iss.has-hover ? #ffffff : #fca5a5;
                                                                     font-size: 11px;
                                                                     font-weight: 700;
@@ -1561,7 +1561,7 @@ export component LibraryHealthModal {
                             spacing: 12px;
 
                             Text {
-                                text: "Per-drive SHA-256 manifest (.udeler-manifest.json) — no duplicate blobs needed";
+                                text: I18n.t("modals.health.manifestNote", "Per-drive SHA-256 manifest (.udeler-manifest.json) — no duplicate blobs needed");
                                 color: Theme.text_muted;
                                 font-size: 11px;
                                 font-weight: 600;
@@ -1590,7 +1590,7 @@ export component LibraryHealthModal {
                                         alignment: center;
 
                                         Text {
-                                            text: "Close";
+                                            text: I18n.t("words.close", "Close");
                                             color: Theme.text_primary;
                                             font-size: 12px;
                                             font-weight: 700;
@@ -1634,7 +1634,7 @@ export component LibraryHealthModal {
                                         }
 
                                         Text {
-                                            text: root.is_scanning_health ? "Scanning..." : "Re-Scan Library";
+                                            text: root.is_scanning_health ? I18n.t("views.downloads.scanning", "Scanning...") : I18n.t("modals.health.rescan", "Re-Scan Library");
                                             color: root.is_scanning_health ? Theme.text_muted : #ffffff;
                                             font-size: 12px;
                                             font-weight: 800;
