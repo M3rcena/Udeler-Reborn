@@ -22,6 +22,10 @@ arboard = "3.4"
 chrono = "0.4"
 sha2 = "0.10"
 discord-rich-presence = "1.1"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [build-dependencies]
 slint-build = "1.9"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

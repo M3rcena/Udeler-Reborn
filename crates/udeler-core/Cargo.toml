@@ -8,7 +8,7 @@ description = "Core library for Udeler: Udemy API client, models, authentication
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-reqwest = { version = "0.12", features = ["json", "cookies", "stream", "gzip", "brotli"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "http2", "charset", "macos-system-configuration", "json", "cookies", "stream", "gzip", "brotli"] }
 tokio = { version = "1", features = ["sync", "time", "fs", "io-util", "rt-multi-thread", "macros"] }
 thiserror = "2.0"
 url = "2.5"

@@ -860,6 +860,44 @@ pub fn reveal_in_file_manager(path: &Path) {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
+        // Try freedesktop FileManager1 ShowItems over D-Bus so Nautilus, Dolphin, Nemo,
+        // Thunar, and PCManFM highlight the exact file on both Wayland and X11.
+        if path.is_file() {
+            if let Ok(canon) = std::fs::canonicalize(path) {
+                let encoded: String = canon
+                    .to_string_lossy()
+                    .bytes()
+                    .map(|b| match b {
+                        b'A'..=b'Z'
+                        | b'a'..=b'z'
+                        | b'0'..=b'9'
+                        | b'-'
+                        | b'_'
+                        | b'.'
+                        | b'~'
+                        | b'/' => (b as char).to_string(),
+                        _ => format!("%{:02X}", b),
+                    })
+                    .collect();
+                let file_uri = format!("file://{}", encoded);
+                let dbus_ok = std::process::Command::new("dbus-send")
+                    .args([
+                        "--session",
+                        "--dest=org.freedesktop.FileManager1",
+                        "--type=method_call",
+                        "/org/freedesktop/FileManager1",
+                        "org.freedesktop.FileManager1.ShowItems",
+                        &format!("array:string:{}", file_uri),
+                        "string:",
+                    ])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if dbus_ok {
+                    return;
+                }
+            }
+        }
         let target = if path.is_dir() {
             path
         } else {

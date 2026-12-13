@@ -113,6 +113,8 @@ impl AuthService {
                 "google-chrome-stable",
                 "chromium",
                 "chromium-browser",
+                "ungoogled-chromium",
+                "thorium-browser",
                 "brave-browser",
                 "brave",
                 "microsoft-edge-stable",
@@ -147,8 +149,15 @@ impl AuthService {
                 "/var/lib/snapd/snap/bin/chromium",
                 "/var/lib/flatpak/exports/bin/com.google.Chrome",
                 "/var/lib/flatpak/exports/bin/org.chromium.Chromium",
+                "/var/lib/flatpak/exports/bin/io.github.ungoogled_software.ungoogled_chromium",
                 "/var/lib/flatpak/exports/bin/com.brave.Browser",
                 "/var/lib/flatpak/exports/bin/com.microsoft.Edge",
+                "/var/lib/flatpak/exports/bin/com.vivaldi.Vivaldi",
+                "/var/lib/flatpak/exports/bin/com.opera.Opera",
+                "/run/current-system/sw/bin/google-chrome-stable",
+                "/run/current-system/sw/bin/chromium",
+                "/run/current-system/sw/bin/brave",
+                "/run/current-system/sw/bin/vivaldi",
             ];
             for path_str in system_paths {
                 let p = PathBuf::from(path_str);
@@ -161,8 +170,11 @@ impl AuthService {
                 let user_flatpaks = [
                     home.join(".local/share/flatpak/exports/bin/com.google.Chrome"),
                     home.join(".local/share/flatpak/exports/bin/org.chromium.Chromium"),
+                    home.join(".local/share/flatpak/exports/bin/io.github.ungoogled_software.ungoogled_chromium"),
                     home.join(".local/share/flatpak/exports/bin/com.brave.Browser"),
                     home.join(".local/share/flatpak/exports/bin/com.microsoft.Edge"),
+                    home.join(".local/share/flatpak/exports/bin/com.vivaldi.Vivaldi"),
+                    home.join(".local/share/flatpak/exports/bin/com.opera.Opera"),
                 ];
                 for fp in user_flatpaks {
                     if fp.is_file() {
@@ -254,6 +266,9 @@ impl AuthService {
                     home.join("Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
                     home.join("Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
                     home.join("Applications/Chromium.app/Contents/MacOS/Chromium"),
+                    home.join("Applications/Arc.app/Contents/MacOS/Arc"),
+                    home.join("Applications/Vivaldi.app/Contents/MacOS/Vivaldi"),
+                    home.join("Applications/Opera.app/Contents/MacOS/Opera"),
                 ];
                 for ua in user_apps {
                     if ua.is_file() {

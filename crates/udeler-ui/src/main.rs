@@ -1,7 +1,10 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 slint::include_modules!();
 
 mod discord;
 mod tools;
+mod tray;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::path::PathBuf;
@@ -852,8 +855,29 @@ fn parse_semver(s: &str) -> Vec<u32> {
         .collect()
 }
 
+fn resolve_self_update_target() -> Result<PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(appimage) = std::env::var_os("APPIMAGE") {
+            if !appimage.is_empty() {
+                return Ok(PathBuf::from(appimage));
+            }
+        }
+    }
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
 fn cleanup_old_binary() {
+    let mut targets = Vec::new();
+    if let Ok(target) = resolve_self_update_target() {
+        targets.push(target);
+    }
     if let Ok(exe) = std::env::current_exe() {
+        if !targets.contains(&exe) {
+            targets.push(exe);
+        }
+    }
+    for exe in targets {
         let old_path = exe.with_extension("old");
         if old_path.exists() {
             let _ = std::fs::remove_file(&old_path);
@@ -862,6 +886,20 @@ fn cleanup_old_binary() {
         if old_exe_path.exists() {
             let _ = std::fs::remove_file(&old_exe_path);
         }
+    }
+}
+
+fn asset_matches_current_arch(lower_name: &str) -> bool {
+    let is_arm64_name = lower_name.contains("aarch64") || lower_name.contains("arm64");
+    let is_x64_name = lower_name.contains("x86_64")
+        || lower_name.contains("amd64")
+        || lower_name.contains("x64")
+        || lower_name.contains("intel");
+
+    match std::env::consts::ARCH {
+        "aarch64" => is_arm64_name && !is_x64_name,
+        "x86_64" => !is_arm64_name,
+        _ => true,
     }
 }
 
@@ -879,17 +917,32 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
 
     #[cfg(target_os = "linux")]
     {
-        // Prefer AppImage or standalone linux binary for self-replacement
+        let running_appimage = std::env::var_os("APPIMAGE")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+
+        if running_appimage {
+            if let Some(found) = candidates.iter().find(|(n, _)| {
+                let l = n.to_lowercase();
+                l.ends_with(".appimage") && asset_matches_current_arch(&l)
+            }) {
+                return Some(found.clone());
+            }
+        }
+
+        // Prefer AppImage or standalone linux binary matching host architecture
         if let Some(found) = candidates.iter().find(|(n, _)| {
             let l = n.to_lowercase();
-            l.ends_with(".appimage")
-                || (l.contains("linux")
-                    && !l.ends_with(".deb")
-                    && !l.ends_with(".rpm")
-                    && !l.ends_with(".blockmap")
-                    && !l.ends_with(".yml")
-                    && !l.ends_with(".tar.gz")
-                    && !l.ends_with(".zip"))
+            asset_matches_current_arch(&l)
+                && (l.ends_with(".appimage")
+                    || (l.contains("linux")
+                        && !l.ends_with(".deb")
+                        && !l.ends_with(".rpm")
+                        && !l.ends_with(".blockmap")
+                        && !l.ends_with(".yml")
+                        && !l.ends_with(".sha256")
+                        && !l.ends_with(".tar.gz")
+                        && !l.ends_with(".zip")))
         }) {
             return Some(found.clone());
         }
@@ -899,7 +952,10 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
     {
         if let Some(found) = candidates.iter().find(|(n, _)| {
             let l = n.to_lowercase();
-            l.ends_with(".exe") && !l.contains("setup") && !l.contains("installer")
+            asset_matches_current_arch(&l)
+                && l.ends_with(".exe")
+                && !l.contains("setup")
+                && !l.contains("installer")
         }) {
             return Some(found.clone());
         }
@@ -909,11 +965,14 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
     {
         if let Some(found) = candidates.iter().find(|(n, _)| {
             let l = n.to_lowercase();
-            l.contains("macos")
+            asset_matches_current_arch(&l)
+                && (l.contains("macos") || l.contains("darwin"))
                 && !l.ends_with(".dmg")
+                && !l.ends_with(".pkg")
                 && !l.ends_with(".zip")
                 && !l.ends_with(".tar.gz")
                 && !l.ends_with(".blockmap")
+                && !l.ends_with(".sha256")
         }) {
             return Some(found.clone());
         }
@@ -982,32 +1041,61 @@ where
 {
     use tokio::io::AsyncWriteExt;
 
-    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let lower_url = url.to_lowercase();
+    for ext in [".dmg", ".deb", ".rpm", ".zip", ".tar.gz", ".msi", ".pkg"] {
+        if lower_url.ends_with(ext) {
+            return Err(format!(
+                "Package format ({}) requires manual install from release page",
+                ext
+            ));
+        }
+    }
+
+    let current_exe = resolve_self_update_target()?;
     let parent_dir = current_exe
         .parent()
         .ok_or_else(|| "Cannot resolve executable directory".to_string())?;
     let tmp_path = parent_dir.join(".udeler_update_tmp");
     let old_path = PathBuf::from(format!("{}.old", current_exe.display()));
 
+    // Verify target directory is writable before downloading (e.g. /usr/bin via deb/rpm is read-only)
+    let mut file = tokio::fs::File::create(&tmp_path).await.map_err(|e| {
+        format!(
+            "Install location is managed by OS/package manager ({}): {}",
+            parent_dir.display(),
+            e
+        )
+    })?;
+
     let client = reqwest::Client::builder()
         .user_agent("Udeler-Reborn")
         .connect_timeout(std::time::Duration::from_secs(15))
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            e.to_string()
+        })?;
 
-    let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let mut resp = client.get(url).send().await.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        e.to_string()
+    })?;
     if !resp.status().is_success() {
+        let _ = std::fs::remove_file(&tmp_path);
         return Err(format!("Download failed: HTTP {}", resp.status()));
     }
 
     let total_bytes = resp.content_length().unwrap_or(0);
     let mut downloaded: u64 = 0;
-    let mut file = tokio::fs::File::create(&tmp_path)
-        .await
-        .map_err(|e| e.to_string())?;
 
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
-        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        e.to_string()
+    })? {
+        file.write_all(&chunk).await.map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            e.to_string()
+        })?;
         downloaded += chunk.len() as u64;
 
         if total_bytes > 0 {
@@ -1026,7 +1114,10 @@ where
     }
 
     let _ = std::fs::remove_file(&old_path);
-    std::fs::rename(&current_exe, &old_path).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&current_exe, &old_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.to_string());
+    }
     if let Err(e) = std::fs::rename(&tmp_path, &current_exe) {
         let _ = std::fs::rename(&old_path, &current_exe);
         return Err(e.to_string());
@@ -1143,7 +1234,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             });
                             tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
-                            if let Ok(exe) = std::env::current_exe() {
+                            if let Ok(exe) = resolve_self_update_target() {
                                 let _ = std::process::Command::new(exe).spawn();
                             }
                             std::process::exit(0);
@@ -1289,18 +1380,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app_window
         .set_gc_reclaimable_text(format_bytes(init_gc.staging_bytes + init_gc.cache_bytes).into());
 
-    // Close-to-tray / keep-running-minimized handler when `close_to_tray` is enabled
+    // Native cross-platform system tray state & close-to-tray handler
+    let tray_state = tray::TrayState::new();
     {
         let weak_close = app_window.as_weak();
+        let tray_close = tray_state.clone();
         app_window.window().on_close_requested(move || {
+            if tray_close.is_quit_allowed() {
+                tray::TrayState::destroy_on_main_thread();
+                let _ = slint::quit_event_loop();
+                return slint::CloseRequestResponse::HideWindow;
+            }
             if let Some(ui) = weak_close.upgrade() {
-                if ui.get_setting_close_to_tray()
-                    && (ui.get_active_downloads_count() > 0 || ui.get_pending_downloads_count() > 0)
-                {
-                    ui.window().set_minimized(true);
-                    return slint::CloseRequestResponse::KeepWindowShown;
+                if ui.get_setting_close_to_tray() {
+                    if tray_close.is_available() {
+                        // Hide window while keeping Slint event loop & downloads alive in the tray
+                        return slint::CloseRequestResponse::HideWindow;
+                    }
+                    // Fallback on headless/minimal WMs with no tray host: keep active downloads minimized
+                    if ui.get_active_downloads_count() > 0 || ui.get_pending_downloads_count() > 0 {
+                        ui.window().set_minimized(true);
+                        return slint::CloseRequestResponse::KeepWindowShown;
+                    }
                 }
             }
+            tray::TrayState::destroy_on_main_thread();
+            let _ = slint::quit_event_loop();
             slint::CloseRequestResponse::HideWindow
         });
     }
@@ -1357,6 +1462,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ui) = weak_window.upgrade() {
                 let idx = preset_idx.max(0) as usize;
                 ui.set_theme_preset(preset_idx);
+                tray::TrayState::update_theme_on_main_thread(idx);
                 tokio::spawn(async move {
                     let mut s = state.lock().await;
                     s.settings.theme_preset = idx;
@@ -3304,7 +3410,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             });
                             tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
-                            if let Ok(exe) = std::env::current_exe() {
+                            if let Ok(exe) = resolve_self_update_target() {
                                 let _ = std::process::Command::new(exe).spawn();
                             }
                             std::process::exit(0);
@@ -4179,7 +4285,54 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    app_window.run()?;
+    // Initialize native system tray on the main UI thread right after the event loop starts
+    // (required for macOS AppKit NSStatusBar & Windows Win32, uses pure-Rust KSNI D-Bus on Linux)
+    {
+        let tray_init = tray_state.clone();
+        let initial_preset = settings.theme_preset;
+        let weak_tray = app_window.as_weak();
+        let state_tray = state.clone();
+        let discord_tray = discord_rpc.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+            let tray_for_actions = tray_init.clone();
+            tray_init.init_on_main_thread(initial_preset, move |action| match action {
+                tray::TrayAction::ShowWindow => {
+                    let w = weak_tray.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = w.upgrade() {
+                            let _ = ui.show();
+                            ui.window().set_minimized(false);
+                        }
+                    });
+                }
+                tray::TrayAction::TogglePause => {
+                    let s = state_tray.clone();
+                    tokio::spawn(async move {
+                        let qm_opt = s.lock().await.queue_manager.clone();
+                        if let Some(qm) = qm_opt {
+                            if qm.is_paused().await {
+                                qm.resume_all().await;
+                            } else {
+                                qm.pause_all().await;
+                            }
+                        }
+                    });
+                }
+                tray::TrayAction::QuitApp => {
+                    tray_for_actions.mark_allow_quit();
+                    discord_tray.shutdown();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        tray::TrayState::destroy_on_main_thread();
+                        let _ = slint::quit_event_loop();
+                    });
+                }
+            });
+        });
+    }
+
+    app_window.show()?;
+    slint::run_event_loop_until_quit()?;
+    tray::TrayState::destroy_on_main_thread();
     discord_rpc.shutdown();
     Ok(())
 }
@@ -4350,6 +4503,12 @@ fn spawn_queue_listener(
 
             let weak = weak_window.clone();
             let _ = slint::invoke_from_event_loop(move || {
+                tray::TrayState::update_status_on_main_thread(
+                    active_count,
+                    pending_count,
+                    &total_speed_text,
+                    is_paused,
+                );
                 if let Some(ui) = weak.upgrade() {
                     ui.set_active_downloads_count(active_count);
                     ui.set_pending_downloads_count(pending_count);
