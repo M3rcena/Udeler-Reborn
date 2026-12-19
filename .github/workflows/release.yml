@@ -10,8 +10,39 @@ permissions:
   contents: read
 
 jobs:
+  prepare-signing:
+    name: Validate & Derive Release Signing Public Key
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      pubkey_hex: ${{ steps.derive.outputs.pubkey_hex }}
+    steps:
+      - name: Derive Ed25519 Public Key from Signing Secret
+        id: derive
+        shell: bash
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_SIGNING_PRIVATE_KEY_PEM:-}" ]]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY_PEM secret is required for official release builds."
+            exit 1
+          fi
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "${KEY_FILE}"' EXIT
+          chmod 600 "${KEY_FILE}"
+          printf '%s\n' "${RELEASE_SIGNING_PRIVATE_KEY_PEM}" > "${KEY_FILE}"
+          PUB_HEX="$(openssl pkey -in "${KEY_FILE}" -pubout -outform DER | tail -c 32 | xxd -p -c 64)"
+          if [[ ${#PUB_HEX} -ne 64 ]]; then
+            echo "::error::Derived Ed25519 public key was not 64 hex chars."
+            exit 1
+          fi
+          echo "pubkey_hex=${PUB_HEX}" >> "${GITHUB_OUTPUT}"
+
   build-windows:
     name: Build Windows (x86_64)
+    needs: [prepare-signing]
     runs-on: windows-latest
     permissions:
       contents: read
@@ -26,6 +57,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build Release Binary (Locked)
+        env:
+          UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
         run: cargo build --release --locked --package udeler-ui
 
       - name: Package Windows Artifacts
@@ -47,6 +80,7 @@ jobs:
 
   build-macos:
     name: Build macOS (${{ matrix.arch }})
+    needs: [prepare-signing]
     runs-on: macos-14
     permissions:
       contents: read
@@ -71,6 +105,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build Release Binary (Locked)
+        env:
+          UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
         run: cargo build --release --locked --package udeler-ui --target ${{ matrix.target }}
 
       - name: Package macOS App Bundle & DMG
@@ -141,6 +177,7 @@ jobs:
 
   build-linux:
     name: Build Linux (x86_64 — AppImage, DEB, RPM, Tarball)
+    needs: [prepare-signing]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -167,6 +204,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build Release Binary (Locked)
+        env:
+          UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
         run: cargo build --release --locked --package udeler-ui
 
       - name: Package Portable Tarball, DEB, RPM, and AppImage
@@ -315,19 +354,19 @@ jobs:
           RELEASE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_PEM }}
         run: |
           set -euo pipefail
+          if [[ -z "${RELEASE_SIGNING_PRIVATE_KEY_PEM:-}" ]]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY_PEM secret is missing; refusing to publish unsigned release."
+            exit 1
+          fi
           cd release-assets
           sha256sum * > SHA256SUMS.txt
-          if [[ -n "${RELEASE_SIGNING_PRIVATE_KEY_PEM:-}" ]]; then
-            KEY_FILE="$(mktemp)"
-            trap 'rm -f "${KEY_FILE}"' EXIT
-            chmod 600 "${KEY_FILE}"
-            printf '%s\n' "${RELEASE_SIGNING_PRIVATE_KEY_PEM}" > "${KEY_FILE}"
-            openssl pkeyutl -sign -inkey "${KEY_FILE}" -rawin -in SHA256SUMS.txt \
-              | base64 -w 0 > SHA256SUMS.txt.sig
-            echo "Signed SHA256SUMS.txt with Ed25519 release signing key."
-          else
-            echo "::warning::RELEASE_SIGNING_PRIVATE_KEY_PEM secret not set; publishing SHA256SUMS.txt without Ed25519 signature."
-          fi
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "${KEY_FILE}"' EXIT
+          chmod 600 "${KEY_FILE}"
+          printf '%s\n' "${RELEASE_SIGNING_PRIVATE_KEY_PEM}" > "${KEY_FILE}"
+          openssl pkeyutl -sign -inkey "${KEY_FILE}" -rawin -in SHA256SUMS.txt \
+            | base64 -w 0 > SHA256SUMS.txt.sig
+          echo "Signed SHA256SUMS.txt with Ed25519 release signing key."
 
       - name: Create Draft GitHub Release (Native gh CLI)
         env:

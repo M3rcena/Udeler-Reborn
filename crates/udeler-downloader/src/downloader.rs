@@ -92,16 +92,17 @@ async fn commit_part_file(
     plain_dest: &Path,
     vault_dest: &Path,
     vault_mode: bool,
-) -> Result<(), DownloadError> {
+) -> Result<PathBuf, DownloadError> {
     if vault_mode {
         encrypt_file_to_vault(part_path, vault_dest).await?;
+        Ok(vault_dest.to_path_buf())
     } else {
         if fs::rename(part_path, plain_dest).await.is_err() {
             fs::copy(part_path, plain_dest).await?;
             let _ = fs::remove_file(part_path).await;
         }
+        Ok(plain_dest.to_path_buf())
     }
-    Ok(())
 }
 
 /// Validates that an untrusted download URL (from API responses, HLS playlists, or redirects)
@@ -617,7 +618,9 @@ pub async fn encrypt_file_to_vault(
         let tmp_enc_path = PathBuf::from(format!("{}.tmp", enc_owned.display()));
         let vault = Vault::shared();
         let file_salt = Vault::random_file_salt_32();
-        let file_key = vault.derive_file_key(&file_salt);
+        let file_key = vault
+            .derive_file_key_for_write(&file_salt)
+            .map_err(DownloadError::Vault)?;
 
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -2063,16 +2066,31 @@ impl Downloader {
                                         let flushed = ok && out.flush().await.is_ok();
                                         drop(out);
                                         if flushed {
-                                            if commit_part_file(
+                                            match commit_part_file(
                                                 &part_path,
                                                 &sub_path,
                                                 &enc_sub_path,
                                                 req.vault_mode,
                                             )
                                             .await
-                                            .is_err()
                                             {
-                                                let _ = fs::remove_file(&part_path).await;
+                                                Ok(final_path) => {
+                                                    let root_m = req.download_path.clone();
+                                                    let cid_m = req.course_id;
+                                                    let lid_m = req.lecture_id;
+                                                    let _ = tokio::task::spawn_blocking(move || {
+                                                        let _ = udeler_core::manifest::record_downloaded_file(
+                                                            &root_m,
+                                                            &final_path,
+                                                            Some(cid_m),
+                                                            Some(lid_m),
+                                                        );
+                                                    })
+                                                    .await;
+                                                }
+                                                Err(_) => {
+                                                    let _ = fs::remove_file(&part_path).await;
+                                                }
                                             }
                                         } else {
                                             let _ = fs::remove_file(&part_path).await;
@@ -2144,16 +2162,37 @@ impl Downloader {
                                                 }
                                                 let _ = f.flush().await;
                                                 drop(f);
-                                                if !ok
-                                                    || commit_part_file(
+                                                if ok {
+                                                    match commit_part_file(
                                                         &part_path,
                                                         &supp_path,
                                                         &enc_supp_path,
                                                         req.vault_mode,
                                                     )
                                                     .await
-                                                    .is_err()
-                                                {
+                                                    {
+                                                        Ok(final_path) => {
+                                                            let root_m = req.download_path.clone();
+                                                            let cid_m = req.course_id;
+                                                            let lid_m = req.lecture_id;
+                                                            let _ = tokio::task::spawn_blocking(
+                                                                move || {
+                                                                    let _ = udeler_core::manifest::record_downloaded_file(
+                                                                        &root_m,
+                                                                        &final_path,
+                                                                        Some(cid_m),
+                                                                        Some(lid_m),
+                                                                    );
+                                                                },
+                                                            )
+                                                            .await;
+                                                        }
+                                                        Err(_) => {
+                                                            let _ =
+                                                                fs::remove_file(&part_path).await;
+                                                        }
+                                                    }
+                                                } else {
                                                     let _ = fs::remove_file(&part_path).await;
                                                 }
                                             }

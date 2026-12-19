@@ -20,6 +20,7 @@ open = "5.4.5"
 serde_json = "1.0"
 arboard = "3.7"
 chrono = "0.4"
+semver = "1.0"
 sha2 = "0.11"
 discord-rich-presence = "1.1"
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }

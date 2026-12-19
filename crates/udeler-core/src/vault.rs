@@ -5,7 +5,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use zeroize::Zeroize;
 
 const LEGACY_SALT: &[u8] = b"Udeler-Reborn-v4-PureRust-Vault-Salt";
@@ -57,12 +58,57 @@ pub fn verify_ed25519_signature(
         .map_err(|_| "Ed25519 signature verification failed".to_string())
 }
 
-/// Process-wide cached master key: `(raw_key, is_keychain_backed)`.
-static MASTER_KEY_CACHE: OnceLock<([u8; 32], bool)> = OnceLock::new();
+/// Describes how the active Vault master key was obtained.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VaultKeyStatus {
+    /// 256-bit CSPRNG master key stored safely in the OS Keychain / Credential Manager / Secret Service.
+    KeychainBacked,
+    /// No OS keychain backend is installed/running (e.g. headless Linux server or container).
+    HeadlessFallback(String),
+    /// Keychain is locked, access was denied, or the stored key is corrupted.
+    /// Existing legacy data can still be read, but new writes are refused.
+    KeychainError(String),
+}
+
+#[cfg(not(test))]
+enum KeychainInitError {
+    NoBackend(String),
+    TransientOrCorrupt(String),
+}
+
+#[derive(Clone)]
+struct CachedMasterKey {
+    raw_key: [u8; 32],
+    status: VaultKeyStatus,
+}
+
+/// Process-wide cached master key; only `KeychainBacked` and `HeadlessFallback` are cached
+/// permanently so transient errors (e.g. locked keychain) can recover once unlocked.
+static MASTER_KEY_CACHE: Mutex<Option<CachedMasterKey>> = Mutex::new(None);
 /// Process-wide cached legacy machine key so `/etc/machine-id` is read at most once.
 static LEGACY_KEY_CACHE: OnceLock<[u8; 32]> = OnceLock::new();
 /// Process-wide shared Vault instance so Range requests and streaming never re-derive keys.
 static SHARED_VAULT: OnceLock<Vault> = OnceLock::new();
+/// Explicit opt-in gate for encrypting new data under the weak legacy fallback key in headless
+/// environments without an OS keychain. Defaults to `false` (fail closed).
+static ALLOW_LEGACY_KEY_WRITES: AtomicBool = AtomicBool::new(false);
+
+/// Parses and validates a base64-encoded 32-byte master key from the OS keychain.
+/// Returns `Err` on bad encoding or wrong byte length so callers NEVER overwrite an existing key.
+fn parse_keychain_master_key_b64(encoded: &str) -> Result<[u8; 32], String> {
+    let bytes = BASE64
+        .decode(encoded.trim())
+        .map_err(|e| format!("invalid base64 encoding: {}", e))?;
+    if bytes.len() != 32 {
+        return Err(format!(
+            "unexpected key length: {} bytes (expected 32)",
+            bytes.len()
+        ));
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&bytes);
+    Ok(out)
+}
 
 /// Builds the 9-byte AES-256-GCM AAD binding each Vault V3 chunk to its exact stream position
 /// and end-of-stream flag: `chunk_index (u64 LE) || is_final (u8)`.
@@ -163,6 +209,7 @@ pub struct Vault {
     legacy_raw_key: Option<[u8; 32]>,
     key: LessSafeKey,
     legacy_key: Option<LessSafeKey>,
+    status: VaultKeyStatus,
 }
 
 impl Vault {
@@ -172,12 +219,18 @@ impl Vault {
         SHARED_VAULT.get_or_init(Self::new)
     }
 
-    /// Creates a Vault backed by the OS-keychain master key (with graceful fallback when no OS
-    /// keychain daemon is available, such as in headless CI containers).
+    /// Creates a Vault backed by the OS-keychain master key.
+    /// If the OS keychain is locked, denied, or corrupt, new encryption writes are refused rather
+    /// than silently downgrading to the weak legacy key.
     pub fn new() -> Self {
-        let (raw_key, keychain_backed) = Self::load_or_init_master_key();
+        let cached = Self::load_or_init_master_key();
+        Self::from_key_and_status(cached.raw_key, cached.status)
+    }
+
+    fn from_key_and_status(raw_key: [u8; 32], status: VaultKeyStatus) -> Self {
         let unbound =
             UnboundKey::new(&AES_256_GCM, &raw_key).expect("32 bytes is valid AES-256 key");
+        let keychain_backed = status == VaultKeyStatus::KeychainBacked;
         let (legacy_raw_key, legacy_key) = if keychain_backed {
             let lraw = Self::derive_legacy_machine_key();
             let lunbound =
@@ -191,12 +244,59 @@ impl Vault {
             legacy_raw_key,
             key: LessSafeKey::new(unbound),
             legacy_key,
+            status,
         }
     }
 
     /// Returns `true` when the active master key is stored in the OS Keychain / Credential Manager.
     pub fn is_keychain_backed() -> bool {
-        Self::load_or_init_master_key().1
+        Self::load_or_init_master_key().status == VaultKeyStatus::KeychainBacked
+    }
+
+    /// Returns the current keychain status for diagnostics and UI warnings.
+    pub fn key_status(&self) -> &VaultKeyStatus {
+        &self.status
+    }
+
+    /// Returns a user-visible warning message whenever the OS keychain is not active.
+    pub fn warning_message() -> Option<String> {
+        match Self::load_or_init_master_key().status {
+            VaultKeyStatus::KeychainBacked => None,
+            VaultKeyStatus::HeadlessFallback(reason) => Some(format!(
+                "OS keychain backend unavailable ({}). New vault writes are disabled until a keychain is available.",
+                reason
+            )),
+            VaultKeyStatus::KeychainError(reason) => Some(format!(
+                "OS keychain error ({}). Unlock or repair your keychain before saving tokens or vault files.",
+                reason
+            )),
+        }
+    }
+
+    /// Explicitly opts in/out of writing new vault data under the legacy fallback key in headless
+    /// environments with no OS keychain backend. Never bypasses `KeychainError` (locked/corrupt).
+    pub fn set_allow_legacy_key_writes(allow: bool) {
+        ALLOW_LEGACY_KEY_WRITES.store(allow, Ordering::Relaxed);
+    }
+
+    pub fn require_secure_write_key(&self) -> Result<(), String> {
+        match &self.status {
+            VaultKeyStatus::KeychainBacked => Ok(()),
+            VaultKeyStatus::HeadlessFallback(reason) => {
+                if ALLOW_LEGACY_KEY_WRITES.load(Ordering::Relaxed) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "OS keychain backend is unavailable ({}). Refusing to encrypt new data with the weak legacy fallback key.",
+                        reason
+                    ))
+                }
+            }
+            VaultKeyStatus::KeychainError(reason) => Err(format!(
+                "OS keychain error ({}). Refusing to encrypt new data until the keychain is unlocked or repaired.",
+                reason
+            )),
+        }
     }
 
     /// Fills a fixed-size array with cryptographically secure random bytes from the OS CSPRNG.
@@ -208,55 +308,114 @@ impl Vault {
         buf
     }
 
-    fn load_or_init_master_key() -> ([u8; 32], bool) {
-        *MASTER_KEY_CACHE.get_or_init(|| {
-            // Avoid polluting the real developer/CI keychain during `cargo test`
-            #[cfg(test)]
-            {
-                (Self::random_bytes::<32>(), true)
-            }
-            #[cfg(not(test))]
-            {
-                match Self::load_or_create_keychain_master_key() {
-                    Ok(key) => (key, true),
-                    Err(e) => {
-                        tracing::warn!(
-                            error = %e,
-                            "OS keychain unavailable; falling back to machine-derived vault key"
-                        );
-                        (Self::derive_legacy_machine_key(), false)
+    fn load_or_init_master_key() -> CachedMasterKey {
+        let mut guard = MASTER_KEY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref cached) = *guard {
+            return cached.clone();
+        }
+
+        // Avoid polluting the real developer/CI keychain during `cargo test`
+        #[cfg(test)]
+        {
+            let c = CachedMasterKey {
+                raw_key: Self::random_bytes::<32>(),
+                status: VaultKeyStatus::KeychainBacked,
+            };
+            *guard = Some(c.clone());
+            c
+        }
+
+        #[cfg(not(test))]
+        {
+            match Self::load_or_create_keychain_master_key() {
+                Ok(key) => {
+                    let c = CachedMasterKey {
+                        raw_key: key,
+                        status: VaultKeyStatus::KeychainBacked,
+                    };
+                    *guard = Some(c.clone());
+                    c
+                }
+                Err(KeychainInitError::NoBackend(reason)) => {
+                    tracing::warn!(
+                        error = %reason,
+                        "No OS keychain backend detected; read-only legacy fallback active (new writes blocked by default)"
+                    );
+                    let c = CachedMasterKey {
+                        raw_key: Self::derive_legacy_machine_key(),
+                        status: VaultKeyStatus::HeadlessFallback(reason),
+                    };
+                    *guard = Some(c.clone());
+                    c
+                }
+                Err(KeychainInitError::TransientOrCorrupt(reason)) => {
+                    // Do NOT cache transient/locked errors permanently so unlocking the keychain
+                    // allows subsequent attempts to recover without restarting.
+                    tracing::error!(
+                        error = %reason,
+                        "OS keychain access failed; refusing to downgrade writes to legacy key"
+                    );
+                    CachedMasterKey {
+                        raw_key: Self::derive_legacy_machine_key(),
+                        status: VaultKeyStatus::KeychainError(reason),
                     }
                 }
             }
-        })
+        }
     }
 
     #[cfg(not(test))]
-    fn load_or_create_keychain_master_key() -> Result<[u8; 32], String> {
+    fn load_or_create_keychain_master_key() -> Result<[u8; 32], KeychainInitError> {
         let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-            .map_err(|e| format!("keyring init error: {}", e))?;
+            .map_err(|e| KeychainInitError::NoBackend(format!("keyring init error: {}", e)))?;
 
         match entry.get_password() {
-            Ok(encoded) => {
-                let bytes = BASE64
-                    .decode(encoded.trim())
-                    .map_err(|e| format!("invalid keychain master key encoding: {}", e))?;
-                if bytes.len() == 32 {
-                    let mut out = [0u8; 32];
-                    out.copy_from_slice(&bytes);
-                    return Ok(out);
+            Ok(encoded) => match parse_keychain_master_key_b64(&encoded) {
+                Ok(key) => return Ok(key),
+                Err(reason) => {
+                    // NEVER overwrite a malformed/wrong-length keychain value — back it up under a
+                    // separate timestamped account and report the error so encrypted data isn't lost.
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    let backup_acct = format!("{}-corrupt-{}", KEYRING_ACCOUNT, ts);
+                    if let Ok(backup_entry) = keyring::Entry::new(KEYRING_SERVICE, &backup_acct) {
+                        let _ = backup_entry.set_password(&encoded);
+                    }
+                    tracing::error!(
+                        backup_account = %backup_acct,
+                        reason = %reason,
+                        "Stored keychain vault master key is malformed; preserved existing value and refused to regenerate"
+                    );
+                    return Err(KeychainInitError::TransientOrCorrupt(format!(
+                        "corrupt keychain master key ({}); backed up to {}",
+                        reason, backup_acct
+                    )));
                 }
-                tracing::warn!("Keychain vault key had unexpected length; regenerating");
-            }
+            },
             Err(keyring::Error::NoEntry) => {}
-            Err(e) => return Err(format!("keyring read error: {}", e)),
+            Err(keyring::Error::NoStorageAccess(e)) => {
+                return Err(KeychainInitError::NoBackend(e.to_string()));
+            }
+            Err(e) => {
+                return Err(KeychainInitError::TransientOrCorrupt(format!(
+                    "keyring read error: {}",
+                    e
+                )));
+            }
         }
 
         let new_key = Self::random_bytes::<32>();
         let encoded = BASE64.encode(new_key);
-        entry
-            .set_password(&encoded)
-            .map_err(|e| format!("keyring write error: {}", e))?;
+        entry.set_password(&encoded).map_err(|e| match e {
+            keyring::Error::NoStorageAccess(inner) => {
+                KeychainInitError::NoBackend(inner.to_string())
+            }
+            other => {
+                KeychainInitError::TransientOrCorrupt(format!("keyring write error: {}", other))
+            }
+        })?;
         Ok(new_key)
     }
 
@@ -301,7 +460,8 @@ impl Vault {
         LessSafeKey::new(unbound)
     }
 
-    /// Derives a unique per-file AES-256-GCM key using HKDF-SHA256(master_key, 32-byte salt).
+    /// Derives a unique per-file AES-256-GCM key using HKDF-SHA256(master_key, 32-byte salt)
+    /// for reading/decrypting existing `.udeler` V3 files.
     pub fn derive_file_key(&self, file_salt: &[u8; 32]) -> FileVaultKey {
         let primary = Self::hkdf_derive_key(&self.raw_key, file_salt);
         let legacy = self
@@ -311,9 +471,17 @@ impl Vault {
         FileVaultKey { primary, legacy }
     }
 
+    /// Derives a per-file key for encrypting NEW `.udeler` V3 files, refusing to write under the
+    /// legacy fallback key unless the OS keychain is active or the user explicitly opted in.
+    pub fn derive_file_key_for_write(&self, file_salt: &[u8; 32]) -> Result<FileVaultKey, String> {
+        self.require_secure_write_key()?;
+        Ok(self.derive_file_key(file_salt))
+    }
+
     /// Encrypts plaintext string using a 96-bit CSPRNG nonce (`ring::rand::SystemRandom`),
     /// returning base64 encoded payload (`nonce || ciphertext || tag`).
     pub fn encrypt(&self, plaintext: &str) -> Result<String, String> {
+        self.require_secure_write_key()?;
         let nonce_bytes = Self::random_bytes::<12>();
 
         let mut in_out = Vec::with_capacity(plaintext.len() + AES_256_GCM.tag_len());
@@ -617,5 +785,36 @@ mod tests {
         assert!(verify_ed25519_signature(&pub_hex, &msg, &sig_b64).is_ok());
         // Tampered payload MUST fail verification
         assert!(verify_ed25519_signature(&pub_hex, b"tampered", &sig_b64).is_err());
+    }
+
+    #[test]
+    fn test_corrupt_keychain_value_rejected_and_legacy_writes_blocked_by_default() {
+        // Malformed / wrong-length keychain values must be rejected (never silently regenerated)
+        assert!(parse_keychain_master_key_b64("not!!base64").is_err());
+        assert!(parse_keychain_master_key_b64(&BASE64.encode([1u8; 16])).is_err());
+        assert!(parse_keychain_master_key_b64(&BASE64.encode([2u8; 32])).is_ok());
+
+        // Vault in KeychainError or HeadlessFallback MUST refuse writes by default
+        Vault::set_allow_legacy_key_writes(false);
+        let err_vault = Vault::from_key_and_status(
+            Vault::derive_legacy_machine_key(),
+            VaultKeyStatus::KeychainError("locked".into()),
+        );
+        assert!(err_vault.encrypt("token").is_err());
+        assert!(err_vault
+            .derive_file_key_for_write(&Vault::random_file_salt_32())
+            .is_err());
+
+        let headless_vault = Vault::from_key_and_status(
+            Vault::derive_legacy_machine_key(),
+            VaultKeyStatus::HeadlessFallback("no secret service".into()),
+        );
+        assert!(headless_vault.encrypt("token").is_err());
+
+        // Opting in allows HeadlessFallback writes, but STILL refuses KeychainError writes
+        Vault::set_allow_legacy_key_writes(true);
+        assert!(headless_vault.encrypt("token").is_ok());
+        assert!(err_vault.encrypt("token").is_err());
+        Vault::set_allow_legacy_key_writes(false);
     }
 }

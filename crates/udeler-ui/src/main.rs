@@ -1257,12 +1257,28 @@ fn recompute_curriculum_saved_state(ui: &MainWindow) {
 
 const MAX_SELF_UPDATE_BYTES: u64 = 250 * 1024 * 1024; // 250 MB hard cap
 const MAX_CHECKSUMS_FILE_BYTES: usize = 256 * 1024; // 256 KB cap on SHA256SUMS.txt
-/// Optional embedded raw 32-byte (64-hex-char) Ed25519 release signing public key.
-/// Once you generate a signing keypair (`openssl genpkey -algorithm ED25519`), store the PEM
-/// private key in GitHub Secret `RELEASE_SIGNING_PRIVATE_KEY_PEM` and paste the 64-char hex raw
-/// public key here to require cryptographic Ed25519 verification of `SHA256SUMS.txt.sig` on every
-/// self-update.
+/// Embedded raw 32-byte (64-hex-char) Ed25519 release signing public key.
+/// You can either paste the 64-char hex public key directly here OR pass it at build time via
+/// `UDELER_RELEASE_PUBKEY_HEX` (which `.github/workflows/release.yml` derives automatically from
+/// `RELEASE_SIGNING_PRIVATE_KEY_PEM`). Self-updates FAIL CLOSED whenever no key is embedded.
 const RELEASE_ED25519_PUBKEY_HEX: Option<&str> = None;
+
+fn resolve_release_ed25519_pubkey() -> Option<&'static str> {
+    RELEASE_ED25519_PUBKEY_HEX
+        .or(option_env!("UDELER_RELEASE_PUBKEY_HEX"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// RAII guard that ensures decrypted external playback staging files under
+/// `~/.cache/udeler/playback` are purged on every exit path (normal exit, early return, or unwind).
+struct PlaybackCacheGuard;
+
+impl Drop for PlaybackCacheGuard {
+    fn drop(&mut self) {
+        tools::cleanup_playback_cache();
+    }
+}
 
 #[derive(Clone, Debug)]
 struct GithubReleaseInfo {
@@ -1340,7 +1356,6 @@ fn is_safe_openable_file_extension(path: &std::path::Path) -> bool {
             | "gif"
             | "webp"
             | "bmp"
-            | "svg"
             | "docx"
             | "xlsx"
             | "pptx"
@@ -1514,11 +1529,29 @@ fn delete_udeler_files_in_root(root: &std::path::Path) {
     }
 }
 
-fn parse_semver(s: &str) -> Vec<u32> {
-    s.trim_start_matches('v')
-        .split(['.', '-'])
-        .filter_map(|p| p.parse::<u32>().ok())
-        .collect()
+fn parse_semver_version(raw: &str) -> Option<semver::Version> {
+    let trimmed = raw
+        .trim()
+        .strip_prefix('v')
+        .or_else(|| raw.trim().strip_prefix('V'))
+        .unwrap_or(raw.trim());
+    semver::Version::parse(trimmed).ok()
+}
+
+/// Returns `true` strictly when `candidate` is a valid SemVer version newer than `current`.
+/// Stable installations (`current.pre.is_empty()`) never treat pre-release tags (e.g.
+/// `4.1.0-rc.1`, `4.1.0-beta`) as eligible automatic upgrades.
+fn is_newer_release_version(current: &str, candidate: &str) -> bool {
+    let (Some(cur), Some(cand)) = (
+        parse_semver_version(current),
+        parse_semver_version(candidate),
+    ) else {
+        return false;
+    };
+    if cur.pre.is_empty() && !cand.pre.is_empty() {
+        return false;
+    }
+    cand > cur
 }
 
 fn resolve_self_update_target() -> Result<PathBuf, String> {
@@ -1743,15 +1776,18 @@ where
     use sha2::{Digest, Sha256};
     use tokio::io::AsyncWriteExt;
 
-    let current_v = parse_semver(env!("CARGO_PKG_VERSION"));
-    let target_v = parse_semver(&rel.tag_name);
-    if target_v.is_empty() || target_v <= current_v {
+    if !is_newer_release_version(env!("CARGO_PKG_VERSION"), &rel.tag_name) {
         return Err(format!(
-            "Refusing update to non-newer version '{}' (current: v{})",
+            "Refusing update to non-newer or pre-release version '{}' (current: v{})",
             rel.tag_name,
             env!("CARGO_PKG_VERSION")
         ));
     }
+
+    // Fail closed: never apply a self-update without an embedded Ed25519 release signing key
+    let pubkey_hex = resolve_release_ed25519_pubkey().ok_or_else(|| {
+        "Self-update disabled: this binary has no embedded Ed25519 release signing key. Please download updates manually from GitHub Releases.".to_string()
+    })?;
 
     let (asset_name, url) = match (&rel.download_asset_name, &rel.download_asset_url) {
         (Some(n), Some(u)) => (n.as_str(), u.as_str()),
@@ -1811,33 +1847,31 @@ where
         sums_bytes.extend_from_slice(&chunk);
     }
 
-    // If an Ed25519 release public key is embedded, cryptographically verify SHA256SUMS.txt.sig
-    if let Some(pubkey_hex) = RELEASE_ED25519_PUBKEY_HEX {
-        let sig_url = rel.checksums_sig_url.as_deref().ok_or_else(|| {
-            "Release is missing SHA256SUMS.txt.sig — refusing unsigned update".to_string()
-        })?;
-        validate_github_release_asset_url(sig_url)?;
-        let mut sig_resp = client
-            .get(sig_url)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to fetch SHA256SUMS.txt.sig: {}", e))?;
-        if !sig_resp.status().is_success() {
-            return Err(format!(
-                "Failed to fetch SHA256SUMS.txt.sig: HTTP {}",
-                sig_resp.status()
-            ));
-        }
-        let mut sig_bytes = Vec::new();
-        while let Some(chunk) = sig_resp.chunk().await.map_err(|e| e.to_string())? {
-            if sig_bytes.len().saturating_add(chunk.len()) > 4096 {
-                return Err("SHA256SUMS.txt.sig exceeded 4 KB safety limit".into());
-            }
-            sig_bytes.extend_from_slice(&chunk);
-        }
-        let sig_b64 = String::from_utf8_lossy(&sig_bytes);
-        udeler_core::vault::verify_ed25519_signature(pubkey_hex, &sums_bytes, &sig_b64)?;
+    // Cryptographically verify SHA256SUMS.txt.sig against the embedded Ed25519 public key
+    let sig_url = rel.checksums_sig_url.as_deref().ok_or_else(|| {
+        "Release is missing SHA256SUMS.txt.sig — refusing unsigned update".to_string()
+    })?;
+    validate_github_release_asset_url(sig_url)?;
+    let mut sig_resp = client
+        .get(sig_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt.sig: {}", e))?;
+    if !sig_resp.status().is_success() {
+        return Err(format!(
+            "Failed to fetch SHA256SUMS.txt.sig: HTTP {}",
+            sig_resp.status()
+        ));
     }
+    let mut sig_bytes = Vec::new();
+    while let Some(chunk) = sig_resp.chunk().await.map_err(|e| e.to_string())? {
+        if sig_bytes.len().saturating_add(chunk.len()) > 4096 {
+            return Err("SHA256SUMS.txt.sig exceeded 4 KB safety limit".into());
+        }
+        sig_bytes.extend_from_slice(&chunk);
+    }
+    let sig_b64 = String::from_utf8_lossy(&sig_bytes);
+    udeler_core::vault::verify_ed25519_signature(pubkey_hex, &sums_bytes, &sig_b64)?;
 
     let sums_text = String::from_utf8_lossy(&sums_bytes);
     let expected_sha256 = parse_sha256sum_for_asset(&sums_text, asset_name).ok_or_else(|| {
@@ -1958,8 +1992,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Starting Udeler Reborn v4 (Pure Rust)...");
     cleanup_old_binary();
     tools::cleanup_playback_cache();
+    let _playback_cache_guard = PlaybackCacheGuard;
 
     let vault = Arc::new(Vault::new());
+    if let Some(vault_warn) = Vault::warning_message() {
+        tracing::warn!("{}", vault_warn);
+    }
     let mut settings = AppSettings::load();
 
     if settings.download_path.as_os_str().is_empty() {
@@ -2016,14 +2054,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         tokio::spawn(async move {
             if let Ok(rel) = fetch_latest_github_release().await {
-                let fetched_v = parse_semver(&rel.tag_name);
-                let current_v = parse_semver(current_version);
-                let has_newer = !fetched_v.is_empty() && fetched_v > current_v;
+                let has_newer = is_newer_release_version(current_version, &rel.tag_name);
 
                 *rel_slot.lock().await = Some(rel.clone());
 
                 if has_newer {
-                    if rel.download_asset_url.is_some() && rel.checksums_url.is_some() {
+                    if resolve_release_ed25519_pubkey().is_some()
+                        && rel.download_asset_url.is_some()
+                        && rel.checksums_url.is_some()
+                        && rel.checksums_sig_url.is_some()
+                    {
                         let w = splash_weak.clone();
                         let tag = rel.tag_name.clone();
                         let _ = slint::invoke_from_event_loop(move || {
@@ -2083,6 +2123,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let limiter = BandwidthLimiter::new(settings.speed_limit_kb);
     let app_window = MainWindow::new()?;
+    if let Some(vault_warn) = Vault::warning_message() {
+        app_window.set_maintenance_status_text(vault_warn.clone().into());
+        app_window.set_login_status_message(vault_warn.into());
+    }
 
     // Check if the app was just updated (or if a manual update is pending) to show What's New
     {
@@ -4759,19 +4803,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let (status_text, is_available, release_url) =
                     match fetch_latest_github_release().await {
                         Ok(rel) => {
-                            let fetched_v = parse_semver(&rel.tag_name);
-                            let current_v = parse_semver(current_version);
+                            let cur_v = parse_semver_version(current_version);
+                            let fetched_v = parse_semver_version(&rel.tag_name);
                             let tag = rel.tag_name.clone();
                             let html_url = rel.html_url.clone();
                             *rel_cache.lock().await = Some(rel);
 
-                            if !fetched_v.is_empty() && fetched_v > current_v {
+                            if is_newer_release_version(current_version, &tag) {
                                 (
                                     format!("Udeler Reborn {} is available!", tag),
                                     true,
                                     html_url,
                                 )
-                            } else if !fetched_v.is_empty() && current_v > fetched_v {
+                            } else if cur_v.is_some() && fetched_v.is_some() && cur_v > fetched_v {
                                 (
                                     format!(
                                         "Running pre-release v{} (latest public: {}).",
@@ -6707,6 +6751,16 @@ mod tests {
         assert!(!is_safe_openable_file_extension(std::path::Path::new(
             "exploit.hta"
         )));
+        assert!(!is_safe_openable_file_extension(std::path::Path::new(
+            "diagram.svg"
+        )));
+
+        // Proper SemVer pre-release ordering
+        assert!(is_newer_release_version("4.0.0", "v4.1.0"));
+        assert!(!is_newer_release_version("4.0.0", "v4.1.0-rc.1"));
+        assert!(!is_newer_release_version("4.1.0", "v4.1.0-rc.1"));
+        assert!(is_newer_release_version("4.1.0-rc.1", "v4.1.0"));
+        assert!(!is_newer_release_version("4.1.0", "v4.0.9"));
     }
 
     #[test]
