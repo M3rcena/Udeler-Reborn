@@ -225,7 +225,7 @@ jobs:
   build-macos:
     name: Build macOS (${{ matrix.label }} — DMG, ZIP, PKG, Tarball)
     needs: [prepare-signing]
-    runs-on: macos-14
+    runs-on: macos-latest
     permissions:
       contents: read
     strategy:
