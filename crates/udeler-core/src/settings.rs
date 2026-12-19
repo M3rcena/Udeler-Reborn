@@ -19,11 +19,27 @@ impl StorageVolume {
     }
 }
 
-/// Offline watch progress for a downloaded lecture.
+/// Offline watch progress for a downloaded lecture (supports exact-second resume).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct WatchProgress {
     pub is_completed: bool,
     pub last_opened_unix: u64,
+    #[serde(default)]
+    pub position_secs: u64,
+    #[serde(default)]
+    pub duration_secs: u64,
+}
+
+impl WatchProgress {
+    pub fn progress_ratio(&self) -> f32 {
+        if self.is_completed {
+            1.0
+        } else if self.duration_secs > 0 {
+            ((self.position_secs as f32) / (self.duration_secs as f32)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 static PROFILE_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -124,6 +140,10 @@ pub struct AppSettings {
     pub course_volumes: HashMap<u64, String>,
     #[serde(default)]
     pub watch_progress: HashMap<u64, WatchProgress>,
+    #[serde(default)]
+    pub course_known_lectures: HashMap<u64, Vec<u64>>,
+    #[serde(default)]
+    pub course_new_lecture_counts: HashMap<u64, usize>,
 }
 
 fn default_schedule_start() -> String {
@@ -167,6 +187,8 @@ impl Default for AppSettings {
             volumes: Vec::new(),
             course_volumes: HashMap::new(),
             watch_progress: HashMap::new(),
+            course_known_lectures: HashMap::new(),
+            course_new_lecture_counts: HashMap::new(),
         }
     }
 }
@@ -318,13 +340,9 @@ impl AppSettings {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        self.watch_progress.insert(
-            lecture_id,
-            WatchProgress {
-                is_completed,
-                last_opened_unix: now,
-            },
-        );
+        let entry = self.watch_progress.entry(lecture_id).or_default();
+        entry.is_completed = is_completed;
+        entry.last_opened_unix = now;
     }
 
     pub fn is_lecture_watched(&self, lecture_id: u64) -> bool {
@@ -467,6 +485,58 @@ impl AppSettings {
         Some((prof.clone(), token))
     }
 
+    /// Records exact second-by-second playback timestamp for a lecture.
+    /// Automatically marks the lecture completed once playback reaches >= 90%.
+    pub fn record_watch_timestamp(
+        &mut self,
+        lecture_id: u64,
+        position_secs: u64,
+        duration_secs: u64,
+    ) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let entry = self.watch_progress.entry(lecture_id).or_default();
+        entry.last_opened_unix = now;
+        entry.position_secs = position_secs;
+        if duration_secs > 0 {
+            entry.duration_secs = duration_secs;
+            if position_secs.saturating_mul(100) >= duration_secs.saturating_mul(90) {
+                entry.is_completed = true;
+            }
+        }
+    }
+
+    /// Compares fetched live lecture IDs against the stored baseline for `course_id`.
+    /// Returns the list of newly added lecture IDs (empty on the very first baseline fetch),
+    /// and updates the stored baseline + `course_new_lecture_counts`.
+    pub fn sync_course_known_lectures(
+        &mut self,
+        course_id: u64,
+        live_ids: &[u64],
+        downloaded_ids: &std::collections::HashSet<u64>,
+    ) -> std::collections::HashSet<u64> {
+        let mut new_ids = std::collections::HashSet::new();
+        if let Some(prev) = self.course_known_lectures.get(&course_id) {
+            let prev_set: std::collections::HashSet<u64> = prev.iter().copied().collect();
+            for &id in live_ids {
+                if !prev_set.contains(&id) && !downloaded_ids.contains(&id) {
+                    new_ids.insert(id);
+                }
+            }
+        }
+        self.course_known_lectures
+            .insert(course_id, live_ids.to_vec());
+        if new_ids.is_empty() {
+            self.course_new_lecture_counts.remove(&course_id);
+        } else {
+            self.course_new_lecture_counts
+                .insert(course_id, new_ids.len());
+        }
+        new_ids
+    }
+
     pub fn load_saved_token(vault: &Vault) -> Option<String> {
         let token_path = Self::storage_dir().join("token.vault");
         if token_path.exists() {
@@ -499,6 +569,30 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_watch_timestamp_and_new_lecture_detection() {
+        let mut settings = AppSettings::default();
+        settings.record_watch_timestamp(101, 45, 100);
+        let wp = settings.watch_progress.get(&101).unwrap();
+        assert!(!wp.is_completed);
+        assert_eq!(wp.position_secs, 45);
+        assert!((wp.progress_ratio() - 0.45).abs() < 0.01);
+
+        settings.record_watch_timestamp(101, 92, 100);
+        assert!(settings.watch_progress.get(&101).unwrap().is_completed);
+
+        let dl: std::collections::HashSet<u64> = [1, 2].into_iter().collect();
+        // First baseline: 0 new lectures reported
+        let first = settings.sync_course_known_lectures(55, &[1, 2, 3], &dl);
+        assert!(first.is_empty());
+        // Instructor uploads lecture 4 & 5
+        let second = settings.sync_course_known_lectures(55, &[1, 2, 3, 4, 5], &dl);
+        assert_eq!(second.len(), 2);
+        assert!(second.contains(&4));
+        assert!(second.contains(&5));
+        assert_eq!(settings.course_new_lecture_counts.get(&55), Some(&2));
+    }
 
     #[test]
     fn test_default_download_path() {

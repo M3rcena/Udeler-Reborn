@@ -34,6 +34,7 @@ pub struct UdemyClient {
 
 impl UdemyClient {
     pub fn new(creds: AuthCredentials) -> Result<Self, ApiError> {
+        crate::init_tls_provider();
         let headers = creds
             .build_headers()
             .map_err(|e| ApiError::Other(format!("Invalid header values: {}", e)))?;
@@ -291,6 +292,96 @@ impl UdemyClient {
         // Sort descending by sort_order to preserve Udemy's top-to-bottom chapter and lecture order.
         items.sort_by_key(|item| std::cmp::Reverse(item.sort_order));
         Ok(items)
+    }
+
+    /// Fetches quiz questions & answers from Udemy's assessments endpoint so quizzes can be
+    /// saved and studied offline instead of redirecting to the Udemy website.
+    pub async fn fetch_quiz_assessments(
+        &self,
+        quiz_id: u64,
+    ) -> Result<Vec<serde_json::Value>, ApiError> {
+        let base_url_str = self.creds.base_url();
+        let base_url = Url::parse(&base_url_str)?;
+        let mut api_url: Option<String> = Some(format!(
+            "{}/api-2.0/quizzes/{}/assessments/?version=1&page_size=250&fields[assessment]=@all",
+            base_url_str, quiz_id
+        ));
+
+        let mut assessments = Vec::new();
+        let mut tried_fallback = false;
+        while let Some(current_url) = api_url {
+            let res = self
+                .client
+                .get(&current_url)
+                .headers(self.headers.clone())
+                .send()
+                .await?;
+
+            if !res.status().is_success() {
+                if !tried_fallback && assessments.is_empty() {
+                    tried_fallback = true;
+                    api_url = Some(format!(
+                        "{}/api-2.0/quizzes/{}/assessments/?version=1&page_size=250",
+                        base_url_str, quiz_id
+                    ));
+                    continue;
+                }
+                return Err(ApiError::HttpStatus(res.status().as_u16()));
+            }
+
+            let text = res.text().await?;
+            let page: PaginatedResponse<serde_json::Value> = serde_json::from_str(&text)?;
+            assessments.extend(page.results);
+
+            api_url = page.next.and_then(|nxt| {
+                if nxt.trim().is_empty() {
+                    None
+                } else {
+                    base_url.join(&nxt).ok().map(|u| u.to_string())
+                }
+            });
+        }
+
+        Ok(assessments)
+    }
+
+    /// Fetches quiz metadata (title, description, type) for coding exercises or quizzes
+    /// whose problem statement lives on the quiz object in addition to assessments.
+    pub async fn fetch_quiz_details(
+        &self,
+        course_id: u64,
+        quiz_id: u64,
+    ) -> Result<serde_json::Value, ApiError> {
+        let base_url_str = self.creds.base_url();
+        let urls = [
+            format!(
+                "{}/api-2.0/users/me/subscribed-courses/{}/quizzes/{}/?fields[quiz]=@all",
+                base_url_str, course_id, quiz_id
+            ),
+            format!(
+                "{}/api-2.0/quizzes/{}/?fields[quiz]=title,description,type",
+                base_url_str, quiz_id
+            ),
+        ];
+        for url in &urls {
+            if let Ok(res) = self
+                .client
+                .get(url)
+                .headers(self.headers.clone())
+                .send()
+                .await
+            {
+                if res.status().is_success() {
+                    if let Ok(val) = res.json::<serde_json::Value>().await {
+                        return Ok(val);
+                    }
+                }
+            }
+        }
+        Err(ApiError::Other(format!(
+            "Failed to fetch quiz details for quiz {}",
+            quiz_id
+        )))
     }
 
     /// Resolves lecture media assets using fallback endpoints across multiple API tiers.

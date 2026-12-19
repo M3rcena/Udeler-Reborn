@@ -15,10 +15,38 @@ pub enum TrayAction {
     QuitApp,
 }
 
+#[derive(Debug, Clone)]
+pub struct TrayLabels {
+    pub show: String,
+    pub pause: String,
+    pub resume: String,
+    pub quit: String,
+    pub active_word: String,
+    pub queued_word: String,
+    pub paused_word: String,
+}
+
+impl Default for TrayLabels {
+    fn default() -> Self {
+        Self {
+            show: "Show Udeler Reborn".to_string(),
+            pause: "Pause Downloads".to_string(),
+            resume: "Resume Downloads".to_string(),
+            quit: "Quit Udeler Reborn".to_string(),
+            active_word: "active".to_string(),
+            queued_word: "queued".to_string(),
+            paused_word: "Paused".to_string(),
+        }
+    }
+}
+
 struct TrayHolder {
     tray: TrayIcon,
+    show_item: MenuItem,
     pause_item: MenuItem,
+    quit_item: MenuItem,
     is_paused: bool,
+    labels: TrayLabels,
 }
 
 thread_local! {
@@ -59,8 +87,12 @@ impl TrayState {
 
     /// Must be called on the main UI thread once the Slint event loop is running
     /// (required on macOS AppKit & Windows Win32; uses KSNI D-Bus worker on Linux).
-    pub fn init_on_main_thread<F>(&self, initial_theme_preset: usize, on_action: F)
-    where
+    pub fn init_on_main_thread<F>(
+        &self,
+        initial_theme_preset: usize,
+        initial_labels: TrayLabels,
+        on_action: F,
+    ) where
         F: Fn(TrayAction) + Send + Sync + 'static,
     {
         let cb = Arc::new(on_action);
@@ -93,10 +125,10 @@ impl TrayState {
             _ => {}
         }));
 
-        let show_item = MenuItem::with_id(MENU_SHOW_ID, "Show Udeler Reborn", true, None);
-        let pause_item = MenuItem::with_id(MENU_TOGGLE_PAUSE_ID, "Pause Downloads", true, None);
+        let show_item = MenuItem::with_id(MENU_SHOW_ID, &initial_labels.show, true, None);
+        let pause_item = MenuItem::with_id(MENU_TOGGLE_PAUSE_ID, &initial_labels.pause, true, None);
         let sep = PredefinedMenuItem::separator();
-        let quit_item = MenuItem::with_id(MENU_QUIT_ID, "Quit Udeler Reborn", true, None);
+        let quit_item = MenuItem::with_id(MENU_QUIT_ID, &initial_labels.quit, true, None);
 
         let menu = Menu::new();
         let _ = menu.append(&show_item);
@@ -124,8 +156,11 @@ impl TrayState {
                 TRAY_INSTANCE.with(|slot| {
                     *slot.borrow_mut() = Some(TrayHolder {
                         tray,
+                        show_item,
                         pause_item,
+                        quit_item,
                         is_paused: false,
+                        labels: initial_labels,
                     });
                 });
             }
@@ -137,6 +172,22 @@ impl TrayState {
                 self.available.store(false, Ordering::Relaxed);
             }
         }
+    }
+
+    /// Updates localized tray menu item labels dynamically when language changes (call on main thread).
+    pub fn update_labels_on_main_thread(labels: TrayLabels) {
+        TRAY_INSTANCE.with(|slot| {
+            if let Some(holder) = slot.borrow_mut().as_mut() {
+                holder.show_item.set_text(&labels.show);
+                holder.pause_item.set_text(if holder.is_paused {
+                    &labels.resume
+                } else {
+                    &labels.pause
+                });
+                holder.quit_item.set_text(&labels.quit);
+                holder.labels = labels;
+            }
+        });
     }
 
     /// Updates the tray icon colors to match the active color theme preset (call on main thread).
@@ -162,20 +213,29 @@ impl TrayState {
                 if holder.is_paused != is_paused {
                     holder.is_paused = is_paused;
                     holder.pause_item.set_text(if is_paused {
-                        "Resume Downloads"
+                        &holder.labels.resume
                     } else {
-                        "Pause Downloads"
+                        &holder.labels.pause
                     });
                 }
                 let tip = if is_paused && (active > 0 || pending > 0) {
-                    format!("Udeler Reborn — Paused ({} queued)", active + pending)
+                    format!(
+                        "Udeler Reborn — {} ({} {})",
+                        holder.labels.paused_word,
+                        active + pending,
+                        holder.labels.queued_word
+                    )
                 } else if active > 0 {
                     format!(
-                        "Udeler Reborn — {} active, {} queued ({})",
-                        active, pending, speed_text
+                        "Udeler Reborn — {} {}, {} {} ({})",
+                        active,
+                        holder.labels.active_word,
+                        pending,
+                        holder.labels.queued_word,
+                        speed_text
                     )
                 } else if pending > 0 {
-                    format!("Udeler Reborn — {} queued", pending)
+                    format!("Udeler Reborn — {} {}", pending, holder.labels.queued_word)
                 } else {
                     "Udeler Reborn".to_string()
                 };

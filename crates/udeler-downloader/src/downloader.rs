@@ -112,8 +112,139 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Encrypts `src_path` into `enc_path` using the fast binary V2 streaming format
-/// on a blocking thread with large buffered I/O, then removes `src_path`.
+/// Reads up to `max_len` bytes into `buf` (looping over short reads until full or EOF).
+fn read_full_chunk<R: std::io::Read>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_len: usize,
+) -> std::io::Result<usize> {
+    buf.clear();
+    buf.reserve(max_len + 16);
+    let mut total = 0usize;
+    let mut scratch = [0u8; 64 * 1024];
+    while total < max_len {
+        let want = (max_len - total).min(scratch.len());
+        let n = reader.read(&mut scratch[..want])?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&scratch[..n]);
+        total += n;
+    }
+    Ok(total)
+}
+
+/// Lightweight random-access index for a V2 `.udeler` Vault file.
+/// Built in < 0.5 ms by seeking over chunk headers without decrypting any payload.
+#[derive(Clone, Debug)]
+pub struct VaultV2ChunkMeta {
+    pub plain_offset: u64,
+    pub plain_len: u32,
+    pub file_offset: u64,
+    pub ct_len: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct VaultV2Index {
+    pub total_plain_len: u64,
+    pub chunks: Vec<VaultV2ChunkMeta>,
+}
+
+/// Scans only the 16-byte V2 frame headers of `enc_path` to build an `O(1)` seek index.
+/// Returns `Ok(None)` for legacy V1 text-format vault files.
+pub fn index_vault_v2(enc_path: &Path) -> Result<Option<VaultV2Index>, DownloadError> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(enc_path)?;
+    let mut header = [0u8; 16];
+    file.read_exact(&mut header)?;
+    if header != VAULT_HEADER_V2 {
+        return Ok(None);
+    }
+
+    let mut chunks = Vec::new();
+    let mut plain_offset: u64 = 0;
+    let mut file_offset: u64 = 16;
+    let mut len_buf = [0u8; 4];
+
+    loop {
+        match file.read_exact(&mut len_buf) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(DownloadError::Io(e)),
+        }
+        let ct_len = u32::from_le_bytes(len_buf);
+        if ct_len < 16 {
+            return Err(DownloadError::Vault("Truncated V2 vault chunk".into()));
+        }
+        let plain_len = ct_len - 16;
+        chunks.push(VaultV2ChunkMeta {
+            plain_offset,
+            plain_len,
+            file_offset,
+            ct_len,
+        });
+        plain_offset += plain_len as u64;
+        // Skip 12-byte nonce + ciphertext bytes without reading them into memory
+        file.seek(SeekFrom::Current(12 + ct_len as i64))?;
+        file_offset += 4 + 12 + ct_len as u64;
+    }
+
+    Ok(Some(VaultV2Index {
+        total_plain_len: plain_offset,
+        chunks,
+    }))
+}
+
+/// Decrypts ONLY the V2 chunks overlapping plaintext byte range `[start..=end]`!
+/// Enables instant startup and random seeking on 100 MB – 5 GB encrypted videos with minimal RAM.
+pub fn read_vault_v2_range(
+    enc_path: &Path,
+    index: &VaultV2Index,
+    start: u64,
+    end: u64,
+) -> Result<Vec<u8>, DownloadError> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    if index.total_plain_len == 0 || start > end || start >= index.total_plain_len {
+        return Ok(Vec::new());
+    }
+    let clamped_end = end.min(index.total_plain_len - 1);
+    let wanted_len = ((clamped_end - start) + 1) as usize;
+
+    let first_idx = index
+        .chunks
+        .partition_point(|c| c.plain_offset + (c.plain_len as u64) <= start);
+
+    let vault = Vault::new();
+    let mut file = std::fs::File::open(enc_path)?;
+    let mut out = Vec::with_capacity(wanted_len);
+    let mut nonce_buf = [0u8; 12];
+    let mut buf = Vec::new();
+
+    for chunk in &index.chunks[first_idx..] {
+        if chunk.plain_offset > clamped_end {
+            break;
+        }
+        file.seek(SeekFrom::Start(chunk.file_offset + 4))?;
+        file.read_exact(&mut nonce_buf)?;
+        buf.resize(chunk.ct_len as usize, 0);
+        file.read_exact(&mut buf)?;
+        vault
+            .decrypt_chunk_in_place(&nonce_buf, &mut buf)
+            .map_err(DownloadError::Vault)?;
+
+        let slice_start = start.saturating_sub(chunk.plain_offset) as usize;
+        let chunk_end = chunk.plain_offset + (buf.len() as u64);
+        let slice_end = (clamped_end + 1).min(chunk_end) - chunk.plain_offset;
+        out.extend_from_slice(&buf[slice_start..slice_end as usize]);
+    }
+
+    Ok(out)
+}
+
+/// Encrypts `src_path` into `enc_path` using the hardware-accelerated parallel V2 binary
+/// streaming format (`ring` AES-256-GCM across CPU cores), then removes `src_path`.
 pub async fn encrypt_file_to_vault(
     src_path: &Path,
     enc_path: &Path,
@@ -122,41 +253,79 @@ pub async fn encrypt_file_to_vault(
     let enc_owned = enc_path.to_path_buf();
 
     tokio::task::spawn_blocking(move || -> Result<PathBuf, DownloadError> {
-        use std::io::{BufReader, BufWriter, Read, Write};
+        use std::io::{BufReader, BufWriter, Write};
 
         let tmp_enc_path = PathBuf::from(format!("{}.tmp", enc_owned.display()));
         let vault = Vault::new();
         let file_salt = Vault::random_file_salt();
 
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 8);
+
         let src_file = std::fs::File::open(&src_owned)?;
-        let mut reader = BufReader::with_capacity(VAULT_CHUNK_SIZE, src_file);
+        let mut reader = BufReader::with_capacity(4 * 1024 * 1024, src_file);
 
         let dst_file = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
             .open(&tmp_enc_path)?;
-        let mut writer = BufWriter::with_capacity(VAULT_CHUNK_SIZE, dst_file);
+        let mut writer = BufWriter::with_capacity(4 * 1024 * 1024, dst_file);
 
         writer.write_all(VAULT_HEADER_V2)?;
 
-        let mut buf = vec![0u8; VAULT_CHUNK_SIZE];
         let mut chunk_index: u64 = 0;
+        let mut batch: Vec<(u64, Vec<u8>)> = (0..workers)
+            .map(|_| (0u64, Vec::with_capacity(VAULT_CHUNK_SIZE + 16)))
+            .collect();
 
         loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
+            let mut filled = 0usize;
+            for slot in &mut batch {
+                let n = read_full_chunk(&mut reader, &mut slot.1, VAULT_CHUNK_SIZE)?;
+                if n == 0 {
+                    break;
+                }
+                slot.0 = chunk_index;
+                chunk_index += 1;
+                filled += 1;
+            }
+            if filled == 0 {
                 break;
             }
-            let (nonce, ciphertext) = vault
-                .encrypt_chunk(&buf[..n], file_salt, chunk_index)
-                .map_err(DownloadError::Vault)?;
-            chunk_index += 1;
 
-            let len_bytes = (ciphertext.len() as u32).to_le_bytes();
-            writer.write_all(&len_bytes)?;
-            writer.write_all(&nonce)?;
-            writer.write_all(&ciphertext)?;
+            let active = &mut batch[..filled];
+            let nonces: Result<Vec<[u8; 12]>, String> = std::thread::scope(|s| {
+                let handles: Vec<_> = active
+                    .iter_mut()
+                    .map(|(idx, buf)| {
+                        let idx_val = *idx;
+                        let vault_ref = &vault;
+                        s.spawn(move || vault_ref.encrypt_chunk_in_place(buf, file_salt, idx_val))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .map_err(|_| "Encryption worker thread panicked".to_string())?
+                    })
+                    .collect()
+            });
+
+            let nonces = nonces.map_err(DownloadError::Vault)?;
+            for ((_, ciphertext), nonce) in active.iter().zip(nonces.iter()) {
+                let len_bytes = (ciphertext.len() as u32).to_le_bytes();
+                writer.write_all(&len_bytes)?;
+                writer.write_all(nonce)?;
+                writer.write_all(ciphertext)?;
+            }
+
+            if filled < workers {
+                break;
+            }
         }
 
         writer.flush()?;
@@ -178,6 +347,64 @@ pub async fn encrypt_file_in_place(plain_path: &Path) -> Result<PathBuf, Downloa
 }
 
 /// Decrypts a `.udeler` vault file (supporting both V2 binary and legacy V1 text formats)
+/// directly into memory without writing plaintext temporary files to disk.
+pub fn decrypt_vault_to_bytes(enc_path: &Path) -> Result<Vec<u8>, DownloadError> {
+    use std::io::{BufRead, BufReader, Read};
+
+    let vault = Vault::new();
+    let src_file = std::fs::File::open(enc_path)?;
+    let mut reader = BufReader::with_capacity(4 * 1024 * 1024, src_file);
+
+    let mut header_buf = [0u8; 16];
+    reader.read_exact(&mut header_buf)?;
+
+    let mut out = Vec::new();
+    if header_buf == VAULT_HEADER_V2 {
+        let mut len_buf = [0u8; 4];
+        let mut nonce_buf = [0u8; 12];
+        let mut ct_buf = Vec::new();
+
+        loop {
+            match reader.read_exact(&mut len_buf) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(DownloadError::Io(e)),
+            }
+
+            let ct_len = u32::from_le_bytes(len_buf) as usize;
+            reader.read_exact(&mut nonce_buf)?;
+            ct_buf.resize(ct_len, 0);
+            reader.read_exact(&mut ct_buf)?;
+
+            vault
+                .decrypt_chunk_in_place(&nonce_buf, &mut ct_buf)
+                .map_err(DownloadError::Vault)?;
+            out.extend_from_slice(&ct_buf);
+        }
+    } else if header_buf == VAULT_HEADER_V1.as_bytes() {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line)?;
+            if n == 0 {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let decrypted_hex = vault.decrypt(trimmed).map_err(DownloadError::Vault)?;
+            let raw_bytes = hex_decode(&decrypted_hex).map_err(DownloadError::Vault)?;
+            out.extend_from_slice(&raw_bytes);
+        }
+    } else {
+        return Err(DownloadError::Vault("Invalid vault file header".into()));
+    }
+
+    Ok(out)
+}
+
+/// Decrypts a `.udeler` vault file (supporting parallel V2 binary and legacy V1 text formats)
 /// back to `dest_path`.
 pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(), DownloadError> {
     let enc_owned = enc_path.to_path_buf();
@@ -188,7 +415,7 @@ pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(),
 
         let vault = Vault::new();
         let src_file = std::fs::File::open(&enc_owned)?;
-        let mut reader = BufReader::with_capacity(VAULT_CHUNK_SIZE, src_file);
+        let mut reader = BufReader::with_capacity(4 * 1024 * 1024, src_file);
 
         let mut header_buf = [0u8; 16];
         reader.read_exact(&mut header_buf)?;
@@ -198,29 +425,61 @@ pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(),
             .write(true)
             .truncate(true)
             .open(&dest_owned)?;
-        let mut writer = BufWriter::with_capacity(VAULT_CHUNK_SIZE, dst_file);
+        let mut writer = BufWriter::with_capacity(4 * 1024 * 1024, dst_file);
 
         if header_buf == VAULT_HEADER_V2 {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .clamp(2, 8);
+            let mut batch: Vec<([u8; 12], Vec<u8>)> = (0..workers)
+                .map(|_| ([0u8; 12], Vec::with_capacity(VAULT_CHUNK_SIZE + 16)))
+                .collect();
             let mut len_buf = [0u8; 4];
-            let mut nonce_buf = [0u8; 12];
-            let mut ct_buf = Vec::new();
 
             loop {
-                match reader.read_exact(&mut len_buf) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                    Err(e) => return Err(DownloadError::Io(e)),
+                let mut filled = 0usize;
+                for slot in &mut batch {
+                    match reader.read_exact(&mut len_buf) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                        Err(e) => return Err(DownloadError::Io(e)),
+                    }
+                    let ct_len = u32::from_le_bytes(len_buf) as usize;
+                    reader.read_exact(&mut slot.0)?;
+                    slot.1.resize(ct_len, 0);
+                    reader.read_exact(&mut slot.1)?;
+                    filled += 1;
+                }
+                if filled == 0 {
+                    break;
                 }
 
-                let ct_len = u32::from_le_bytes(len_buf) as usize;
-                reader.read_exact(&mut nonce_buf)?;
-                ct_buf.resize(ct_len, 0);
-                reader.read_exact(&mut ct_buf)?;
+                let active = &mut batch[..filled];
+                let res: Result<(), String> = std::thread::scope(|s| {
+                    let handles: Vec<_> = active
+                        .iter_mut()
+                        .map(|(nonce, buf)| {
+                            let n = *nonce;
+                            let vault_ref = &vault;
+                            s.spawn(move || vault_ref.decrypt_chunk_in_place(&n, buf))
+                        })
+                        .collect();
+                    for h in handles {
+                        h.join()
+                            .map_err(|_| "Decryption worker thread panicked".to_string())??;
+                    }
+                    Ok(())
+                });
+                res.map_err(DownloadError::Vault)?;
 
-                let plain = vault
-                    .decrypt_chunk(&nonce_buf, &ct_buf)
-                    .map_err(DownloadError::Vault)?;
-                writer.write_all(&plain)?;
+                for (_, plain) in active.iter() {
+                    writer.write_all(plain)?;
+                }
+
+                if filled < workers {
+                    break;
+                }
             }
         } else if header_buf == VAULT_HEADER_V1.as_bytes() {
             let mut line = String::new();
@@ -373,6 +632,306 @@ impl Downloader {
         }
 
         None
+    }
+
+    /// Returns true if the URL/MIME indicates a non-DRM HLS (`.m3u8`) playlist that can be
+    /// fetched and stitched when no direct MP4 stream is offered.
+    pub fn is_non_drm_hls_stream(v: &DownloadUrl) -> bool {
+        let raw_url = v.get_url().unwrap_or("").to_lowercase();
+        let media_type = v.media_type.as_deref().unwrap_or("").to_lowercase();
+        let is_hls = media_type.contains("mpegurl") || raw_url.contains(".m3u8");
+        let is_encrypted_host = raw_url.contains("hls-enc")
+            || raw_url.contains("dash-enc")
+            || raw_url.contains("drm-")
+            || raw_url.contains("widevine");
+        is_hls && !is_encrypted_host
+    }
+
+    /// Fallback selector: returns a non-DRM HLS `.m3u8` URL when a lecture offers no direct MP4.
+    pub fn select_non_drm_hls_url(asset_response: &LectureDetailResponse) -> Option<String> {
+        let asset = asset_response.asset.as_ref()?;
+        if asset.course_is_drmed == Some(true) {
+            return None;
+        }
+        let mut sources = Vec::new();
+        if let Some(stream_urls) = &asset.stream_urls {
+            if let Some(videos) = &stream_urls.video {
+                sources.extend(videos.iter());
+            }
+        }
+        if let Some(media_sources) = &asset.media_sources {
+            sources.extend(media_sources.iter());
+        }
+        sources
+            .into_iter()
+            .find(|v| Self::is_non_drm_hls_stream(v))
+            .and_then(|v| v.get_url().map(|s| s.to_string()))
+    }
+
+    /// Resolves a relative or absolute URI against an `.m3u8` playlist URL.
+    fn resolve_hls_url(base_url: &str, uri: &str) -> Result<String, DownloadError> {
+        let trimmed = uri.trim();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            return Ok(trimmed.to_string());
+        }
+        let base = url::Url::parse(base_url)
+            .map_err(|e| DownloadError::AssetUnavailable(format!("Invalid HLS base URL: {}", e)))?;
+        base.join(trimmed)
+            .map(|u| u.to_string())
+            .map_err(|e| DownloadError::AssetUnavailable(format!("Invalid HLS URI: {}", e)))
+    }
+
+    /// Parses an HLS master playlist (`#EXT-X-STREAM-INF`) and returns the variant URL
+    /// matching `preferred_quality`. Returns `None` if the text is already a media playlist.
+    pub fn select_hls_variant_url(
+        master_url: &str,
+        playlist_text: &str,
+        preferred_quality: &str,
+    ) -> Result<Option<String>, DownloadError> {
+        if !playlist_text.contains("#EXT-X-STREAM-INF") {
+            return Ok(None);
+        }
+
+        let mut variants: Vec<(u32, u64, String)> = Vec::new();
+        let mut pending_res: Option<(u32, u64)> = None;
+
+        for raw_line in playlist_text.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+                let mut height: u32 = 0;
+                let mut bandwidth: u64 = 0;
+                for part in attrs.split(',') {
+                    let kv = part.trim();
+                    if let Some(res) = kv.strip_prefix("RESOLUTION=") {
+                        if let Some((_, h)) = res.split_once('x') {
+                            height = h.trim().parse().unwrap_or(0);
+                        }
+                    } else if let Some(bw) = kv.strip_prefix("BANDWIDTH=") {
+                        bandwidth = bw.trim().parse().unwrap_or(0);
+                    }
+                }
+                pending_res = Some((height, bandwidth));
+            } else if !line.starts_with('#') {
+                if let Some((h, bw)) = pending_res.take() {
+                    if let Ok(resolved) = Self::resolve_hls_url(master_url, line) {
+                        variants.push((h, bw, resolved));
+                    }
+                }
+            }
+        }
+
+        if variants.is_empty() {
+            return Ok(None);
+        }
+
+        variants.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+        let target_h: Option<u32> = preferred_quality.trim_end_matches('p').parse::<u32>().ok();
+
+        let chosen = match preferred_quality {
+            "Highest" | "Auto" => variants.first(),
+            "Lowest" => variants.last(),
+            _ => target_h
+                .and_then(|th| variants.iter().find(|v| v.0 == th))
+                .or_else(|| variants.first()),
+        };
+
+        Ok(chosen.map(|v| v.2.clone()))
+    }
+
+    /// Parses an HLS media playlist into `(init_map_url, segment_urls)`.
+    /// Rejects any DRM / encrypted `#EXT-X-KEY` (anything other than `METHOD=NONE`).
+    pub fn parse_hls_media_playlist(
+        playlist_url: &str,
+        playlist_text: &str,
+    ) -> Result<(Option<String>, Vec<String>), DownloadError> {
+        let mut init_map: Option<String> = None;
+        let mut segments = Vec::new();
+
+        for raw_line in playlist_text.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(attrs) = line.strip_prefix("#EXT-X-KEY:") {
+                let upper = attrs.to_uppercase();
+                if !upper.contains("METHOD=NONE") {
+                    return Err(DownloadError::AssetUnavailable(
+                        "HLS stream is encrypted/DRM-protected".into(),
+                    ));
+                }
+            } else if let Some(attrs) = line.strip_prefix("#EXT-X-MAP:") {
+                if let Some(start) = attrs.find("URI=\"") {
+                    let rest = &attrs[start + 5..];
+                    if let Some(end) = rest.find('"') {
+                        let uri = &rest[..end];
+                        init_map = Some(Self::resolve_hls_url(playlist_url, uri)?);
+                    }
+                }
+            } else if !line.starts_with('#') {
+                segments.push(Self::resolve_hls_url(playlist_url, line)?);
+            }
+        }
+
+        if segments.is_empty() {
+            return Err(DownloadError::AssetUnavailable(
+                "HLS playlist contained no media segments".into(),
+            ));
+        }
+
+        Ok((init_map, segments))
+    }
+
+    /// Downloads a non-DRM HLS `.m3u8` stream into `temp_file_path` (stitching segments
+    /// sequentially through the bandwidth limiter and optionally remuxing via `ffmpeg` to `.mp4`).
+    /// Returns the final container extension (`.mp4` or `.ts`).
+    async fn download_hls_stream(
+        &self,
+        hls_url: &str,
+        preferred_quality: &str,
+        temp_file_path: &Path,
+        lecture_id: u64,
+        progress_tx: &Option<UnboundedSender<DownloadProgressEvent>>,
+        cancel_flag: &Arc<AtomicBool>,
+    ) -> Result<String, DownloadError> {
+        let first_resp = self.http_client.get(hls_url).send().await?;
+        if !first_resp.status().is_success() {
+            return Err(DownloadError::Network(
+                first_resp.error_for_status().unwrap_err(),
+            ));
+        }
+        let first_text = first_resp.text().await?;
+
+        let (media_url, media_text) = if let Some(variant_url) =
+            Self::select_hls_variant_url(hls_url, &first_text, preferred_quality)?
+        {
+            let var_resp = self.http_client.get(&variant_url).send().await?;
+            if !var_resp.status().is_success() {
+                return Err(DownloadError::Network(
+                    var_resp.error_for_status().unwrap_err(),
+                ));
+            }
+            let text = var_resp.text().await?;
+            (variant_url, text)
+        } else {
+            (hls_url.to_string(), first_text)
+        };
+
+        let (init_map, segments) = Self::parse_hls_media_playlist(&media_url, &media_text)?;
+        let is_fmp4 = init_map.is_some();
+
+        let mut all_urls = Vec::with_capacity(segments.len() + usize::from(is_fmp4));
+        if let Some(map_url) = init_map {
+            all_urls.push(map_url);
+        }
+        all_urls.extend(segments);
+
+        if let Some(tx) = progress_tx {
+            let _ = tx.send(DownloadProgressEvent::Started {
+                lecture_id,
+                total_bytes: None,
+            });
+        }
+
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(temp_file_path)
+            .await?;
+
+        let mut downloaded_bytes = 0u64;
+        let mut last_emit = Instant::now();
+        let mut bytes_since_emit = 0u64;
+        let total_segs = all_urls.len().max(1);
+
+        for (seg_idx, seg_url) in all_urls.iter().enumerate() {
+            if cancel_flag.load(Ordering::Relaxed) {
+                let _ = file.flush().await;
+                let _ = fs::remove_file(temp_file_path).await;
+                if let Some(tx) = progress_tx {
+                    let _ = tx.send(DownloadProgressEvent::Canceled { lecture_id });
+                }
+                return Err(DownloadError::Canceled);
+            }
+
+            let resp = self.http_client.get(seg_url).send().await?;
+            if !resp.status().is_success() {
+                return Err(DownloadError::Network(resp.error_for_status().unwrap_err()));
+            }
+            let bytes = resp.bytes().await?;
+            self.limiter.consume(bytes.len()).await;
+            file.write_all(&bytes).await?;
+
+            downloaded_bytes += bytes.len() as u64;
+            bytes_since_emit += bytes.len() as u64;
+
+            let elapsed = last_emit.elapsed();
+            if elapsed >= Duration::from_millis(250) || seg_idx + 1 == total_segs {
+                let secs = elapsed.as_secs_f64().max(0.001);
+                let speed_bps = (bytes_since_emit as f64) / secs;
+                // Estimate total size from average segment size so UI shows smooth progress %
+                let est_total =
+                    (downloaded_bytes as f64 * (total_segs as f64 / ((seg_idx + 1) as f64))) as u64;
+                let eta_secs = if speed_bps > 1.0 && est_total > downloaded_bytes {
+                    Some(((est_total - downloaded_bytes) as f64 / speed_bps) as u64)
+                } else {
+                    None
+                };
+                if let Some(tx) = progress_tx {
+                    let _ = tx.send(DownloadProgressEvent::Progress {
+                        lecture_id,
+                        downloaded_bytes,
+                        total_bytes: Some(est_total.max(downloaded_bytes)),
+                        speed_bps,
+                        eta_secs,
+                    });
+                }
+                last_emit = Instant::now();
+                bytes_since_emit = 0;
+            }
+        }
+
+        file.flush().await?;
+        drop(file);
+
+        if is_fmp4 {
+            return Ok(".mp4".to_string());
+        }
+
+        // Losslessly remux MPEG-TS -> MP4 if `ffmpeg` is available on PATH; otherwise keep `.ts`.
+        let remux_path = temp_file_path.with_extension("remux.mp4");
+        let ffmpeg_ok = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                &temp_file_path.to_string_lossy(),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                &remux_path.to_string_lossy(),
+            ])
+            .status()
+            .await
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+        if ffmpeg_ok && remux_path.exists() {
+            let _ = fs::remove_file(temp_file_path).await;
+            if fs::rename(&remux_path, temp_file_path).await.is_ok() {
+                return Ok(".mp4".to_string());
+            }
+        }
+        let _ = fs::remove_file(&remux_path).await;
+
+        Ok(".ts".to_string())
     }
 
     async fn finalize_with_optional_vault(
@@ -556,13 +1115,331 @@ impl Downloader {
         let target_dir = req.download_path.join(&clean_course).join(&clean_chapter);
         fs::create_dir_all(&target_dir).await?;
 
-        // Handle quizzes
+        // Handle quizzes & coding exercises: fetch real questions, instructions, starter code & solutions
         if req.item_type == "Quiz" {
-            let file_path = target_dir.join(format!("{}.html", clean_lecture));
+            let file_path = target_dir.join(format!("{}.quiz.html", clean_lecture));
             let base = self.client.credentials().base_url();
-            let html = format!(
-                "<!DOCTYPE html><html><head><meta http-equiv=\"refresh\" content=\"0; url={}/course/{}/learn/quiz/{}\" /></head><body>Redirecting to Udemy Quiz...</body></html>",
+            let quiz_url = format!(
+                "{}/course/{}/learn/quiz/{}",
                 base, req.course_id, req.lecture_id
+            );
+            let assessments = self
+                .client
+                .fetch_quiz_assessments(req.lecture_id)
+                .await
+                .unwrap_or_default();
+            let quiz_meta = self
+                .client
+                .fetch_quiz_details(req.course_id, req.lecture_id)
+                .await
+                .ok();
+            let quiz_meta_desc = quiz_meta
+                .as_ref()
+                .and_then(|m| m.get("description").and_then(|v| v.as_str()))
+                .unwrap_or("")
+                .trim();
+
+            let mut structured_questions: Vec<serde_json::Value> = Vec::new();
+            let mut body_html = String::new();
+            if assessments.is_empty() && quiz_meta_desc.is_empty() {
+                body_html.push_str(&format!(
+                    "<p>This interactive quiz or coding exercise does not expose offline assessment questions via Udemy's API.</p><p>Udemy link: <a href=\"{0}\">{0}</a></p>",
+                    quiz_url
+                ));
+            } else if assessments.is_empty() {
+                body_html.push_str(&format!("<div>{}</div>\n", quiz_meta_desc));
+                structured_questions.push(serde_json::json!({
+                    "prompt": quiz_meta_desc,
+                    "multi_select": false,
+                    "options": [],
+                    "explanation": "",
+                }));
+            } else {
+                for (idx, q) in assessments.iter().enumerate() {
+                    let parsed_prompt_owned = q
+                        .get("prompt")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+                    let prompt = parsed_prompt_owned.as_ref().or_else(|| q.get("prompt"));
+
+                    let assessment_type = q
+                        .get("assessment_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("multiple-choice");
+
+                    let is_coding = assessment_type.contains("coding")
+                        || prompt
+                            .and_then(|p| {
+                                p.get("instructions")
+                                    .or_else(|| p.get("initial_files"))
+                                    .or_else(|| p.get("solution_files"))
+                            })
+                            .is_some();
+
+                    let mut question_html = prompt
+                        .and_then(|p| {
+                            p.get("question")
+                                .or_else(|| p.get("instructions"))
+                                .or_else(|| p.get("description"))
+                                .or_else(|| p.get("problem_statement"))
+                                .or_else(|| p.get("body"))
+                                .or_else(|| p.get("text"))
+                                .or_else(|| p.get("title"))
+                                .and_then(|v| v.as_str())
+                        })
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| {
+                            q.get("question_plain")
+                                .or_else(|| q.get("instructions"))
+                                .or_else(|| q.get("description"))
+                                .or_else(|| q.get("title"))
+                                .and_then(|v| v.as_str())
+                        })
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| (!quiz_meta_desc.is_empty()).then_some(quiz_meta_desc))
+                        .unwrap_or("")
+                        .to_string();
+
+                    if question_html.trim().is_empty() {
+                        let prompt_keys: Vec<String> = prompt
+                            .and_then(|p| p.as_object())
+                            .map(|m| m.keys().cloned().collect())
+                            .unwrap_or_default();
+                        tracing::info!(
+                            quiz_id = req.lecture_id,
+                            assessment_type = assessment_type,
+                            prompt_keys = ?prompt_keys,
+                            "Quiz assessment had no recognized prompt text field"
+                        );
+                    }
+
+                    let format_code_files = |arr_val: Option<&serde_json::Value>| -> String {
+                        let Some(arr) = arr_val.and_then(|v| v.as_array()) else {
+                            return String::new();
+                        };
+                        let mut block = String::new();
+                        for f in arr {
+                            let fname = f
+                                .get("file_name")
+                                .or_else(|| f.get("filename"))
+                                .or_else(|| f.get("name"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("code");
+                            let content = f
+                                .get("content")
+                                .or_else(|| f.get("code"))
+                                .or_else(|| f.get("body"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if !content.trim().is_empty() {
+                                let escaped = content
+                                    .replace('&', "&amp;")
+                                    .replace('<', "&lt;")
+                                    .replace('>', "&gt;");
+                                block.push_str(&format!(
+                                    "<p><strong>{}</strong></p><pre><code>{}</code></pre>\n",
+                                    fname, escaped
+                                ));
+                            }
+                        }
+                        block
+                    };
+
+                    if is_coding {
+                        if let Some(lang) = prompt
+                            .and_then(|p| p.get("language"))
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                        {
+                            question_html = format!(
+                                "<p><strong>Language:</strong> {}</p>\n{}",
+                                lang, question_html
+                            );
+                        }
+                        let starter = format_code_files(prompt.and_then(|p| {
+                            p.get("initial_files").or_else(|| p.get("starter_files"))
+                        }));
+                        if !starter.is_empty() {
+                            question_html.push_str("\n<h3>Starter Code</h3>\n");
+                            question_html.push_str(&starter);
+                        }
+                        let tests = format_code_files(prompt.and_then(|p| {
+                            p.get("test_files").or_else(|| p.get("evaluation_files"))
+                        }));
+                        if !tests.is_empty() {
+                            question_html.push_str("\n<h3>Evaluation Tests</h3>\n");
+                            question_html.push_str(&tests);
+                        }
+                    }
+
+                    let answers = prompt
+                        .and_then(|p| p.get("answers"))
+                        .and_then(|v| v.as_array());
+                    let feedbacks = prompt
+                        .and_then(|p| p.get("feedbacks"))
+                        .and_then(|v| v.as_array());
+                    let correct: Vec<String> = q
+                        .get("correct_response")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| {
+                                    x.as_str()
+                                        .map(|s| s.trim().to_lowercase())
+                                        .or_else(|| x.as_u64().map(|n| n.to_string()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+
+                    let mut option_values: Vec<serde_json::Value> = Vec::new();
+                    let mut correct_count = 0usize;
+
+                    body_html.push_str(&format!("<h2>Question {}</h2>\n", idx + 1));
+                    if !question_html.trim().is_empty() {
+                        body_html.push_str(&format!("<div>{}</div>\n", question_html));
+                    }
+
+                    if let Some(ans_list) = answers {
+                        body_html.push_str("<ol type=\"A\">\n");
+                        for (a_idx, ans) in ans_list.iter().enumerate() {
+                            let letter_char = (b'a' + (a_idx as u8).min(25)) as char;
+                            let letter = letter_char.to_string();
+                            let idx_str = a_idx.to_string();
+                            let is_right = correct.contains(&letter) || correct.contains(&idx_str);
+                            if is_right {
+                                correct_count += 1;
+                            }
+                            let ans_txt = ans
+                                .as_str()
+                                .or_else(|| {
+                                    ans.get("answer")
+                                        .or_else(|| ans.get("text"))
+                                        .or_else(|| ans.get("body"))
+                                        .or_else(|| ans.get("title"))
+                                        .and_then(|v| v.as_str())
+                                })
+                                .unwrap_or("");
+                            let fb_txt = feedbacks
+                                .and_then(|f| f.get(a_idx))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+
+                            option_values.push(serde_json::json!({
+                                "label": letter_char.to_ascii_uppercase().to_string(),
+                                "text": ans_txt,
+                                "is_correct": is_right,
+                                "feedback": fb_txt,
+                            }));
+
+                            body_html.push_str(&format!("<li>{}</li>\n", ans_txt));
+                        }
+                        body_html.push_str("</ol>\n");
+                    }
+
+                    let mut explanation_html = prompt
+                        .and_then(|p| {
+                            p.get("solution_explanation")
+                                .or_else(|| p.get("explanation"))
+                        })
+                        .or_else(|| q.get("explanation"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+
+                    if is_coding {
+                        let sol_files =
+                            format_code_files(prompt.and_then(|p| p.get("solution_files")));
+                        if !sol_files.is_empty() {
+                            if !explanation_html.trim().is_empty() {
+                                explanation_html.push_str("\n<hr/>\n");
+                            }
+                            explanation_html.push_str("<h3>Reference Solution</h3>\n");
+                            explanation_html.push_str(&sol_files);
+                        }
+                        if let Some(hints) = prompt
+                            .and_then(|p| p.get("hints"))
+                            .and_then(|v| v.as_array())
+                        {
+                            let hint_lines: Vec<String> = hints
+                                .iter()
+                                .filter_map(|h| {
+                                    h.as_str()
+                                        .or_else(|| {
+                                            h.get("hint")
+                                                .or_else(|| h.get("text"))
+                                                .and_then(|v| v.as_str())
+                                        })
+                                        .filter(|s| !s.trim().is_empty())
+                                        .map(|s| format!("<li>{}</li>", s))
+                                })
+                                .collect();
+                            if !hint_lines.is_empty() {
+                                explanation_html.push_str("<h3>Hints</h3><ul>");
+                                explanation_html.push_str(&hint_lines.join(""));
+                                explanation_html.push_str("</ul>");
+                            }
+                        }
+                    } else if option_values.is_empty() && !correct.is_empty() {
+                        let fitb_ans = format!(
+                            "<p><strong>Expected Answer(s):</strong> {}</p>",
+                            correct.join(", ")
+                        );
+                        explanation_html = format!("{}\n{}", fitb_ans, explanation_html);
+                    }
+
+                    // Non-spoiling collapsible answer key for browser viewing
+                    let correct_labels: Vec<String> = option_values
+                        .iter()
+                        .filter(|o| o.get("is_correct").and_then(|v| v.as_bool()) == Some(true))
+                        .filter_map(|o| o.get("label").and_then(|v| v.as_str()).map(String::from))
+                        .collect();
+                    if !correct_labels.is_empty() || !explanation_html.trim().is_empty() {
+                        body_html.push_str("<details><summary>Show Answer / Solution</summary>");
+                        if !correct_labels.is_empty() {
+                            body_html.push_str(&format!(
+                                "<p><strong>Correct Answer:</strong> {}</p>",
+                                correct_labels.join(", ")
+                            ));
+                        }
+                        if !explanation_html.trim().is_empty() {
+                            body_html.push_str(&format!(
+                                "<div><strong>Explanation / Solution:</strong> {}</div>",
+                                explanation_html
+                            ));
+                        }
+                        body_html.push_str("</details>\n");
+                    }
+                    body_html.push_str("<hr/>\n");
+
+                    if !question_html.trim().is_empty()
+                        || !option_values.is_empty()
+                        || !explanation_html.trim().is_empty()
+                    {
+                        let multi_select = assessment_type == "multi-select" || correct_count > 1;
+                        structured_questions.push(serde_json::json!({
+                            "prompt": question_html,
+                            "multi_select": multi_select,
+                            "options": option_values,
+                            "explanation": explanation_html,
+                        }));
+                    }
+                }
+            }
+
+            let quiz_payload = serde_json::json!({
+                "version": 1,
+                "title": req.lecture_title,
+                "udemy_url": quiz_url,
+                "questions": structured_questions,
+            });
+            let safe_json = serde_json::to_string(&quiz_payload)
+                .unwrap_or_else(|_| "{}".to_string())
+                .replace("</", "<\\/");
+
+            let html = format!(
+                "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><meta name=\"udeler-type\" content=\"quiz\"><title>{0}</title><style>body {{ font-family: system-ui, sans-serif; line-height: 1.6; max-width: 820px; margin: 40px auto; padding: 20px; }} img {{ max-width: 100%; }} details {{ margin: 12px 0; padding: 10px 14px; border-radius: 8px; background: #f3f4f6; }}</style></head><body><h1>{0}</h1><hr/>{1}<script type=\"application/json\" id=\"udeler-quiz-data\">{2}</script></body></html>",
+                req.lecture_title, body_html, safe_json
             );
             fs::write(&file_path, html).await?;
             let out_path = self
@@ -686,13 +1563,29 @@ impl Downloader {
             return Ok(out_path);
         }
 
-        // Resolve optimal video stream matching requested resolution
-        let (stream_url, ext) =
-            Self::select_stream_url(&details, &req.video_quality).ok_or_else(|| {
-                DownloadError::AssetUnavailable(
-                    "No stream URL available (possibly DRM-protected)".into(),
-                )
-            })?;
+        // Resolve optimal direct video stream, or fall back to non-DRM HLS `.m3u8` if available
+        let direct_stream = Self::select_stream_url(&details, &req.video_quality);
+        let hls_fallback_url = if direct_stream.is_none() {
+            Self::select_non_drm_hls_url(&details)
+        } else {
+            None
+        };
+
+        if direct_stream.is_none() && hls_fallback_url.is_none() {
+            return Err(DownloadError::AssetUnavailable(
+                "No stream URL available (possibly DRM-protected)".into(),
+            ));
+        }
+
+        let (mut ext, is_hls_mode, stream_url) = if let Some((url, e)) = direct_stream {
+            (e, false, url)
+        } else {
+            (
+                ".mp4".to_string(),
+                true,
+                hls_fallback_url.unwrap_or_default(),
+            )
+        };
 
         let final_file_path = target_dir.join(format!("{}{}", clean_lecture, ext));
         let final_vault_path = PathBuf::from(format!("{}.udeler", final_file_path.display()));
@@ -725,8 +1618,21 @@ impl Downloader {
                 return Err(DownloadError::Canceled);
             }
 
-            match self
-                .download_stream_verified(
+            let step_res = if is_hls_mode {
+                self.download_hls_stream(
+                    &stream_url,
+                    &req.video_quality,
+                    &temp_file_path,
+                    req.lecture_id,
+                    &progress_tx,
+                    &cancel_flag,
+                )
+                .await
+                .map(|actual_ext| {
+                    ext = actual_ext;
+                })
+            } else {
+                self.download_stream_verified(
                     &stream_url,
                     &temp_file_path,
                     req.lecture_id,
@@ -734,8 +1640,11 @@ impl Downloader {
                     &cancel_flag,
                 )
                 .await
-            {
-                Ok(_) => {
+                .map(|_| ())
+            };
+
+            match step_res {
+                Ok(()) => {
                     last_err = None;
                     break;
                 }
@@ -752,6 +1661,9 @@ impl Downloader {
         if let Some(err) = last_err {
             return Err(err);
         }
+
+        let final_file_path = target_dir.join(format!("{}{}", clean_lecture, ext));
+        let final_vault_path = PathBuf::from(format!("{}.udeler", final_file_path.display()));
 
         // Encrypt directly from staging to final .udeler path when Vault Mode is enabled,
         // avoiding an intermediate rename/copy of the plaintext file.
@@ -892,5 +1804,111 @@ mod tests {
                 ".mp4".to_string()
             ))
         );
+    }
+
+    #[test]
+    fn test_hls_master_variant_selection_and_drm_key_rejection() {
+        let master = "\
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+low/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
+med/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080
+high/index.m3u8
+";
+        let base = "https://hls-c.udemycdn.com/course1/master.m3u8";
+        assert_eq!(
+            Downloader::select_hls_variant_url(base, master, "720p").unwrap(),
+            Some("https://hls-c.udemycdn.com/course1/med/index.m3u8".to_string())
+        );
+        assert_eq!(
+            Downloader::select_hls_variant_url(base, master, "Highest").unwrap(),
+            Some("https://hls-c.udemycdn.com/course1/high/index.m3u8".to_string())
+        );
+        assert_eq!(
+            Downloader::select_hls_variant_url(base, master, "Lowest").unwrap(),
+            Some("https://hls-c.udemycdn.com/course1/low/index.m3u8".to_string())
+        );
+
+        let clear_media = "\
+#EXTM3U
+#EXT-X-TARGETDURATION:6
+#EXT-X-MAP:URI=\"init.mp4\"
+#EXTINF:6.0,
+seg001.m4s
+#EXTINF:6.0,
+seg002.m4s
+#EXT-X-ENDLIST
+";
+        let (init, segs) = Downloader::parse_hls_media_playlist(
+            "https://hls-c.udemycdn.com/course1/high/index.m3u8",
+            clear_media,
+        )
+        .unwrap();
+        assert_eq!(
+            init,
+            Some("https://hls-c.udemycdn.com/course1/high/init.mp4".to_string())
+        );
+        assert_eq!(segs.len(), 2);
+
+        let drm_media = "\
+#EXTM3U
+#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://drm.udemy.com/key\"
+#EXTINF:6.0,
+seg001.ts
+";
+        assert!(Downloader::parse_hls_media_playlist(base, drm_media).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_vault_v2_parallel_roundtrip_and_range_seek() {
+        let dir = std::env::temp_dir().join("udeler_vault_parallel_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 12.5 MB spanning 13 chunks (exercises multi-batch parallel encryption + partial final chunk)
+        let total_len = 12 * 1024 * 1024 + 512 * 1024;
+        let payload: Vec<u8> = (0..total_len).map(|i| ((i * 31) & 0xFF) as u8).collect();
+        let src = dir.join("big_lesson.mp4");
+        let enc = dir.join("big_lesson.mp4.udeler");
+        let dec = dir.join("big_lesson_dec.mp4");
+        std::fs::write(&src, &payload).unwrap();
+
+        let t0 = Instant::now();
+        encrypt_file_to_vault(&src, &enc).await.unwrap();
+        let enc_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        assert!(!src.exists());
+        assert!(enc.exists());
+
+        // Test O(1) chunk-range seeking across chunk boundary (chunk 2 -> chunk 4)
+        let idx = index_vault_v2(&enc).unwrap().expect("V2 index");
+        assert_eq!(idx.total_plain_len, total_len as u64);
+        assert_eq!(idx.chunks.len(), 13);
+
+        let range_start = (2 * VAULT_CHUNK_SIZE + 12345) as u64;
+        let range_end = (4 * VAULT_CHUNK_SIZE + 54321) as u64;
+        let slice = read_vault_v2_range(&enc, &idx, range_start, range_end).unwrap();
+        assert_eq!(
+            slice.as_slice(),
+            &payload[range_start as usize..=range_end as usize]
+        );
+
+        let t1 = Instant::now();
+        decrypt_vault_file(&enc, &dec).await.unwrap();
+        let dec_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        let restored = std::fs::read(&dec).unwrap();
+        assert_eq!(restored.len(), payload.len());
+        assert_eq!(restored, payload);
+
+        println!(
+            "Vault V2 parallel 12.5 MB: encrypt={:.1} ms ({:.0} MB/s), decrypt={:.1} ms ({:.0} MB/s)",
+            enc_ms,
+            (total_len as f64 / 1_048_576.0) / (enc_ms / 1000.0).max(0.0001),
+            dec_ms,
+            (total_len as f64 / 1_048_576.0) / (dec_ms / 1000.0).max(0.0001),
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
