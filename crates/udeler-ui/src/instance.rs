@@ -27,12 +27,13 @@ fn try_activate_at(lock_file: &PathBuf) -> bool {
         return false;
     };
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
         return false;
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
-    if stream.write_all(PING_CMD.as_bytes()).is_err() {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    if stream.write_all(PING_CMD.as_bytes()).is_err() || stream.flush().is_err() {
         return false;
     }
     let mut reader = BufReader::new(stream);
@@ -79,21 +80,27 @@ impl InstanceGuard {
                 while !stop_bg.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
-                            let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                            // On macOS/BSD, accepted sockets inherit O_NONBLOCK from the listener;
+                            // reset to blocking mode so read_line respects read_timeout instead of
+                            // immediately failing with WouldBlock.
+                            let _ = stream.set_nonblocking(false);
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                            let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
                             let mut reader = BufReader::new(stream.try_clone().unwrap_or(stream));
                             let mut line = String::new();
                             if reader.read_line(&mut line).is_ok() && line.trim() == PING_CMD.trim()
                             {
-                                let _ = reader.into_inner().write_all(ACK_RESP.as_bytes());
+                                let mut inner = reader.into_inner();
+                                let _ = inner.write_all(ACK_RESP.as_bytes());
+                                let _ = inner.flush();
                                 cb();
                             }
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(120));
+                            std::thread::sleep(Duration::from_millis(50));
                         }
                         Err(_) => {
-                            std::thread::sleep(Duration::from_millis(250));
+                            std::thread::sleep(Duration::from_millis(200));
                         }
                     }
                 }
