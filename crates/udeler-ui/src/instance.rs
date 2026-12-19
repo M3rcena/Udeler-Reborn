@@ -129,6 +129,7 @@ impl InstanceGuard {
         F: Fn() + Send + Sync + 'static,
     {
         if let Some(parent) = port_file.parent() {
+            #[cfg(unix)]
             let existed = parent.exists();
             let _ = fs::create_dir_all(parent);
             #[cfg(unix)]

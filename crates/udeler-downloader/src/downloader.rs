@@ -2326,6 +2326,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_vault_file_roundtrip() {
+        Vault::set_allow_legacy_key_writes(true);
         let dir = std::env::temp_dir().join("udeler_vault_roundtrip_test");
         let _ = fs::remove_dir_all(&dir).await;
         fs::create_dir_all(&dir).await.unwrap();
@@ -2470,6 +2471,7 @@ seg001.ts
 
     #[tokio::test]
     async fn test_vault_v2_parallel_roundtrip_and_range_seek() {
+        Vault::set_allow_legacy_key_writes(true);
         let dir = std::env::temp_dir().join("udeler_vault_parallel_test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2521,6 +2523,7 @@ seg001.ts
 
     #[tokio::test]
     async fn test_vault_v3_rejects_oversized_ct_len_truncated_and_reordered_chunks() {
+        Vault::set_allow_legacy_key_writes(true);
         let dir =
             std::env::temp_dir().join(format!("udeler_vault_tamper_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

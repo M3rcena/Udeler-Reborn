@@ -39,6 +39,7 @@ pub fn write_file_atomic_private(path: &std::path::Path, data: &[u8]) -> std::io
     use std::io::Write;
 
     if let Some(parent) = path.parent() {
+        #[cfg(unix)]
         let existed = parent.exists();
         fs::create_dir_all(parent)?;
         #[cfg(unix)]

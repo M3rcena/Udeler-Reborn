@@ -159,34 +159,50 @@ async function uploadToStorage(token: string, fileName: string, content: string)
   return parsed.data.id;
 }
 
-function parseArgs(): { dryRun: boolean; translationsDir: string | null; autoApprove: boolean } {
+function parseArgs(): {
+  dryRun: boolean;
+  translationsDir: string | null;
+  autoApprove: boolean;
+  onlyLang: string | null;
+} {
   const args = process.argv.slice(2);
   let dryRun = false;
   let translationsDir: string | null = null;
   let autoApprove = false;
+  let onlyLang: string | null = null;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--dry-run") {
       dryRun = true;
     } else if (args[i] === "--with-translations" && args[i + 1]) {
       translationsDir = path.resolve(REPO_ROOT, args[++i]);
+    } else if (args[i] === "--lang" && args[i + 1]) {
+      onlyLang = args[++i].trim().toLowerCase();
     } else if (args[i] === "--auto-approve") {
       autoApprove = true;
     } else if (args[i] === "--help" || args[i] === "-h") {
       console.log(
-        "Usage: node scripts/crowdin-upload-source.ts [--dry-run] [--with-translations <dir>] [--auto-approve]\n\n" +
+        "Usage: node scripts/crowdin-upload-source.ts [--dry-run] [--with-translations <dir>] [--lang <stem|code>] [--auto-approve]\n\n" +
           "  --dry-run                   Validate & strip _meta locally without calling Crowdin\n" +
           "  --with-translations <dir>   Also upload translated JSONs from <dir> (automatically strips _meta)\n" +
+          "  --lang <stem|code>          Limit --with-translations to a single language (e.g. Greek or el)\n" +
           "  --auto-approve              Mark uploaded translations as approved on Crowdin"
       );
       process.exit(0);
     }
   }
-  return { dryRun, translationsDir, autoApprove };
+  return { dryRun, translationsDir, autoApprove, onlyLang };
+}
+
+function matchesOnlyLang(file: string, onlyLang: string | null): boolean {
+  if (!onlyLang) return true;
+  const stem = path.basename(file, ".json").toLowerCase();
+  const langId = (STEM_TO_CROWDIN_LANG[stem] || stem).toLowerCase();
+  return stem === onlyLang || langId === onlyLang;
 }
 
 async function main(): Promise<void> {
-  const { dryRun, translationsDir, autoApprove } = parseArgs();
+  const { dryRun, translationsDir, autoApprove, onlyLang } = parseArgs();
 
   if (!fs.existsSync(SOURCE_PATH)) {
     throw new Error(`Source locale not found: ${SOURCE_PATH}`);
@@ -204,7 +220,9 @@ async function main(): Promise<void> {
     if (translationsDir && fs.existsSync(translationsDir)) {
       const files = fs
         .readdirSync(translationsDir)
-        .filter((f) => f.endsWith(".json") && f !== CROWDIN_SOURCE_NAME);
+        .filter(
+          (f) => f.endsWith(".json") && f !== CROWDIN_SOURCE_NAME && matchesOnlyLang(f, onlyLang)
+        );
       for (const file of files) {
         const stem = path.basename(file, ".json");
         const langId = STEM_TO_CROWDIN_LANG[stem.toLowerCase()] || stem;
@@ -265,7 +283,9 @@ async function main(): Promise<void> {
     }
     const files = fs
       .readdirSync(translationsDir)
-      .filter((f) => f.endsWith(".json") && f !== CROWDIN_SOURCE_NAME)
+      .filter(
+        (f) => f.endsWith(".json") && f !== CROWDIN_SOURCE_NAME && matchesOnlyLang(f, onlyLang)
+      )
       .sort();
 
     for (const file of files) {
