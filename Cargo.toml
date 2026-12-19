@@ -7,3 +7,10 @@ members = [
 ]
 default-members = ["crates/udeler-ui"]
 resolver = "2"
+
+# Keep crypto & hashing at full hardware-accelerated speed even in `cargo run` dev builds
+[profile.dev.package.ring]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
