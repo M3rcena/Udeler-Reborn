@@ -18,6 +18,9 @@ tracing = "0.1"
 ring = "0.17"
 sha2 = "0.11"
 base64 = "0.23"
+keyring = "4.2"
+subtle = "2.6"
+zeroize = "1.9"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

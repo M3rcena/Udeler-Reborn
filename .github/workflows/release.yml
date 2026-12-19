@@ -7,24 +7,26 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows:
     name: Build Windows (x86_64)
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Build Release Binary
-        run: cargo build --release --package udeler-ui
+      - name: Build Release Binary (Locked)
+        run: cargo build --release --locked --package udeler-ui
 
       - name: Package Windows Artifacts
         shell: pwsh
@@ -36,7 +38,7 @@ jobs:
           Compress-Archive -Path dist/portable/* -DestinationPath dist/Udeler-Reborn-windows-x86_64.zip -Force
 
       - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-windows
           path: |
@@ -46,6 +48,8 @@ jobs:
   build-macos:
     name: Build macOS (${{ matrix.arch }})
     runs-on: macos-14
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -56,18 +60,18 @@ jobs:
             target: x86_64-apple-darwin
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Build Release Binary
-        run: cargo build --release --package udeler-ui --target ${{ matrix.target }}
+      - name: Build Release Binary (Locked)
+        run: cargo build --release --locked --package udeler-ui --target ${{ matrix.target }}
 
       - name: Package macOS App Bundle & DMG
         shell: bash
@@ -114,14 +118,21 @@ jobs:
           </plist>
           EOF
 
-          codesign --force --deep --sign - "${APP_DIR}" || true
+          # Fail loudly if codesigning fails instead of silently swallowing errors.
+          # Uses Developer ID signing when APPLE_SIGNING_IDENTITY is configured, else verified ad-hoc.
+          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            codesign --force --deep --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${APP_DIR}"
+          else
+            codesign --force --deep --sign - "${APP_DIR}"
+          fi
+          codesign --verify --deep --strict "${APP_DIR}"
           ln -s /Applications dist/dmg_root/Applications
           hdiutil create -volname "Udeler Reborn" -srcfolder dist/dmg_root -ov -format UDZO \
             "dist/Udeler-Reborn-macos-${{ matrix.arch }}.dmg"
           tar -C dist/dmg_root -czf "dist/Udeler-Reborn-macos-${{ matrix.arch }}.tar.gz" "Udeler Reborn.app"
 
       - name: Upload macOS Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-macos-${{ matrix.arch }}
           path: |
@@ -131,9 +142,11 @@ jobs:
   build-linux:
     name: Build Linux (x86_64 — AppImage, DEB, RPM, Tarball)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Linux Build & Packaging Dependencies
         run: |
@@ -148,13 +161,13 @@ jobs:
             file
 
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Build Release Binary
-        run: cargo build --release --package udeler-ui
+      - name: Build Release Binary (Locked)
+        run: cargo build --release --locked --package udeler-ui
 
       - name: Package Portable Tarball, DEB, RPM, and AppImage
         shell: bash
@@ -272,7 +285,7 @@ jobs:
             "${APPDIR}" dist/Udeler-Reborn-linux-x86_64.AppImage
 
       - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-linux
           path: |
@@ -286,26 +299,43 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Download All Build Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: Generate SHA-256 Checksums
+      - name: Generate SHA-256 Checksums & Ed25519 Signature
         shell: bash
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_PEM }}
         run: |
+          set -euo pipefail
           cd release-assets
           sha256sum * > SHA256SUMS.txt
+          if [[ -n "${RELEASE_SIGNING_PRIVATE_KEY_PEM:-}" ]]; then
+            KEY_FILE="$(mktemp)"
+            trap 'rm -f "${KEY_FILE}"' EXIT
+            chmod 600 "${KEY_FILE}"
+            printf '%s\n' "${RELEASE_SIGNING_PRIVATE_KEY_PEM}" > "${KEY_FILE}"
+            openssl pkeyutl -sign -inkey "${KEY_FILE}" -rawin -in SHA256SUMS.txt \
+              | base64 -w 0 > SHA256SUMS.txt.sig
+            echo "Signed SHA256SUMS.txt with Ed25519 release signing key."
+          else
+            echo "::warning::RELEASE_SIGNING_PRIVATE_KEY_PEM secret not set; publishing SHA256SUMS.txt without Ed25519 signature."
+          fi
 
-      - name: Create Single GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-assets/*
-          draft: true
-          prerelease: false
-          generate_release_notes: true
+      - name: Create Draft GitHub Release (Native gh CLI)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" release-assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --draft \
+            --generate-notes

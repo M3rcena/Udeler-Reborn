@@ -57,21 +57,139 @@ fn to_profile_items(profiles: &[SavedProfile]) -> Vec<ProfileItem> {
         .collect()
 }
 
+const MAX_IMAGE_CACHE_BYTES: usize = 5 * 1024 * 1024; // 5 MB max avatar / thumbnail
+
+/// Validates that a cache filename identifier contains only `[A-Za-z0-9_-]` (1..=64 chars)
+/// so a tampered `settings.json` profile `id` (e.g. `../../evil`) can never escape the cache dir.
+fn is_safe_cache_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Detects real image format from magic headers (JPEG, PNG, GIF, WebP) so arbitrary HTML/text/
+/// executables are rejected AND the cached file always receives the exact matching extension.
+fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("jpg");
+    }
+    if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some("png");
+    }
+    if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        return Some("gif");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    None
+}
+
+fn find_cached_image_path(cache_dir: &std::path::Path, stem: &str) -> Option<PathBuf> {
+    for ext in ["jpg", "png", "webp", "gif"] {
+        let p = cache_dir.join(format!("{}.{}", stem, ext));
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn build_safe_image_client() -> reqwest::Client {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many image redirects");
+        }
+        if udeler_downloader::downloader::validate_download_url(attempt.url().as_str()).is_err() {
+            return attempt.error("Blocked unsafe image redirect");
+        }
+        attempt.follow()
+    });
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(redirect_policy)
+        .build()
+        .unwrap_or_default()
+}
+
+/// Fetches a remote image over validated HTTPS (blocking SSRF/HTTP), checks `Content-Type: image/*`,
+/// caps size to 5 MB via chunked streaming, validates image magic bytes, and writes atomically.
+async fn fetch_validated_image_to_cache(
+    client: &reqwest::Client,
+    url: &str,
+    cache_dir: &std::path::Path,
+    stem: &str,
+) -> Option<PathBuf> {
+    if !is_safe_cache_id(stem) {
+        return None;
+    }
+    if udeler_downloader::downloader::validate_download_url(url).is_err() {
+        return None;
+    }
+    let mut resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let ct_ok = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.trim().to_ascii_lowercase().starts_with("image/"));
+    if !ct_ok {
+        return None;
+    }
+    if resp
+        .content_length()
+        .is_some_and(|l| l > MAX_IMAGE_CACHE_BYTES as u64)
+    {
+        return None;
+    }
+
+    let mut data = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        if data.len().saturating_add(chunk.len()) > MAX_IMAGE_CACHE_BYTES {
+            return None;
+        }
+        data.extend_from_slice(&chunk);
+    }
+    let ext = detect_image_extension(&data)?;
+    let dest_path = cache_dir.join(format!("{}.{}", stem, ext));
+
+    let rand_id = u64::from_le_bytes(udeler_core::vault::Vault::random_bytes::<8>());
+    let tmp_path = cache_dir.join(format!("{}.{}.{}.tmp", stem, std::process::id(), rand_id));
+    if tokio::fs::write(&tmp_path, &data).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return None;
+    }
+    if tokio::fs::rename(&tmp_path, &dest_path).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return None;
+    }
+    Some(dest_path)
+}
+
 fn spawn_avatar_loader(weak_window: slint::Weak<MainWindow>, profiles: Vec<SavedProfile>) {
     tokio::spawn(async move {
         let cache_dir = directories::BaseDirs::new()
             .map(|b| b.cache_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .unwrap_or_else(std::env::temp_dir)
             .join("udeler")
             .join("avatars");
         let _ = tokio::fs::create_dir_all(&cache_dir).await;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&cache_dir, std::fs::Permissions::from_mode(0o700));
+        }
 
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .unwrap_or_default();
+        let client = build_safe_image_client();
 
         for prof in profiles {
+            if !is_safe_cache_id(&prof.id) {
+                continue;
+            }
             let Some(avatar_url) = prof.avatar_url else {
                 continue;
             };
@@ -79,32 +197,35 @@ fn spawn_avatar_loader(weak_window: slint::Weak<MainWindow>, profiles: Vec<Saved
                 continue;
             }
 
-            let file_path = cache_dir.join(format!("{}.jpg", prof.id));
-            if !file_path.exists() {
-                if let Ok(resp) = client.get(&avatar_url).send().await {
-                    if let Ok(bytes) = resp.bytes().await {
-                        let _ = tokio::fs::write(&file_path, bytes).await;
-                    }
+            let file_path = match find_cached_image_path(&cache_dir, &prof.id) {
+                Some(p) => Some(p),
+                None => {
+                    fetch_validated_image_to_cache(&client, &avatar_url, &cache_dir, &prof.id).await
                 }
-            }
+            };
 
-            if file_path.exists() {
+            if let Some(target_path) = file_path {
                 let weak = weak_window.clone();
                 let prof_id = prof.id.clone();
-                let target_path = file_path.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
-                        if let Ok(loaded_img) = slint::Image::load_from_path(&target_path) {
-                            let model = ui.get_profiles();
-                            for i in 0..model.row_count() {
-                                if let Some(mut item) = model.row_data(i) {
-                                    if item.id.as_str() == prof_id {
-                                        item.avatar = loaded_img;
-                                        item.has_avatar = true;
-                                        model.set_row_data(i, item);
-                                        break;
+                        match slint::Image::load_from_path(&target_path) {
+                            Ok(loaded_img) => {
+                                let model = ui.get_profiles();
+                                for i in 0..model.row_count() {
+                                    if let Some(mut item) = model.row_data(i) {
+                                        if item.id.as_str() == prof_id {
+                                            item.avatar = loaded_img;
+                                            item.has_avatar = true;
+                                            model.set_row_data(i, item);
+                                            break;
+                                        }
                                     }
                                 }
+                            }
+                            Err(_) => {
+                                // Remove invalid/undecodable cached file
+                                let _ = std::fs::remove_file(&target_path);
                             }
                         }
                     }
@@ -619,15 +740,12 @@ fn spawn_thumbnail_loader(weak_window: slint::Weak<MainWindow>, courses: Vec<Ude
     tokio::spawn(async move {
         let cache_dir = directories::BaseDirs::new()
             .map(|b| b.cache_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .unwrap_or_else(std::env::temp_dir)
             .join("udeler")
             .join("thumbnails");
         let _ = tokio::fs::create_dir_all(&cache_dir).await;
 
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .unwrap_or_default();
+        let client = build_safe_image_client();
 
         for course in courses {
             let Some(img_url) = course.image_url else {
@@ -636,32 +754,32 @@ fn spawn_thumbnail_loader(weak_window: slint::Weak<MainWindow>, courses: Vec<Ude
             if img_url.trim().is_empty() {
                 continue;
             }
-            let file_path = cache_dir.join(format!("{}.jpg", course.id));
+            let stem = course.id.to_string();
+            let file_path = match find_cached_image_path(&cache_dir, &stem) {
+                Some(p) => Some(p),
+                None => fetch_validated_image_to_cache(&client, &img_url, &cache_dir, &stem).await,
+            };
 
-            if !file_path.exists() {
-                if let Ok(resp) = client.get(&img_url).send().await {
-                    if let Ok(bytes) = resp.bytes().await {
-                        let _ = tokio::fs::write(&file_path, bytes).await;
-                    }
-                }
-            }
-
-            if file_path.exists() {
+            if let Some(target_path) = file_path {
                 let weak = weak_window.clone();
                 let course_id = course.id as i32;
-                let target_path = file_path.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
-                        if let Ok(loaded_img) = slint::Image::load_from_path(&target_path) {
-                            let current_model = ui.get_courses();
-                            for i in 0..current_model.row_count() {
-                                if let Some(mut item) = current_model.row_data(i) {
-                                    if item.id == course_id {
-                                        item.thumb = loaded_img;
-                                        current_model.set_row_data(i, item);
-                                        break;
+                        match slint::Image::load_from_path(&target_path) {
+                            Ok(loaded_img) => {
+                                let current_model = ui.get_courses();
+                                for i in 0..current_model.row_count() {
+                                    if let Some(mut item) = current_model.row_data(i) {
+                                        if item.id == course_id {
+                                            item.thumb = loaded_img;
+                                            current_model.set_row_data(i, item);
+                                            break;
+                                        }
                                     }
                                 }
+                            }
+                            Err(_) => {
+                                let _ = std::fs::remove_file(&target_path);
                             }
                         }
                     }
@@ -1137,13 +1255,263 @@ fn recompute_curriculum_saved_state(ui: &MainWindow) {
     ui.set_curriculum_all_saved(downloadable > 0 && saved == downloadable);
 }
 
+const MAX_SELF_UPDATE_BYTES: u64 = 250 * 1024 * 1024; // 250 MB hard cap
+const MAX_CHECKSUMS_FILE_BYTES: usize = 256 * 1024; // 256 KB cap on SHA256SUMS.txt
+/// Optional embedded raw 32-byte (64-hex-char) Ed25519 release signing public key.
+/// Once you generate a signing keypair (`openssl genpkey -algorithm ED25519`), store the PEM
+/// private key in GitHub Secret `RELEASE_SIGNING_PRIVATE_KEY_PEM` and paste the 64-char hex raw
+/// public key here to require cryptographic Ed25519 verification of `SHA256SUMS.txt.sig` on every
+/// self-update.
+const RELEASE_ED25519_PUBKEY_HEX: Option<&str> = None;
+
 #[derive(Clone, Debug)]
 struct GithubReleaseInfo {
     tag_name: String,
     name: String,
     body: String,
     html_url: String,
+    download_asset_name: Option<String>,
     download_asset_url: Option<String>,
+    checksums_url: Option<String>,
+    checksums_sig_url: Option<String>,
+}
+
+/// Validates that a URL is strictly `https://` or `http://` with no embedded credentials
+/// or control characters — prevents handing `file://`, `smb://`, or OS-handler URIs to `open::that`.
+fn is_safe_http_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let Ok(parsed) = reqwest::Url::parse(trimmed) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "https" | "http")
+        && parsed.host_str().is_some_and(|h| !h.is_empty())
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+}
+
+fn open_safe_http_url(raw: &str) {
+    if is_safe_http_url(raw) {
+        let _ = open::that(raw.trim());
+    } else {
+        tracing::warn!("Blocked attempt to open unsafe external URL scheme");
+    }
+}
+
+/// Strict allowlist of non-executable media, image, text, and document extensions that may be
+/// handed to the OS default viewer. Everything else (e.g. `.exe`, `.bat`, `.sh`, `.lnk`, `.jar`,
+/// `.hta`, `.dmg`, `.pkg`) is revealed in the file manager instead of executed.
+fn is_safe_openable_file_extension(path: &std::path::Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "mp4"
+            | "m4v"
+            | "mkv"
+            | "webm"
+            | "mov"
+            | "ts"
+            | "avi"
+            | "wmv"
+            | "flv"
+            | "ogg"
+            | "mp3"
+            | "wav"
+            | "m4a"
+            | "flac"
+            | "aac"
+            | "opus"
+            | "pdf"
+            | "txt"
+            | "md"
+            | "csv"
+            | "json"
+            | "vtt"
+            | "srt"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "svg"
+            | "docx"
+            | "xlsx"
+            | "pptx"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "rtf"
+            | "epub"
+    )
+}
+
+fn open_local_file_safely(path: &std::path::Path) {
+    if is_safe_openable_file_extension(path) {
+        let _ = open::that(path);
+    } else {
+        tools::reveal_in_file_manager(path);
+    }
+}
+
+/// Validates that a self-update download URL is HTTPS and hosted strictly on GitHub's release domains.
+fn validate_github_release_asset_url(raw_url: &str) -> Result<(), String> {
+    let parsed =
+        reqwest::Url::parse(raw_url.trim()).map_err(|e| format!("Invalid update URL: {}", e))?;
+    if parsed.scheme() != "https" {
+        return Err("Update URL must use HTTPS".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Update URL must not contain credentials".into());
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let allowed = host == "github.com"
+        || host == "objects.githubusercontent.com"
+        || host == "release-assets.githubusercontent.com";
+    if !allowed {
+        return Err(format!("Blocked untrusted update host: {}", host));
+    }
+    Ok(())
+}
+
+/// Parses a `sha256sum`-format `SHA256SUMS.txt` file and returns the 64-char lowercase hex
+/// digest for `asset_name`, if present and well-formed.
+fn parse_sha256sum_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
+    for raw_line in sums_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(2, char::is_whitespace);
+        let hash = parts.next()?.trim().to_ascii_lowercase();
+        let file_part = parts
+            .next()?
+            .trim()
+            .trim_start_matches('*')
+            .trim_start_matches("./");
+        let base_name = std::path::Path::new(file_part)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(file_part);
+        if hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            && (file_part == asset_name || base_name == asset_name)
+        {
+            return Some(hash);
+        }
+    }
+    None
+}
+
+/// Builds a collision-free temporary decrypted filename incorporating a hash of the source
+/// course path + lecture ID so two courses with `01 - Intro.mp4` never overwrite each other.
+fn build_unique_playback_filename(enc_path: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let raw_name = enc_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("lesson.mp4.udeler");
+    let plain_name = raw_name.strip_suffix(".udeler").unwrap_or(raw_name);
+    let safe_name = udeler_downloader::downloader::sanitize_filename(plain_name);
+
+    let mut hasher = Sha256::new();
+    hasher.update(enc_path.to_string_lossy().as_bytes());
+    let digest = hasher.finalize();
+    let short_hash: String = digest
+        .iter()
+        .take(4)
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    format!("{}_{}", short_hash, safe_name)
+}
+
+/// Deletes ONLY Udeler-owned files inside `root` (entries recorded in `.udeler-manifest.json`
+/// plus files bearing Udeler markers like `[ID_<digits>]`, `.udeler`, or `.quiz.html`), pruning
+/// only directories emptied by removing those Udeler files. Unrelated user data in a shared root
+/// (e.g. `~/Downloads` or `~`) is NEVER deleted.
+fn delete_udeler_files_in_root(root: &std::path::Path) {
+    let manifest = udeler_core::manifest::IntegrityManifest::load(root);
+    let mut touched_dirs: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+
+    // 1. Delete every file explicitly tracked in .udeler-manifest.json (verified inside root)
+    for rel in manifest.files.keys() {
+        let candidate = root.join(rel);
+        if candidate.is_file()
+            && udeler_downloader::downloader::ensure_within_root(root, &candidate).is_ok()
+        {
+            if let Some(p) = candidate.parent() {
+                touched_dirs.insert(p.to_path_buf());
+                if let Some(gp) = p.parent() {
+                    touched_dirs.insert(gp.to_path_buf());
+                }
+            }
+            let _ = std::fs::remove_file(&candidate);
+        }
+    }
+
+    // 2. Also delete any Udeler-marked files (e.g. legacy downloads predating manifest)
+    fn sweep_marked(
+        dir: &std::path::Path,
+        touched: &mut std::collections::BTreeSet<PathBuf>,
+        depth: usize,
+    ) {
+        if depth > 4 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let p = entry.path();
+            if p.is_dir() {
+                sweep_marked(&p, touched, depth + 1);
+            } else if p.is_file() && tools::is_udeler_managed_file(&p) {
+                if let Some(parent) = p.parent() {
+                    touched.insert(parent.to_path_buf());
+                    if let Some(gp) = parent.parent() {
+                        touched.insert(gp.to_path_buf());
+                    }
+                }
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+    sweep_marked(root, &mut touched_dirs, 0);
+
+    // 3. Prune ONLY the directories we removed Udeler files from (deepest first; remove_dir only
+    //    succeeds when empty, and never removes `root` itself)
+    let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut sorted_dirs: Vec<PathBuf> = touched_dirs.into_iter().collect();
+    sorted_dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for d in sorted_dirs {
+        let canon_d = std::fs::canonicalize(&d).unwrap_or_else(|_| d.clone());
+        if canon_d != canon_root && canon_d.starts_with(&canon_root) {
+            let _ = std::fs::remove_dir(&d);
+        }
+    }
+
+    // 4. Clean Udeler's own dotfiles (.udeler-manifest.json and .blobs)
+    let manifest_path = udeler_core::manifest::IntegrityManifest::manifest_path(root);
+    if manifest_path.exists() {
+        let _ = std::fs::remove_file(&manifest_path);
+    }
+    let blobs_dir = root.join(".blobs");
+    if blobs_dir.is_dir() {
+        let _ = std::fs::remove_dir_all(&blobs_dir);
+    }
 }
 
 fn parse_semver(s: &str) -> Vec<u32> {
@@ -1318,26 +1686,83 @@ async fn fetch_latest_github_release() -> Result<GithubReleaseInfo, String> {
         .unwrap_or("")
         .to_string();
 
-    let download_asset_url = json
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .and_then(|arr| select_platform_asset(arr))
-        .map(|(_, u)| u);
+    let assets_arr = json.get("assets").and_then(|v| v.as_array());
+    let selected = assets_arr.and_then(|arr| select_platform_asset(arr));
+    let download_asset_name = selected.as_ref().map(|(n, _)| n.clone());
+    let download_asset_url = selected.map(|(_, u)| u);
+    let checksums_url = assets_arr.and_then(|arr| {
+        arr.iter().find_map(|a| {
+            let n = a.get("name").and_then(|v| v.as_str())?;
+            if n.eq_ignore_ascii_case("SHA256SUMS.txt") {
+                a.get("browser_download_url")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            } else {
+                None
+            }
+        })
+    });
+    let checksums_sig_url = assets_arr.and_then(|arr| {
+        arr.iter().find_map(|a| {
+            let n = a.get("name").and_then(|v| v.as_str())?;
+            if n.eq_ignore_ascii_case("SHA256SUMS.txt.sig") {
+                a.get("browser_download_url")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            } else {
+                None
+            }
+        })
+    });
 
     Ok(GithubReleaseInfo {
         tag_name,
         name,
         body,
         html_url,
+        download_asset_name,
         download_asset_url,
+        checksums_url,
+        checksums_sig_url,
     })
 }
 
-async fn download_and_apply_self_update<F>(url: &str, on_progress: F) -> Result<(), String>
+/// Downloads and applies a verified self-update:
+/// 1. Refuses downgrades (`tag_name` must be strictly newer than current `CARGO_PKG_VERSION`).
+/// 2. Enforces HTTPS + GitHub release host allowlist across all redirects.
+/// 3. Downloads `SHA256SUMS.txt` from the release and requires a valid SHA-256 entry for the asset.
+/// 4. Caps download size at `MAX_SELF_UPDATE_BYTES` (250 MB) and verifies exact SHA-256 in
+///    constant time before replacing the running binary.
+async fn download_and_apply_self_update<F>(
+    rel: &GithubReleaseInfo,
+    on_progress: F,
+) -> Result<(), String>
 where
     F: Fn(f32) + Send + Sync,
 {
+    use sha2::{Digest, Sha256};
     use tokio::io::AsyncWriteExt;
+
+    let current_v = parse_semver(env!("CARGO_PKG_VERSION"));
+    let target_v = parse_semver(&rel.tag_name);
+    if target_v.is_empty() || target_v <= current_v {
+        return Err(format!(
+            "Refusing update to non-newer version '{}' (current: v{})",
+            rel.tag_name,
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
+
+    let (asset_name, url) = match (&rel.download_asset_name, &rel.download_asset_url) {
+        (Some(n), Some(u)) => (n.as_str(), u.as_str()),
+        _ => return Err("Release has no matching binary asset for this platform".into()),
+    };
+    let checksums_url = rel.checksums_url.as_deref().ok_or_else(|| {
+        "Release is missing SHA256SUMS.txt — refusing unverified update".to_string()
+    })?;
+
+    validate_github_release_asset_url(url)?;
+    validate_github_release_asset_url(checksums_url)?;
 
     let lower_url = url.to_lowercase();
     for ext in [".dmg", ".deb", ".rpm", ".zip", ".tar.gz", ".msi", ".pkg"] {
@@ -1348,6 +1773,79 @@ where
             ));
         }
     }
+
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if let Err(e) = validate_github_release_asset_url(attempt.url().as_str()) {
+            return attempt.error(e);
+        }
+        attempt.follow()
+    });
+    let client = reqwest::Client::builder()
+        .user_agent("Udeler-Reborn")
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .redirect(redirect_policy)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    // Fetch and parse SHA256SUMS.txt first before touching disk
+    let mut sums_resp = client
+        .get(checksums_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {}", e))?;
+    if !sums_resp.status().is_success() {
+        return Err(format!(
+            "Failed to fetch SHA256SUMS.txt: HTTP {}",
+            sums_resp.status()
+        ));
+    }
+    let mut sums_bytes = Vec::new();
+    while let Some(chunk) = sums_resp.chunk().await.map_err(|e| e.to_string())? {
+        if sums_bytes.len().saturating_add(chunk.len()) > MAX_CHECKSUMS_FILE_BYTES {
+            return Err("SHA256SUMS.txt exceeded 256 KB safety limit".into());
+        }
+        sums_bytes.extend_from_slice(&chunk);
+    }
+
+    // If an Ed25519 release public key is embedded, cryptographically verify SHA256SUMS.txt.sig
+    if let Some(pubkey_hex) = RELEASE_ED25519_PUBKEY_HEX {
+        let sig_url = rel.checksums_sig_url.as_deref().ok_or_else(|| {
+            "Release is missing SHA256SUMS.txt.sig — refusing unsigned update".to_string()
+        })?;
+        validate_github_release_asset_url(sig_url)?;
+        let mut sig_resp = client
+            .get(sig_url)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to fetch SHA256SUMS.txt.sig: {}", e))?;
+        if !sig_resp.status().is_success() {
+            return Err(format!(
+                "Failed to fetch SHA256SUMS.txt.sig: HTTP {}",
+                sig_resp.status()
+            ));
+        }
+        let mut sig_bytes = Vec::new();
+        while let Some(chunk) = sig_resp.chunk().await.map_err(|e| e.to_string())? {
+            if sig_bytes.len().saturating_add(chunk.len()) > 4096 {
+                return Err("SHA256SUMS.txt.sig exceeded 4 KB safety limit".into());
+            }
+            sig_bytes.extend_from_slice(&chunk);
+        }
+        let sig_b64 = String::from_utf8_lossy(&sig_bytes);
+        udeler_core::vault::verify_ed25519_signature(pubkey_hex, &sums_bytes, &sig_b64)?;
+    }
+
+    let sums_text = String::from_utf8_lossy(&sums_bytes);
+    let expected_sha256 = parse_sha256sum_for_asset(&sums_text, asset_name).ok_or_else(|| {
+        format!(
+            "SHA256SUMS.txt did not contain a checksum for '{}' — refusing unverified update",
+            asset_name
+        )
+    })?;
 
     let current_exe = resolve_self_update_target()?;
     let parent_dir = current_exe
@@ -1365,15 +1863,6 @@ where
         )
     })?;
 
-    let client = reqwest::Client::builder()
-        .user_agent("Udeler-Reborn")
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp_path);
-            e.to_string()
-        })?;
-
     let mut resp = client.get(url).send().await.map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
         e.to_string()
@@ -1384,12 +1873,25 @@ where
     }
 
     let total_bytes = resp.content_length().unwrap_or(0);
+    if total_bytes > MAX_SELF_UPDATE_BYTES {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!(
+            "Update binary size ({} bytes) exceeds 250 MB safety cap",
+            total_bytes
+        ));
+    }
     let mut downloaded: u64 = 0;
+    let mut hasher = Sha256::new();
 
     while let Some(chunk) = resp.chunk().await.map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
         e.to_string()
     })? {
+        if downloaded.saturating_add(chunk.len() as u64) > MAX_SELF_UPDATE_BYTES {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err("Update download exceeded 250 MB safety cap".into());
+        }
+        hasher.update(&chunk);
         file.write_all(&chunk).await.map_err(|e| {
             let _ = std::fs::remove_file(&tmp_path);
             e.to_string()
@@ -1403,6 +1905,18 @@ where
 
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
+
+    // Mandatory constant-time SHA-256 verification before renaming over the live executable
+    let computed_sha256: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    if !udeler_core::vault::constant_time_eq(computed_sha256.as_bytes(), expected_sha256.as_bytes())
+    {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err("SHA-256 checksum mismatch — update binary rejected".into());
+    }
 
     #[cfg(unix)]
     {
@@ -1443,6 +1957,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     info!("Starting Udeler Reborn v4 (Pure Rust)...");
     cleanup_old_binary();
+    tools::cleanup_playback_cache();
 
     let vault = Arc::new(Vault::new());
     let mut settings = AppSettings::load();
@@ -1508,7 +2023,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *rel_slot.lock().await = Some(rel.clone());
 
                 if has_newer {
-                    if let Some(asset_url) = &rel.download_asset_url {
+                    if rel.download_asset_url.is_some() && rel.checksums_url.is_some() {
                         let w = splash_weak.clone();
                         let tag = rel.tag_name.clone();
                         let _ = slint::invoke_from_event_loop(move || {
@@ -1519,7 +2034,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
 
                         let splash_prog = splash_weak.clone();
-                        if download_and_apply_self_update(asset_url, move |pct| {
+                        if download_and_apply_self_update(&rel, move |pct| {
                             let w = splash_prog.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(s) = w.upgrade() {
@@ -1623,7 +2138,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app_window
             .global::<I18n>()
             .on_translate(move |key, fallback, _rev| {
-                let lang = active_lang_cb.read().unwrap();
+                let lang = active_lang_cb.read().unwrap_or_else(|e| e.into_inner());
                 i18n_cb
                     .translate(&lang, key.as_str(), fallback.as_str())
                     .into()
@@ -1847,7 +2362,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app_window.on_select_language(move |lang_code| {
             let state = state.clone();
             let code_str = lang_code.to_string();
-            *active_lang.write().unwrap() = code_str.clone();
+            *active_lang.write().unwrap_or_else(|e| e.into_inner()) = code_str.clone();
 
             if let Some(ui) = weak_window.upgrade() {
                 let i18n_global = ui.global::<I18n>();
@@ -1905,7 +2420,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 match AuthService::validate_token(&raw_token, saved_prof.subdomain.clone()).await {
                     Ok((creds, live_profile)) => {
-                        let client = Arc::new(UdemyClient::new(creds).unwrap());
+                        let client = match UdemyClient::new(creds) {
+                            Ok(c) => Arc::new(c),
+                            Err(e) => {
+                                let msg = format!("Failed to initialize Udemy client: {}", e);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = weak_window.upgrade() {
+                                        ui.set_is_logging_in(false);
+                                        ui.set_login_status_message(msg.into());
+                                    }
+                                });
+                                return;
+                            }
+                        };
                         let mut s = state.lock().await;
                         let limiter = s.limiter.clone();
                         let max_c = s.settings.max_concurrent_downloads;
@@ -2064,7 +2591,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok((extracted_token, profile)) => {
                         info!("Authenticated token received from login popup window!");
                         let creds = AuthCredentials::new(&extracted_token, sub_opt.clone());
-                        let client = Arc::new(UdemyClient::new(creds.clone()).unwrap());
+                        let client = match UdemyClient::new(creds.clone()) {
+                            Ok(c) => Arc::new(c),
+                            Err(e) => {
+                                let msg = format!("Failed to initialize Udemy client: {}", e);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = weak_window.upgrade() {
+                                        ui.set_is_auto_logging_in(false);
+                                        ui.set_login_status_message(msg.into());
+                                    }
+                                });
+                                return;
+                            }
+                        };
 
                         let chosen_name = profile.title.clone().unwrap_or_else(|| "Learner".into());
 
@@ -2237,7 +2776,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tokio::spawn(async move {
                 match AuthService::validate_token(&token_str, sub_opt.clone()).await {
                     Ok((creds, profile)) => {
-                        let client = Arc::new(UdemyClient::new(creds.clone()).unwrap());
+                        let client = match UdemyClient::new(creds.clone()) {
+                            Ok(c) => Arc::new(c),
+                            Err(e) => {
+                                let msg = format!("Failed to initialize Udemy client: {}", e);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = weak_window.upgrade() {
+                                        ui.set_is_logging_in(false);
+                                        ui.set_login_status_message(msg.into());
+                                    }
+                                });
+                                return;
+                            }
+                        };
                         let chosen_name = profile.title.clone().unwrap_or_else(|| "Learner".into());
 
                         let mut s = state.lock().await;
@@ -3535,7 +4086,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             if !is_encrypted {
-                let _ = open::that(&path_str);
+                open_local_file_safely(std::path::Path::new(&path_str));
                 return;
             }
 
@@ -3546,26 +4097,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             tokio::spawn(async move {
                 let enc_path = PathBuf::from(&path_str);
-                let cache_dir = directories::BaseDirs::new()
-                    .map(|b| b.cache_dir().to_path_buf())
-                    .unwrap_or_else(|| PathBuf::from("/tmp"))
-                    .join("udeler")
-                    .join("playback");
-                let _ = tokio::fs::create_dir_all(&cache_dir).await;
-
-                let raw_name = enc_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("lesson.mp4.udeler");
-                let plain_name = raw_name.strip_suffix(".udeler").unwrap_or(raw_name);
-                let dest_path = cache_dir.join(plain_name);
+                let session_dir = match tools::create_private_playback_session_dir() {
+                    Ok(d) => d,
+                    Err(e) => {
+                        let msg = format!("Failed to create private playback directory: {}", e);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_offline_player_status(msg.into());
+                            }
+                        });
+                        return;
+                    }
+                };
+                let dest_path = session_dir.join(build_unique_playback_filename(&enc_path));
 
                 let status_msg =
                     match udeler_downloader::downloader::decrypt_vault_file(&enc_path, &dest_path)
                         .await
                     {
                         Ok(()) => {
-                            let _ = open::that(&dest_path);
+                            open_local_file_safely(&dest_path);
                             String::new()
                         }
                         Err(e) => format!("Vault decryption failed: {}", e),
@@ -3584,7 +4135,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app_window.on_open_offline_lesson_external(move |lesson_path, is_encrypted| {
             let path_str = lesson_path.to_string();
             if !is_encrypted {
-                let _ = open::that(&path_str);
+                open_local_file_safely(std::path::Path::new(&path_str));
                 return;
             }
             let weak_window = weak_window.clone();
@@ -3593,26 +4144,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             tokio::spawn(async move {
                 let enc_path = PathBuf::from(&path_str);
-                let cache_dir = directories::BaseDirs::new()
-                    .map(|b| b.cache_dir().to_path_buf())
-                    .unwrap_or_else(|| PathBuf::from("/tmp"))
-                    .join("udeler")
-                    .join("playback");
-                let _ = tokio::fs::create_dir_all(&cache_dir).await;
-
-                let raw_name = enc_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("lesson.mp4.udeler");
-                let plain_name = raw_name.strip_suffix(".udeler").unwrap_or(raw_name);
-                let dest_path = cache_dir.join(plain_name);
+                let session_dir = match tools::create_private_playback_session_dir() {
+                    Ok(d) => d,
+                    Err(e) => {
+                        let msg = format!("Failed to create private playback directory: {}", e);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_offline_player_status(msg.into());
+                            }
+                        });
+                        return;
+                    }
+                };
+                let dest_path = session_dir.join(build_unique_playback_filename(&enc_path));
 
                 let status_msg =
                     match udeler_downloader::downloader::decrypt_vault_file(&enc_path, &dest_path)
                         .await
                     {
                         Ok(()) => {
-                            let _ = open::that(&dest_path);
+                            open_local_file_safely(&dest_path);
                             String::new()
                         }
                         Err(e) => format!("Vault decryption failed: {}", e),
@@ -3856,8 +4407,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|p| p.to_path_buf());
 
             tokio::spawn(async move {
-                let _ = tokio::fs::remove_file(&target).await;
-
                 let (roots, watch_progress) = {
                     let s = state.lock().await;
                     (
@@ -3866,31 +4415,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 };
 
-                // Prune now-empty chapter / course directories (remove_dir only removes empty dirs)
-                let root_paths: Vec<PathBuf> = roots.iter().map(|(_, r)| r.clone()).collect();
+                // Security guard: refuse to delete any path outside a registered storage root
+                let Some(containing_root) = tools::find_containing_root(&target, &roots) else {
+                    tracing::warn!("Blocked offline file delete outside registered storage roots");
+                    return;
+                };
+
+                let _ = tokio::fs::remove_file(&target).await;
+
+                // Prune now-empty chapter / course directories strictly inside containing_root
                 if let Some(ref ch_dir) = chapter_dir {
-                    if !root_paths.iter().any(|r| r == ch_dir) {
+                    if tools::is_strictly_inside_root(&containing_root, ch_dir) {
                         let _ = tokio::fs::remove_dir(ch_dir).await;
                     }
                 }
                 if let Some(ref c_dir) = course_dir {
-                    if !root_paths.iter().any(|r| r == c_dir) {
+                    if tools::is_strictly_inside_root(&containing_root, c_dir) {
                         let _ = tokio::fs::remove_dir(c_dir).await;
                     }
                 }
 
                 // Remove deleted file from its drive's .udeler-manifest.json
                 let target_for_manifest = target.clone();
-                let roots_for_manifest = roots.clone();
+                let root_for_manifest = containing_root.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    for (_, root) in &roots_for_manifest {
-                        if target_for_manifest.starts_with(root) {
-                            udeler_core::manifest::remove_manifest_entry(
-                                root,
-                                &target_for_manifest,
-                            );
-                        }
-                    }
+                    udeler_core::manifest::remove_manifest_entry(
+                        &root_for_manifest,
+                        &target_for_manifest,
+                    );
                 })
                 .await;
 
@@ -3984,31 +4536,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     tokio::task::spawn_blocking(move || {
                         let empty_wp = HashMap::new();
 
-                        // Remove all non-hidden course folders (including empty ones) across all roots
+                        // Safely remove ONLY Udeler-owned files (manifest entries & Udeler-marked
+                        // files) so unrelated user files in a shared folder are never deleted.
                         for (_, root) in &roots_for_delete {
-                            if let Ok(entries) = std::fs::read_dir(root) {
-                                for entry in entries.flatten() {
-                                    let name = entry.file_name().to_string_lossy().to_string();
-                                    if name.starts_with('.') {
-                                        continue;
-                                    }
-                                    let entry_path = entry.path();
-                                    if entry_path.is_dir() {
-                                        let _ = std::fs::remove_dir_all(&entry_path);
-                                    } else if entry_path.is_file() {
-                                        let _ = std::fs::remove_file(&entry_path);
-                                    }
-                                }
+                            if tools::is_dangerous_storage_root(root) {
+                                tracing::warn!(
+                                    root = %root.display(),
+                                    "Storage root is a top-level user/system folder; restricting Delete All strictly to Udeler-marked files"
+                                );
                             }
-                            let manifest_path =
-                                udeler_core::manifest::IntegrityManifest::manifest_path(root);
-                            if manifest_path.exists() {
-                                let _ = std::fs::remove_file(&manifest_path);
-                            }
-                            let blobs_dir = root.join(".blobs");
-                            if blobs_dir.is_dir() {
-                                let _ = std::fs::remove_dir_all(&blobs_dir);
-                            }
+                            delete_udeler_files_in_root(root);
                         }
 
                         scan_offline_library_all(&roots_for_delete, &empty_wp)
@@ -4198,11 +4735,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // External hyperlink dispatch handler
+    // External hyperlink dispatch handler (strictly allows only http:// and https://)
     {
         app_window.on_open_external_url(move |url| {
-            let url_str = url.to_string();
-            let _ = open::that(&url_str);
+            open_safe_http_url(url.as_str());
         });
     }
 
@@ -4288,7 +4824,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 };
 
-                if let Some(asset_url) = rel.download_asset_url.clone() {
+                if rel.download_asset_url.is_some() && rel.checksums_url.is_some() {
                     let w_start = weak_window.clone();
                     let tag = rel.tag_name.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -4302,7 +4838,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                     let w_prog = weak_window.clone();
                     let tag_prog = rel.tag_name.clone();
-                    match download_and_apply_self_update(&asset_url, move |pct| {
+                    match download_and_apply_self_update(&rel, move |pct| {
                         let w = w_prog.clone();
                         let t = tag_prog.clone();
                         let _ = slint::invoke_from_event_loop(move || {
@@ -4345,12 +4881,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             });
                             if !url.is_empty() {
-                                let _ = open::that(&url);
+                                open_safe_http_url(&url);
                             }
                         }
                     }
                 } else if !rel.html_url.is_empty() {
-                    let _ = open::that(&rel.html_url);
+                    open_safe_http_url(&rel.html_url);
                 }
             });
         });
@@ -4700,18 +5236,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let state = state.clone();
             let weak_window = weak_window.clone();
             tokio::spawn(async move {
-                let _ = tokio::fs::remove_file(&target).await;
                 let roots = {
                     let s = state.lock().await;
                     tools::collect_all_storage_roots(&s.settings)
                 };
+                // Security guard: never delete paths outside registered storage roots
+                let Some(containing_root) = tools::find_containing_root(&target, &roots) else {
+                    tracing::warn!("Blocked integrity delete outside registered storage roots");
+                    return;
+                };
+                let _ = tokio::fs::remove_file(&target).await;
                 let t_manifest = target.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    for (_, root) in &roots {
-                        if t_manifest.starts_with(root) {
-                            udeler_core::manifest::remove_manifest_entry(root, &t_manifest);
-                        }
-                    }
+                    udeler_core::manifest::remove_manifest_entry(&containing_root, &t_manifest);
                 })
                 .await;
                 let weak_ref = weak_window.clone();
@@ -4736,21 +5273,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let s = state.lock().await;
                     tools::collect_all_storage_roots(&s.settings)
                 };
-                let _ = tokio::task::spawn_blocking(move || {
+                let (deleted_cnt, quarantined_cnt) = tokio::task::spawn_blocking(move || {
                     let issues = tools::scan_library_health_all(&roots);
+                    let mut deleted = 0usize;
+                    let mut quarantined = 0usize;
                     for iss in issues {
-                        let _ = std::fs::remove_file(&iss.path);
-                        for (_, root) in &roots {
-                            if iss.path.starts_with(root) {
-                                udeler_core::manifest::remove_manifest_entry(root, &iss.path);
+                        let Some(containing_root) =
+                            tools::find_containing_root(&iss.path, &roots)
+                        else {
+                            continue;
+                        };
+                        // Quarantine hash/size mismatches instead of permanently deleting so
+                        // user-edited or re-muxed videos are never lost unexpectedly.
+                        if iss.issue_tag == "HASH MISMATCH" || iss.issue_tag == "SIZE MISMATCH" {
+                            if tools::quarantine_file(&containing_root, &iss.path).is_ok() {
+                                quarantined += 1;
+                                udeler_core::manifest::remove_manifest_entry(
+                                    &containing_root,
+                                    &iss.path,
+                                );
                             }
+                        } else if std::fs::remove_file(&iss.path).is_ok() {
+                            deleted += 1;
+                            udeler_core::manifest::remove_manifest_entry(
+                                &containing_root,
+                                &iss.path,
+                            );
                         }
                     }
+                    (deleted, quarantined)
                 })
-                .await;
+                .await
+                .unwrap_or((0, 0));
                 let weak_ref = weak_window.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak_window.upgrade() {
+                        if quarantined_cnt > 0 {
+                            ui.set_maintenance_status_text(
+                                format!(
+                                    "Removed {} broken file(s); quarantined {} modified file(s) to .udeler-quarantine.",
+                                    deleted_cnt, quarantined_cnt
+                                )
+                                .into(),
+                            );
+                        }
                         ui.invoke_run_health_scan();
                         ui.invoke_scan_offline_library();
                     }
@@ -4774,6 +5340,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await
                 {
                     let root_path = folder.path().to_path_buf();
+                    if tools::is_dangerous_storage_root(&root_path) {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_maintenance_status_text(
+                                    "Please pick a dedicated subfolder (not a drive root or Home/Downloads)."
+                                        .into(),
+                                );
+                            }
+                        });
+                        return;
+                    }
                     let name = root_path
                         .file_name()
                         .and_then(|n| n.to_str())
@@ -5078,6 +5655,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await
                 {
                     let dst_path = dest.path().to_path_buf();
+                    if tools::is_dangerous_storage_root(&dst_path) {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_maintenance_status_text(
+                                    "Please choose a dedicated subfolder (not a drive root or Home/Downloads)."
+                                        .into(),
+                                );
+                            }
+                        });
+                        return;
+                    }
                     let src_path = state
                         .lock()
                         .await
@@ -5247,6 +5835,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     tray::TrayAction::QuitApp => {
                         tray_for_actions.mark_allow_quit();
                         discord_tray.shutdown();
+                        tools::cleanup_playback_cache();
                         let _ = slint::invoke_from_event_loop(move || {
                             tray::TrayState::destroy_on_main_thread();
                             let _ = slint::quit_event_loop();
@@ -5261,6 +5850,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     slint::run_event_loop_until_quit()?;
     tray::TrayState::destroy_on_main_thread();
     discord_rpc.shutdown();
+    tools::cleanup_playback_cache();
     Ok(())
 }
 
@@ -5763,15 +6353,27 @@ async fn apply_course_volume_change(
         (title, prev_roots, resolved_new_root, label)
     };
 
-    let clean_course = udeler_downloader::downloader::sanitize_filename(&course_title);
+    // Never attempt to move or delete a course folder when the course title lookup failed
+    let clean_course = if course_title.trim().is_empty() {
+        String::new()
+    } else {
+        udeler_downloader::downloader::sanitize_filename(&course_title)
+    };
     let dst_course_dir = new_root.join(&clean_course);
 
-    // Find if this course already has downloaded files on any other drive
-    let existing_sources: Vec<(PathBuf, PathBuf)> = all_roots
-        .into_iter()
-        .map(|(_, r)| (r.clone(), r.join(&clean_course)))
-        .filter(|(_, p)| p != &dst_course_dir && p.is_dir())
-        .collect();
+    // Find if this course already has downloaded files on any other drive (strictly inside root)
+    let existing_sources: Vec<(PathBuf, PathBuf)> =
+        if clean_course.is_empty() || clean_course == "." || clean_course == ".." {
+            Vec::new()
+        } else {
+            all_roots
+                .into_iter()
+                .map(|(_, r)| (r.clone(), r.join(&clean_course)))
+                .filter(|(root, p)| {
+                    p != &dst_course_dir && p.is_dir() && tools::is_strictly_inside_root(root, p)
+                })
+                .collect()
+        };
 
     let vol_id_ui = vol_id_str.clone();
     let label_ui = new_label.clone();
@@ -5807,8 +6409,14 @@ async fn apply_course_volume_change(
         let move_res = tokio::task::spawn_blocking(move || -> Result<usize, String> {
             let mut total_moved = 0usize;
             for (src_root, src_dir) in existing_sources {
+                // Final guard before move/delete: src_dir must remain strictly inside src_root
+                if !tools::is_strictly_inside_root(&src_root, &src_dir) {
+                    continue;
+                }
                 total_moved += tools::move_directory_contents(&src_dir, &dst_clone)?;
-                let _ = std::fs::remove_dir_all(&src_dir);
+                if tools::is_strictly_inside_root(&src_root, &src_dir) {
+                    let _ = std::fs::remove_dir_all(&src_dir);
+                }
                 udeler_core::manifest::remove_course_manifest_entries(
                     &src_root,
                     &clean_course_manifest,
@@ -6042,5 +6650,119 @@ mod tests {
         assert_eq!(bytes, 0);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_self_update_url_and_sha256sums_validation() {
+        assert!(validate_github_release_asset_url(
+            "https://github.com/M3rcena/Udeler-Reborn/releases/download/v4.1.0/Udeler-Reborn-linux-x86_64.AppImage"
+        )
+        .is_ok());
+        assert!(validate_github_release_asset_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/123"
+        )
+        .is_ok());
+        assert!(validate_github_release_asset_url("http://github.com/evil").is_err());
+        assert!(validate_github_release_asset_url("https://evil.com/Udeler.exe").is_err());
+
+        let sums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Udeler-Reborn-windows-x86_64.exe\n\
+                    bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *Udeler-Reborn-linux-x86_64.AppImage\n";
+        assert_eq!(
+            parse_sha256sum_for_asset(sums, "Udeler-Reborn-windows-x86_64.exe").as_deref(),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+        assert_eq!(
+            parse_sha256sum_for_asset(sums, "Udeler-Reborn-linux-x86_64.AppImage").as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        assert!(parse_sha256sum_for_asset(sums, "missing.exe").is_none());
+    }
+
+    #[test]
+    fn test_safe_url_and_file_extension_allowlists() {
+        assert!(is_safe_http_url("https://www.udemy.com/course/1/"));
+        assert!(is_safe_http_url("http://example.com"));
+        assert!(!is_safe_http_url("file:///etc/passwd"));
+        assert!(!is_safe_http_url("smb://attacker/share/payload"));
+        assert!(!is_safe_http_url("javascript:alert(1)"));
+
+        assert!(is_safe_openable_file_extension(std::path::Path::new(
+            "video.mp4"
+        )));
+        assert!(is_safe_openable_file_extension(std::path::Path::new(
+            "slides.pdf"
+        )));
+        assert!(!is_safe_openable_file_extension(std::path::Path::new(
+            "dropper.exe"
+        )));
+        assert!(!is_safe_openable_file_extension(std::path::Path::new(
+            "script.bat"
+        )));
+        assert!(!is_safe_openable_file_extension(std::path::Path::new(
+            "shortcut.lnk"
+        )));
+        assert!(!is_safe_openable_file_extension(std::path::Path::new(
+            "run.sh"
+        )));
+        assert!(!is_safe_openable_file_extension(std::path::Path::new(
+            "exploit.hta"
+        )));
+    }
+
+    #[test]
+    fn test_delete_udeler_files_preserves_unrelated_user_data() {
+        let tmp = std::env::temp_dir().join(format!(
+            "udeler_safe_delete_all_{}_{}",
+            std::process::id(),
+            u64::from_le_bytes(udeler_core::vault::Vault::random_bytes::<8>())
+        ));
+        let udeler_course = tmp.join("Rust Course").join("01 - Intro");
+        let personal_dir = tmp.join("My Personal Taxes");
+        std::fs::create_dir_all(&udeler_course).unwrap();
+        std::fs::create_dir_all(&personal_dir).unwrap();
+
+        let udeler_video = udeler_course.join("01 - Hello [ID_999].mp4");
+        let personal_pdf = personal_dir.join("tax_return_2026.pdf");
+        let root_note = tmp.join("important_notes.txt");
+        std::fs::write(&udeler_video, b"video").unwrap();
+        std::fs::write(&personal_pdf, b"my_taxes").unwrap();
+        std::fs::write(&root_note, b"keep me").unwrap();
+
+        delete_udeler_files_in_root(&tmp);
+
+        assert!(!udeler_video.exists(), "Udeler video must be deleted");
+        assert!(
+            !tmp.join("Rust Course").exists(),
+            "Emptied Udeler course folder must be pruned"
+        );
+        assert!(
+            personal_pdf.exists(),
+            "Unrelated user folder/file MUST survive"
+        );
+        assert!(root_note.exists(), "Unrelated root file MUST survive");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_avatar_cache_id_and_image_magic_validation() {
+        assert!(is_safe_cache_id("prof_1234567890"));
+        assert!(is_safe_cache_id("user-abc_42"));
+        assert!(!is_safe_cache_id(""));
+        assert!(!is_safe_cache_id("../escape"));
+        assert!(!is_safe_cache_id("a/b"));
+        assert!(!is_safe_cache_id("prof.jpg"));
+
+        assert_eq!(
+            detect_image_extension(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("jpg")
+        );
+        assert_eq!(
+            detect_image_extension(b"\x89PNG\r\n\x1a\nrest"),
+            Some("png")
+        );
+        assert_eq!(detect_image_extension(b"GIF89a..."), Some("gif"));
+        assert_eq!(detect_image_extension(b"RIFF1234WEBPdata"), Some("webp"));
+        assert_eq!(detect_image_extension(b"<html>not an image</html>"), None);
     }
 }

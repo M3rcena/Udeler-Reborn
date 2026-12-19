@@ -96,9 +96,9 @@ pub struct SavedProfile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct AppSettings {
     pub download_path: PathBuf,
-    #[serde(default)]
     pub storage_mode: DownloadStorageMode,
     pub video_quality: String,
     pub skip_subtitles: bool,
@@ -106,43 +106,25 @@ pub struct AppSettings {
     pub auto_retry: bool,
     pub max_concurrent_downloads: usize,
     pub speed_limit_kb: Option<u64>,
-    #[serde(default)]
     pub schedule_enabled: bool,
-    #[serde(default = "default_schedule_start")]
     pub schedule_start: String,
-    #[serde(default = "default_schedule_end")]
     pub schedule_end: String,
-    #[serde(default)]
     pub close_to_tray: bool,
-    #[serde(default)]
     pub discord_rpc_enabled: bool,
-    #[serde(default)]
     pub discord_rpc_privacy: bool,
-    #[serde(default)]
     pub vault_mode: bool,
     pub subdomain: Option<String>,
-    #[serde(default = "default_language")]
     pub language: String,
     pub dark_mode: bool,
-    #[serde(default)]
     pub theme_preset: usize,
-    #[serde(default)]
     pub profiles: Vec<SavedProfile>,
-    #[serde(default)]
     pub active_profile_id: Option<String>,
-    #[serde(default)]
     pub last_seen_version: Option<String>,
-    #[serde(default)]
     pub pinned_course_ids: Vec<u64>,
-    #[serde(default)]
     pub volumes: Vec<StorageVolume>,
-    #[serde(default)]
     pub course_volumes: HashMap<u64, String>,
-    #[serde(default)]
     pub watch_progress: HashMap<u64, WatchProgress>,
-    #[serde(default)]
     pub course_known_lectures: HashMap<u64, Vec<u64>>,
-    #[serde(default)]
     pub course_new_lecture_counts: HashMap<u64, usize>,
 }
 
@@ -174,7 +156,7 @@ impl Default for AppSettings {
             schedule_end: default_schedule_end(),
             close_to_tray: false,
             discord_rpc_enabled: false,
-            discord_rpc_privacy: false,
+            discord_rpc_privacy: true,
             vault_mode: false,
             subdomain: None,
             language: default_language(),
@@ -221,16 +203,20 @@ impl AppSettings {
             DownloadStorageMode::SharedPool => self.download_path.clone(),
             DownloadStorageMode::OrganizedSubfolders => {
                 if let Some(prof) = active_prof {
-                    let safe_name: String = prof
+                    let mut safe_name: String = prof
                         .name
                         .chars()
+                        .filter(|c| !c.is_control())
                         .map(|c| match c {
                             '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
                             _ => c,
                         })
                         .collect();
-                    let folder = safe_name.trim();
-                    if !folder.is_empty() {
+                    while safe_name.contains("..") {
+                        safe_name = safe_name.replace("..", "_");
+                    }
+                    let folder = safe_name.trim_matches(|c: char| c.is_whitespace() || c == '.');
+                    if !folder.is_empty() && folder != "." && folder != ".." {
                         return self.download_path.join(folder);
                     }
                 }
@@ -353,33 +339,101 @@ impl AppSettings {
     }
 
     pub fn load() -> Self {
-        let path = Self::settings_file_path();
+        Self::load_from_path(&Self::settings_file_path())
+    }
+
+    pub fn load_from_path(path: &std::path::Path) -> Self {
         if path.exists() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                if let Ok(mut settings) = serde_json::from_str::<AppSettings>(&content) {
-                    if settings.download_path.as_os_str().is_empty() {
-                        settings.download_path = Self::resolve_default_download_path();
+            match fs::read_to_string(path) {
+                Ok(content) => match serde_json::from_str::<AppSettings>(&content) {
+                    Ok(mut settings) => {
+                        if settings.download_path.as_os_str().is_empty() {
+                            settings.download_path = Self::resolve_default_download_path();
+                        }
+                        if settings.profiles.len() > Self::MAX_PROFILES {
+                            settings.profiles.truncate(Self::MAX_PROFILES);
+                        }
+                        return settings;
                     }
-                    if settings.profiles.len() > Self::MAX_PROFILES {
-                        settings.profiles.truncate(Self::MAX_PROFILES);
+                    Err(parse_err) => {
+                        // Preserve corrupt settings file instead of silently wiping profiles/tokens
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        let backup_name = format!("settings.json.corrupt-{}", ts);
+                        let backup_path = path
+                            .parent()
+                            .map(|p| p.join(&backup_name))
+                            .unwrap_or_else(|| PathBuf::from(&backup_name));
+                        let _ = fs::rename(path, &backup_path);
+                        tracing::error!(
+                            error = %parse_err,
+                            backup = %backup_path.display(),
+                            "Failed to parse settings.json; backed up corrupt file and loaded defaults"
+                        );
+                        return Self::default();
                     }
-                    return settings;
+                },
+                Err(io_err) => {
+                    tracing::error!(
+                        error = %io_err,
+                        path = %path.display(),
+                        "Failed to read settings.json; returning defaults without overwriting"
+                    );
+                    return Self::default();
                 }
             }
         }
         let default_settings = Self::default();
-        let _ = default_settings.save();
+        let _ = default_settings.save_to_path(path);
         default_settings
     }
 
     pub fn save(&self) -> Result<(), std::io::Error> {
-        let path = Self::settings_file_path();
+        self.save_to_path(&Self::settings_file_path())
+    }
+
+    /// Crash-safe atomic write: writes JSON to a private sibling `.tmp` file (`0o600` on Unix),
+    /// calls `sync_all()` to flush buffers to disk, then atomically renames over `path`.
+    pub fn save_to_path(&self, path: &std::path::Path) -> Result<(), std::io::Error> {
+        use std::io::Write;
         if let Some(parent) = path.parent() {
+            let existed = parent.exists();
             fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            if !existed {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        fs::write(path, json)
+
+        let rand_id = u64::from_le_bytes(Vault::random_bytes::<8>());
+        let tmp_path = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), rand_id));
+        let mut opts = fs::OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp_path)?;
+        if let Err(e) = file
+            .write_all(json.as_bytes())
+            .and_then(|_| file.sync_all())
+        {
+            drop(file);
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+        drop(file);
+        if let Err(e) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+        Ok(())
     }
 
     fn storage_dir() -> PathBuf {
@@ -387,6 +441,11 @@ impl AppSettings {
         {
             let dir = std::env::temp_dir().join(format!("udeler_core_test_{}", std::process::id()));
             let _ = fs::create_dir_all(&dir);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+            }
             dir
         }
 
@@ -552,6 +611,7 @@ impl AppSettings {
     }
 
     pub fn save_token(vault: &Vault, token: &str) -> Result<(), std::io::Error> {
+        use std::io::Write;
         let token_path = Self::storage_dir().join("token.vault");
         if token.trim().is_empty() {
             if token_path.exists() {
@@ -560,7 +620,33 @@ impl AppSettings {
             return Ok(());
         }
         match vault.encrypt(token.trim()) {
-            Ok(encrypted) => fs::write(token_path, encrypted),
+            Ok(encrypted) => {
+                let rand_id = u64::from_le_bytes(Vault::random_bytes::<8>());
+                let tmp = token_path.with_extension(format!(
+                    "vault.{}.{}.tmp",
+                    std::process::id(),
+                    rand_id
+                ));
+                let mut opts = fs::OpenOptions::new();
+                opts.create_new(true).write(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                let mut f = opts.open(&tmp)?;
+                if let Err(e) = f.write_all(encrypted.as_bytes()).and_then(|_| f.sync_all()) {
+                    drop(f);
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                drop(f);
+                if let Err(e) = fs::rename(&tmp, &token_path) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                Ok(())
+            }
             Err(e) => Err(std::io::Error::other(e)),
         }
     }
@@ -599,6 +685,58 @@ mod tests {
         let default_path = AppSettings::resolve_default_download_path();
         assert!(!default_path.as_os_str().is_empty());
         assert!(default_path.ends_with("Udeler"));
+    }
+
+    #[test]
+    fn test_settings_partial_json_defaults_and_corrupt_backup() {
+        let dir = std::env::temp_dir().join(format!(
+            "udeler_settings_atomic_test_{}_{}",
+            std::process::id(),
+            u64::from_le_bytes(Vault::random_bytes::<8>())
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let settings_path = dir.join("settings.json");
+
+        // 1. Partial JSON from an older/newer version MUST deserialize cleanly via #[serde(default)]
+        fs::write(
+            &settings_path,
+            r#"{"video_quality":"1080p","dark_mode":false}"#,
+        )
+        .unwrap();
+        let loaded = AppSettings::load_from_path(&settings_path);
+        assert_eq!(loaded.video_quality, "1080p");
+        assert!(!loaded.dark_mode);
+        assert_eq!(loaded.max_concurrent_downloads, 3);
+        assert_eq!(loaded.language, "EnglishUS");
+
+        // 2. Atomic save writes valid JSON with no leftover .tmp files
+        loaded.save_to_path(&settings_path).unwrap();
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(!entries.iter().any(|n| n.ends_with(".tmp")));
+
+        // 3. Corrupt JSON MUST be backed up to settings.json.corrupt-* instead of wiped
+        fs::write(&settings_path, "{ truncated json").unwrap();
+        let recovered = AppSettings::load_from_path(&settings_path);
+        assert_eq!(recovered.video_quality, "Auto");
+        let after: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            after
+                .iter()
+                .any(|n| n.starts_with("settings.json.corrupt-")),
+            "expected corrupt backup in {:?}",
+            after
+        );
+        assert!(!settings_path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -763,5 +901,26 @@ mod tests {
         assert!(!settings.is_lecture_watched(777));
         settings.mark_lecture_watched(777, true);
         assert!(settings.is_lecture_watched(777));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_private_config_dir_and_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("udeler_priv_perm_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let settings_path = dir.join("settings.json");
+
+        let s = AppSettings::default();
+        s.save_to_path(&settings_path).unwrap();
+
+        let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        let file_mode = fs::metadata(&settings_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700, "config dir should be 0700");
+        assert_eq!(file_mode, 0o600, "settings.json should be 0600");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -202,11 +202,12 @@ impl I18nManager {
         current.as_str().map(|s| s.to_string())
     }
 
+    /// Resolves external locale overlays strictly preferring executable-relative, OS package,
+    /// and user-config directories before ever consulting the current working directory (and
+    /// restricting cwd fallback to debug builds so release binaries never load untrusted locales
+    /// from an arbitrary launch folder).
     pub fn resolve_locales_dir() -> PathBuf {
-        let mut candidates = vec![
-            PathBuf::from("locales"),
-            PathBuf::from("src/renderer/src/locales"),
-        ];
+        let mut candidates: Vec<PathBuf> = Vec::new();
 
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
@@ -229,6 +230,12 @@ impl I18nManager {
 
         let user_locales = crate::vault::Vault::get_storage_path().join("locales");
         candidates.push(user_locales.clone());
+
+        #[cfg(debug_assertions)]
+        {
+            candidates.push(PathBuf::from("locales"));
+            candidates.push(PathBuf::from("src/renderer/src/locales"));
+        }
 
         for cand in &candidates {
             if cand.is_dir() {

@@ -1,0 +1,28 @@
+# cargo-deny configuration for Udeler Reborn v4
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+version = 2
+yanked = "warn"
+ignore = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+deny = [
+    # Keep binary free of system OpenSSL, GTK, and aws-lc-sys native build pitfalls
+    { crate = "openssl-sys", reason = "Use pure-Rust rustls with ring provider" },
+    { crate = "gtk-sys", reason = "Use pure-Rust Slint + ashpd portals" },
+    { crate = "aws-lc-sys", reason = "Use ring crypto provider instead of aws-lc-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

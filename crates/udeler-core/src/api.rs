@@ -4,11 +4,50 @@ use crate::models::{
     UserProfile,
 };
 use reqwest::header::HeaderMap;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use thiserror::Error;
 use tracing::{debug, warn};
 use url::Url;
+
+const MAX_PAGINATION_PAGES: usize = 200;
+
+/// Strips query strings and fragments from a URL before writing it to logs or diagnostics
+/// so signed CDN tokens or session query parameters are never leaked.
+pub fn strip_url_query(raw: &str) -> String {
+    if let Ok(mut u) = Url::parse(raw) {
+        u.set_query(None);
+        u.set_fragment(None);
+        u.to_string()
+    } else {
+        raw.split(['?', '#']).next().unwrap_or(raw).to_string()
+    }
+}
+
+/// Resolves a paginated `next` URL strictly against `base_url`, refusing cross-host jumps,
+/// protocol-relative host switches (`//evil.com`), and HTTP downgrades.
+fn resolve_same_host_next_url(base_url: &Url, next_raw: &str) -> Option<String> {
+    let trimmed = next_raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let joined = base_url.join(trimmed).ok()?;
+    let same_host = joined
+        .host_str()
+        .zip(base_url.host_str())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    if joined.scheme() != "https"
+        || !same_host
+        || joined.port_or_known_default() != base_url.port_or_known_default()
+    {
+        warn!(
+            blocked_url = %strip_url_query(joined.as_str()),
+            "Blocked cross-host or insecure pagination next URL"
+        );
+        return None;
+    }
+    Some(joined.to_string())
+}
 
 #[derive(Error, Debug)]
 pub enum ApiError {
@@ -39,10 +78,36 @@ impl UdemyClient {
             .build_headers()
             .map_err(|e| ApiError::Other(format!("Invalid header values: {}", e)))?;
 
+        let expected_base = Url::parse(&creds.base_url())?;
+        let expected_host = expected_base
+            .host_str()
+            .unwrap_or("www.udemy.com")
+            .to_ascii_lowercase();
+        let expected_port = expected_base.port_or_known_default();
+
+        // Refuse cross-host or scheme-downgrading redirects so custom auth headers
+        // (X-Udemy-Authorization) are never forwarded to third-party origins.
+        let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 10 {
+                return attempt.error("Too many API redirects");
+            }
+            let target = attempt.url();
+            let host_matches = target
+                .host_str()
+                .is_some_and(|h| h.eq_ignore_ascii_case(&expected_host));
+            if target.scheme() != "https"
+                || !host_matches
+                || target.port_or_known_default() != expected_port
+            {
+                return attempt.error("Blocked cross-host or non-HTTPS API redirect");
+            }
+            attempt.follow()
+        });
+
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
             .cookie_store(true)
-            .redirect(reqwest::redirect::Policy::limited(10))
+            .redirect(redirect_policy)
             .build()?;
 
         Ok(Self {
@@ -210,9 +275,19 @@ impl UdemyClient {
         let mut courses = Vec::new();
         let mut next_url: Option<String> = Some(start_url.to_string());
         let base_url = Url::parse(&self.creds.base_url())?;
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut pages = 0usize;
 
         while let Some(current_url) = next_url {
-            debug!("Fetching course page: {}", current_url);
+            if pages >= MAX_PAGINATION_PAGES || !visited.insert(current_url.clone()) {
+                warn!(
+                    "Stopping course pagination after {} pages (cap or cycle)",
+                    pages
+                );
+                break;
+            }
+            pages += 1;
+            debug!("Fetching course page: {}", strip_url_query(&current_url));
             let res = self
                 .client
                 .get(&current_url)
@@ -238,13 +313,9 @@ impl UdemyClient {
                 courses.push(wrapper.0);
             }
 
-            next_url = page.next.and_then(|nxt| {
-                if nxt.trim().is_empty() {
-                    None
-                } else {
-                    base_url.join(&nxt).ok().map(|u| u.to_string())
-                }
-            });
+            next_url = page
+                .next
+                .and_then(|nxt| resolve_same_host_next_url(&base_url, &nxt));
         }
 
         Ok(courses)
@@ -264,7 +335,17 @@ impl UdemyClient {
         ));
 
         let mut items = Vec::new();
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut pages = 0usize;
         while let Some(current_url) = api_url {
+            if pages >= MAX_PAGINATION_PAGES || !visited.insert(current_url.clone()) {
+                warn!(
+                    "Stopping curriculum pagination after {} pages (cap or cycle)",
+                    pages
+                );
+                break;
+            }
+            pages += 1;
             let res = self
                 .client
                 .get(&current_url)
@@ -280,13 +361,9 @@ impl UdemyClient {
             let page: PaginatedResponse<CurriculumItem> = serde_json::from_str(&text)?;
             items.extend(page.results);
 
-            api_url = page.next.and_then(|nxt| {
-                if nxt.trim().is_empty() {
-                    None
-                } else {
-                    base_url.join(&nxt).ok().map(|u| u.to_string())
-                }
-            });
+            api_url = page
+                .next
+                .and_then(|nxt| resolve_same_host_next_url(&base_url, &nxt));
         }
 
         // Sort descending by sort_order to preserve Udemy's top-to-bottom chapter and lecture order.
@@ -309,7 +386,17 @@ impl UdemyClient {
 
         let mut assessments = Vec::new();
         let mut tried_fallback = false;
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut pages = 0usize;
         while let Some(current_url) = api_url {
+            if pages >= MAX_PAGINATION_PAGES || !visited.insert(current_url.clone()) {
+                warn!(
+                    "Stopping quiz pagination after {} pages (cap or cycle)",
+                    pages
+                );
+                break;
+            }
+            pages += 1;
             let res = self
                 .client
                 .get(&current_url)
@@ -333,13 +420,9 @@ impl UdemyClient {
             let page: PaginatedResponse<serde_json::Value> = serde_json::from_str(&text)?;
             assessments.extend(page.results);
 
-            api_url = page.next.and_then(|nxt| {
-                if nxt.trim().is_empty() {
-                    None
-                } else {
-                    base_url.join(&nxt).ok().map(|u| u.to_string())
-                }
-            });
+            api_url = page
+                .next
+                .and_then(|nxt| resolve_same_host_next_url(&base_url, &nxt));
         }
 
         Ok(assessments)
@@ -443,8 +526,14 @@ impl UdemyClient {
         );
         let mut next_search: Option<String> = Some(curriculum_search_url);
         let parsed_base = Url::parse(&base_url)?;
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut pages = 0usize;
 
         while let Some(search_url) = next_search {
+            if pages >= MAX_PAGINATION_PAGES || !visited.insert(search_url.clone()) {
+                break;
+            }
+            pages += 1;
             if let Ok(search_res) = self
                 .client
                 .get(&search_url)
@@ -477,8 +566,7 @@ impl UdemyClient {
                         next_search = raw_val
                             .get("next")
                             .and_then(|n| n.as_str())
-                            .filter(|n| !n.trim().is_empty())
-                            .and_then(|n| parsed_base.join(n).ok().map(|u| u.to_string()));
+                            .and_then(|n| resolve_same_host_next_url(&parsed_base, n));
                         continue;
                     }
                 }
@@ -490,5 +578,37 @@ impl UdemyClient {
             "Failed to retrieve assets for lecture {}",
             lecture_id
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_same_host_next_url_blocks_host_escape_and_downgrade() {
+        let base = Url::parse("https://corp.udemy.com").unwrap();
+        assert_eq!(
+            resolve_same_host_next_url(&base, "/api-2.0/courses/?page=2").as_deref(),
+            Some("https://corp.udemy.com/api-2.0/courses/?page=2")
+        );
+        assert_eq!(
+            resolve_same_host_next_url(&base, "https://corp.udemy.com/api-2.0/courses/?page=3")
+                .as_deref(),
+            Some("https://corp.udemy.com/api-2.0/courses/?page=3")
+        );
+        // Cross-host, protocol-relative, and HTTP downgrade must all be rejected
+        assert!(resolve_same_host_next_url(&base, "https://evil.com/steal").is_none());
+        assert!(resolve_same_host_next_url(&base, "//evil.com/steal").is_none());
+        assert!(resolve_same_host_next_url(&base, "http://corp.udemy.com/api-2.0/").is_none());
+        assert!(resolve_same_host_next_url(&base, "https://www.udemy.com/api-2.0/").is_none());
+    }
+
+    #[test]
+    fn test_strip_url_query_removes_signed_tokens() {
+        assert_eq!(
+            strip_url_query("https://mp4-c.udemycdn.com/vid.mp4?Expires=123&Signature=secret#frag"),
+            "https://mp4-c.udemycdn.com/vid.mp4"
+        );
     }
 }

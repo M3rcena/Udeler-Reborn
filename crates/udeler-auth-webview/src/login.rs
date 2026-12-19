@@ -17,6 +17,8 @@ pub enum LoginError {
     Api(#[from] ApiError),
     #[error("Token is empty or invalid")]
     EmptyToken,
+    #[error("Invalid Udemy Business subdomain (only letters, digits, and hyphens allowed)")]
+    InvalidSubdomain,
     #[error("No Chromium-based browser (Chrome, Chromium, Brave, Edge, Vivaldi, Opera) found. Please use 'How to find your token' for Manual Login.")]
     NoBrowserFound,
     #[error("Failed to initialize login window: {0}")]
@@ -342,6 +344,13 @@ impl AuthService {
         Ok(listener.local_addr()?.port())
     }
 
+    /// Returns `true` only for exact `udemy.com` or strict `*.udemy.com` cookie domains
+    /// (rejects `udemy.evil.com`, `notudemy.com`, and empty domains).
+    fn is_udemy_cookie_domain(domain: &str) -> bool {
+        let clean = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+        clean == "udemy.com" || clean.ends_with(".udemy.com")
+    }
+
     /// Launches a temporary one-shot browser window for login, captures `access_token` and
     /// accompanying Udemy session cookies via Chrome DevTools Protocol (`Storage.getCookies`),
     /// validates the session live, and closes/deletes the temporary browser profile.
@@ -351,24 +360,32 @@ impl AuthService {
         let browser_bin = Self::find_chromium_binary().ok_or(LoginError::NoBrowserFound)?;
         let port = Self::find_free_port()?;
 
-        let target_url = match &subdomain {
-            Some(sub) if !sub.trim().is_empty() => format!("https://{}.udemy.com/", sub.trim()),
-            _ => "https://www.udemy.com/join/login-popup/".to_string(),
+        let validated_sub = match subdomain {
+            Some(raw) if !raw.trim().is_empty() => {
+                let clean = udeler_core::auth::sanitize_subdomain(&raw)
+                    .ok_or(LoginError::InvalidSubdomain)?;
+                Some(clean)
+            }
+            _ => None,
         };
 
-        let temp_profile = std::env::temp_dir().join(format!("udeler_auth_{}", port));
-        let _ = tokio::fs::remove_dir_all(&temp_profile).await;
-        let _ = tokio::fs::create_dir_all(&temp_profile).await;
+        let target_url = match &validated_sub {
+            Some(sub) => format!("https://{}.udemy.com/", sub),
+            None => "https://www.udemy.com/join/login-popup/".to_string(),
+        };
+
+        // Cryptographically random, owner-only (0700 on Unix) temporary browser profile
+        let temp_profile = tempfile::Builder::new().prefix("udeler-auth-").tempdir()?;
 
         info!(
-            "Launching one-shot login browser {:?} on CDP port {} targeting {}",
+            "Launching one-shot login browser {:?} on 127.0.0.1:{} targeting {}",
             browser_bin, port, target_url
         );
 
         let mut child = Command::new(&browser_bin)
+            .arg("--remote-debugging-address=127.0.0.1")
             .arg(format!("--remote-debugging-port={}", port))
-            .arg("--remote-allow-origins=*")
-            .arg(format!("--user-data-dir={}", temp_profile.display()))
+            .arg(format!("--user-data-dir={}", temp_profile.path().display()))
             .arg(format!("--app={}", target_url))
             .arg("--window-size=560,780")
             .arg("--no-first-run")
@@ -386,18 +403,21 @@ impl AuthService {
             .unwrap_or_default();
 
         let version_url = format!("http://127.0.0.1:{}/json/version", port);
+        let expected_ws_prefix = format!("ws://127.0.0.1:{}/", port);
         let mut ws_url: Option<String> = None;
 
         for _ in 0..48 {
             if let Ok(Some(_)) = child.try_wait() {
-                let _ = tokio::fs::remove_dir_all(&temp_profile).await;
+                drop(temp_profile);
                 return Err(LoginError::Canceled);
             }
             if let Ok(resp) = http.get(&version_url).send().await {
                 if let Ok(json) = resp.json::<serde_json::Value>().await {
                     if let Some(u) = json.get("webSocketDebuggerUrl").and_then(|v| v.as_str()) {
-                        ws_url = Some(u.to_string());
-                        break;
+                        if u.starts_with(&expected_ws_prefix) {
+                            ws_url = Some(u.to_string());
+                            break;
+                        }
                     }
                 }
             }
@@ -406,19 +426,19 @@ impl AuthService {
 
         let Some(ws_endpoint) = ws_url else {
             let _ = child.kill().await;
-            let _ = tokio::fs::remove_dir_all(&temp_profile).await;
+            drop(temp_profile);
             return Err(LoginError::WindowError(
                 "Timed out waiting for login browser to start remote debugging.".into(),
             ));
         };
 
-        info!("Connected to browser CDP WebSocket: {}", ws_endpoint);
-        let result = Self::poll_cdp_for_token(&ws_endpoint, &mut child, subdomain).await;
+        info!("Connected to browser CDP WebSocket on 127.0.0.1:{}", port);
+        let result = Self::poll_cdp_for_token(&ws_endpoint, &mut child, validated_sub).await;
 
         let _ = child.kill().await;
         let _ = child.wait().await;
         tokio::time::sleep(Duration::from_millis(250)).await;
-        let _ = tokio::fs::remove_dir_all(&temp_profile).await;
+        drop(temp_profile);
 
         result
     }
@@ -489,20 +509,17 @@ impl AuthService {
                                         let clean_val = udeler_core::auth::sanitize_token(raw_val);
 
                                         if (name == "access_token" || name == "bearer_token")
-                                            && (domain.is_empty() || domain.contains("udemy"))
+                                            && Self::is_udemy_cookie_domain(domain)
                                             && clean_val.len() > 10
                                             && clean_val != "deleted"
                                             && clean_val != "null"
                                             && !seen_invalid_tokens.contains(&clean_val)
                                         {
-                                            let prefix: String =
-                                                clean_val.chars().take(4).collect();
                                             info!(
-                                                    "Intercepted candidate token (domain: '{}', prefix: {}***, len: {}). Validating with Udemy...",
-                                                    domain,
-                                                    prefix,
-                                                    clean_val.len()
-                                                );
+                                                "Intercepted candidate token (domain: '{}', len: {}). Validating with Udemy...",
+                                                domain,
+                                                clean_val.len()
+                                            );
 
                                             match Self::validate_token(
                                                 &clean_val,
@@ -515,7 +532,7 @@ impl AuthService {
                                                             "Token verified successfully for user: {:?}",
                                                             profile.title
                                                         );
-                                                    return Ok((creds.token, profile));
+                                                    return Ok((creds.token.clone(), profile));
                                                 }
                                                 Err(e) => {
                                                     info!(
@@ -581,5 +598,18 @@ mod tests {
             path.is_file(),
             "Discovered browser path should exist as a file"
         );
+    }
+
+    #[test]
+    fn test_is_udemy_cookie_domain_strict() {
+        assert!(AuthService::is_udemy_cookie_domain("udemy.com"));
+        assert!(AuthService::is_udemy_cookie_domain(".udemy.com"));
+        assert!(AuthService::is_udemy_cookie_domain("www.udemy.com"));
+        assert!(AuthService::is_udemy_cookie_domain(".corp.udemy.com"));
+
+        assert!(!AuthService::is_udemy_cookie_domain(""));
+        assert!(!AuthService::is_udemy_cookie_domain("udemy.evil.com"));
+        assert!(!AuthService::is_udemy_cookie_domain("notudemy.com"));
+        assert!(!AuthService::is_udemy_cookie_domain("evil-udemy.com"));
     }
 }

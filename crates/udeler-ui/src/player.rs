@@ -27,11 +27,43 @@ pub struct PlayerMediaSession {
 
 pub type ProgressCallback = Arc<dyn Fn(u64, u64, u64) + Send + Sync + 'static>;
 
+const AUTH_COOKIE_NAME: &str = "udeler_media_auth";
+const BOOTSTRAP_TTL_SECS: u64 = 60;
+const MAX_MEDIA_CONNECTIONS: usize = 32;
+const MAX_HEADER_BYTES: usize = 16_384;
+const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+const PLAYER_CSP_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'\r\nX-Frame-Options: DENY\r\n";
+const MEDIA_SECURITY_HEADERS: &str = "Content-Security-Policy: default-src 'none'; media-src 'self'; sandbox\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n";
+
+fn random_hex_token_256() -> String {
+    udeler_core::vault::Vault::random_bytes::<32>()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
+}
+
+type BootstrapMap = Arc<RwLock<HashMap<String, (String, std::time::Instant)>>>;
+type LegacyV1Cache = Arc<RwLock<Option<(PathBuf, Arc<Vec<u8>>)>>>;
+type VaultIndexCache =
+    Arc<RwLock<HashMap<PathBuf, Option<Arc<udeler_downloader::downloader::VaultV2Index>>>>>;
+
+struct MediaServerContext {
+    port: u16,
+    sessions: Arc<RwLock<HashMap<String, PlayerMediaSession>>>,
+    bootstrap_codes: BootstrapMap,
+    v1_cache: LegacyV1Cache,
+    v2_index_cache: VaultIndexCache,
+    expected_token: String,
+    on_progress: ProgressCallback,
+}
+
 #[derive(Clone)]
 pub struct LocalMediaServer {
     port: u16,
-    token: String,
     sessions: Arc<RwLock<HashMap<String, PlayerMediaSession>>>,
+    bootstrap_codes: BootstrapMap,
     counter: Arc<AtomicU64>,
 }
 
@@ -40,57 +72,64 @@ impl LocalMediaServer {
         let listener = TcpListener::bind("127.0.0.1:0").await.ok()?;
         let port = listener.local_addr().ok()?.port();
 
-        // Generate unpredictable per-session token from high-res time + process id + SHA-256
-        use sha2::{Digest, Sha256};
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let mut hasher = Sha256::new();
-        hasher.update(nanos.to_le_bytes());
-        hasher.update(std::process::id().to_le_bytes());
-        hasher.update(port.to_le_bytes());
-        let token: String = hasher
-            .finalize()
-            .iter()
-            .take(16)
-            .map(|b| format!("{:02x}", b))
-            .collect();
+        // 256-bit cryptographically random session secret from OS CSPRNG (ring::rand::SystemRandom)
+        let token = random_hex_token_256();
 
         let sessions: Arc<RwLock<HashMap<String, PlayerMediaSession>>> =
             Arc::new(RwLock::new(HashMap::new()));
-        let sessions_bg = sessions.clone();
-        let token_bg = token.clone();
+        let bootstrap_codes: BootstrapMap = Arc::new(RwLock::new(HashMap::new()));
+        let v1_cache: LegacyV1Cache = Arc::new(RwLock::new(None));
+        let v2_index_cache: VaultIndexCache = Arc::new(RwLock::new(HashMap::new()));
+        let conn_sem = Arc::new(tokio::sync::Semaphore::new(MAX_MEDIA_CONNECTIONS));
+        let ctx = Arc::new(MediaServerContext {
+            port,
+            sessions: sessions.clone(),
+            bootstrap_codes: bootstrap_codes.clone(),
+            v1_cache,
+            v2_index_cache,
+            expected_token: token,
+            on_progress,
+        });
 
         tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
                     continue;
                 };
-                let s_map = sessions_bg.clone();
-                let tok = token_bg.clone();
-                let cb = on_progress.clone();
+                let Ok(permit) = conn_sem.clone().try_acquire_owned() else {
+                    drop(stream);
+                    continue;
+                };
+                let ctx_conn = ctx.clone();
                 tokio::spawn(async move {
-                    let _ = handle_connection(stream, s_map, tok, cb).await;
+                    let _permit = permit;
+                    let _ = handle_connection(stream, ctx_conn).await;
                 });
             }
         });
 
         Some(Self {
             port,
-            token,
             sessions,
+            bootstrap_codes,
             counter: Arc::new(AtomicU64::new(1)),
         })
     }
 
-    /// Registers a lecture file (plain or `.udeler` Vault) and returns its authenticated player URL.
+    /// Registers a lecture file (plain or `.udeler` Vault) and returns a single-use bootstrap
+    /// player URL. The first load exchanges the one-time code for an `HttpOnly` session cookie
+    /// and immediately invalidates the code so it cannot be reused from process arguments (`ps`).
     pub async fn register_session(&self, session: PlayerMediaSession) -> String {
         let id = format!("s{}", self.counter.fetch_add(1, Ordering::Relaxed));
+        let one_time_code = random_hex_token_256();
         self.sessions.write().await.insert(id.clone(), session);
+        self.bootstrap_codes.write().await.insert(
+            id.clone(),
+            (one_time_code.clone(), std::time::Instant::now()),
+        );
         format!(
-            "http://127.0.0.1:{}/watch/{}?token={}",
-            self.port, id, self.token
+            "http://127.0.0.1:{}/watch/{}?code={}",
+            self.port, id, one_time_code
         )
     }
 
@@ -206,7 +245,8 @@ fn content_type_for_path(path: &Path) -> &'static str {
     } else if logical.ends_with(".vtt") {
         "text/vtt; charset=utf-8"
     } else if logical.ends_with(".html") || logical.ends_with(".htm") {
-        "text/html; charset=utf-8"
+        // Never serve untrusted instructor HTML as active text/html on our local origin
+        "text/plain; charset=utf-8"
     } else if logical.ends_with(".pdf") {
         "application/pdf"
     } else {
@@ -226,19 +266,18 @@ fn html_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn render_player_html(session_id: &str, token: &str, session: &PlayerMediaSession) -> String {
-    let media_url = format!("/media/{}?token={}", session_id, token);
-    let progress_url = format!("/api/progress?token={}", token);
+fn render_player_html(session_id: &str, session: &PlayerMediaSession) -> String {
+    let media_url = format!("/media/{}", session_id);
+    let progress_url = "/api/progress".to_string();
 
     let mut tracks_html = String::new();
     for (i, sub) in session.subtitles.iter().enumerate() {
         let default_attr = if i == 0 { " default" } else { "" };
         tracks_html.push_str(&format!(
-            "<track kind=\"subtitles\" label=\"{}\" src=\"/sub/{}/{}?token={}\"{}>\n",
+            "<track kind=\"subtitles\" label=\"{}\" src=\"/sub/{}/{}\"{}>\n",
             html_escape(&sub.label),
             session_id,
             i,
-            token,
             default_attr
         ));
     }
@@ -460,6 +499,10 @@ fn render_player_html(session_id: &str, token: &str, session: &PlayerMediaSessio
   const lectureId = {lecture_id};
   const startSecs = {start_secs};
   const progressUrl = "{progress_url}";
+  // Strip single-use bootstrap query parameter from browser address bar & history
+  if (window.location.search && window.history && window.history.replaceState) {{
+    window.history.replaceState(null, '', window.location.pathname);
+  }}
   let lastSent = -1;
   let idleTimer = null;
   let flashTimer = null;
@@ -619,7 +662,7 @@ fn render_player_html(session_id: &str, token: &str, session: &PlayerMediaSessio
     if (navigator.sendBeacon) {{
       navigator.sendBeacon(progressUrl, new Blob([body], {{ type: 'application/json' }}));
     }} else {{
-      fetch(progressUrl, {{ method: 'POST', headers: {{ 'Content-Type': 'application/json' }}, body }}).catch(() => {{}});
+      fetch(progressUrl, {{ method: 'POST', credentials: 'same-origin', headers: {{ 'Content-Type': 'application/json' }}, body }}).catch(() => {{}});
     }}
     statusEl.textContent = 'Synced ' + fmt(pos);
   }}
@@ -1110,36 +1153,90 @@ async fn write_simple_response(
     stream: &mut TcpStream,
     status: &str,
     content_type: &str,
+    extra_headers: &str,
     body: &[u8],
 ) -> std::io::Result<()> {
     let header = format!(
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n{}Connection: close\r\n\r\n",
         status,
         content_type,
-        body.len()
+        body.len(),
+        extra_headers
     );
     stream.write_all(header.as_bytes()).await?;
     stream.write_all(body).await?;
     stream.flush().await
 }
 
+fn cookie_has_valid_token(cookie_headers: &[String], expected_token: &str) -> bool {
+    for hdr in cookie_headers {
+        for part in hdr.split(';') {
+            if let Some((k, v)) = part.trim().split_once('=') {
+                if k.trim() == AUTH_COOKIE_NAME
+                    && udeler_core::vault::constant_time_eq(
+                        v.trim().as_bytes(),
+                        expected_token.as_bytes(),
+                    )
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn is_valid_loopback_host(host: &str, port: u16) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    lower == format!("127.0.0.1:{}", port) || lower == format!("localhost:{}", port)
+}
+
+async fn read_http_headers(stream: &mut TcpStream) -> std::io::Result<Option<(Vec<u8>, usize)>> {
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    let res = tokio::time::timeout(HEADER_READ_TIMEOUT, async {
+        loop {
+            let n = stream.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok::<Option<(Vec<u8>, usize)>, std::io::Error>(None);
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                return Ok(Some((buf, pos + 4)));
+            }
+            if buf.len() >= MAX_HEADER_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "HTTP headers exceeded 16 KB limit",
+                ));
+            }
+        }
+    })
+    .await;
+
+    match res {
+        Ok(inner) => inner,
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "Header read timed out",
+        )),
+    }
+}
+
 async fn handle_connection(
     mut stream: TcpStream,
-    sessions: Arc<RwLock<HashMap<String, PlayerMediaSession>>>,
-    expected_token: String,
-    on_progress: ProgressCallback,
+    ctx: Arc<MediaServerContext>,
 ) -> std::io::Result<()> {
-    let mut buf = vec![0u8; 16_384];
-    let n = stream.read(&mut buf).await?;
-    if n == 0 {
+    let port = ctx.port;
+    let sessions = &ctx.sessions;
+    let bootstrap_codes = &ctx.bootstrap_codes;
+    let v1_cache = &ctx.v1_cache;
+    let v2_index_cache = &ctx.v2_index_cache;
+    let expected_token = ctx.expected_token.as_str();
+    let on_progress = &ctx.on_progress;
+    let Some((req_bytes, header_end)) = read_http_headers(&mut stream).await? else {
         return Ok(());
-    }
-    let req_bytes = &buf[..n];
-    let header_end = req_bytes
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|i| i + 4)
-        .unwrap_or(n);
+    };
     let header_str = String::from_utf8_lossy(&req_bytes[..header_end]);
     let mut lines = header_str.lines();
     let first_line = lines.next().unwrap_or("");
@@ -1147,39 +1244,121 @@ async fn handle_connection(
     let method = parts.next().unwrap_or("");
     let raw_target = parts.next().unwrap_or("/");
 
+    let mut host_header: Option<String> = None;
     let mut range_header: Option<String> = None;
     let mut content_length: usize = 0;
+    let mut cookie_headers: Vec<String> = Vec::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
-            if k.eq_ignore_ascii_case("range") {
+            if k.eq_ignore_ascii_case("host") {
+                host_header = Some(v.trim().to_string());
+            } else if k.eq_ignore_ascii_case("range") {
                 range_header = Some(v.trim().to_string());
             } else if k.eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("cookie") {
+                cookie_headers.push(v.trim().to_string());
             }
         }
     }
 
-    let (path_only, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
-    let token_ok = query
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .any(|(k, v)| k == "token" && v == expected_token);
+    // Reject DNS-rebinding attempts with non-loopback Host headers
+    if !host_header
+        .as_deref()
+        .is_some_and(|h| is_valid_loopback_host(h, port))
+    {
+        return write_simple_response(&mut stream, "403 Forbidden", "text/plain", "", b"Forbidden")
+            .await;
+    }
 
-    if !token_ok {
-        return write_simple_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden")
+    let (path_only, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
+    let has_valid_cookie = cookie_has_valid_token(&cookie_headers, expected_token);
+
+    // `/watch/<sid>` accepts either an already-issued HttpOnly session cookie OR a single-use
+    // 256-bit bootstrap `?code=...` which is immediately consumed and swapped for the cookie.
+    if (method == "GET" || method == "HEAD") && path_only.starts_with("/watch/") {
+        let sid = &path_only["/watch/".len()..];
+        let mut extra_hdrs = String::from(PLAYER_CSP_HEADERS);
+        let authorized = if has_valid_cookie {
+            true
+        } else if let Some(code) = query
+            .split('&')
+            .filter_map(|kv| kv.split_once('='))
+            .find_map(|(k, v)| (k == "code").then_some(v))
+        {
+            let mut map = bootstrap_codes.write().await;
+            map.retain(|_, (_, ts)| ts.elapsed().as_secs() <= BOOTSTRAP_TTL_SECS);
+            let matched = map.get(sid).is_some_and(|(expected_code, ts)| {
+                ts.elapsed().as_secs() <= BOOTSTRAP_TTL_SECS
+                    && udeler_core::vault::constant_time_eq(
+                        code.as_bytes(),
+                        expected_code.as_bytes(),
+                    )
+            });
+            if matched {
+                map.remove(sid);
+                extra_hdrs.push_str(&format!(
+                    "Set-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/\r\n",
+                    AUTH_COOKIE_NAME, expected_token
+                ));
+            }
+            matched
+        } else {
+            false
+        };
+
+        if !authorized {
+            return write_simple_response(
+                &mut stream,
+                "403 Forbidden",
+                "text/plain",
+                "",
+                b"Forbidden",
+            )
+            .await;
+        }
+
+        let sess = sessions.read().await.get(sid).cloned();
+        let Some(session) = sess else {
+            return write_simple_response(
+                &mut stream,
+                "404 Not Found",
+                "text/plain",
+                "",
+                b"Not Found",
+            )
+            .await;
+        };
+        let html = render_player_html(sid, &session);
+        return write_simple_response(
+            &mut stream,
+            "200 OK",
+            "text/html; charset=utf-8",
+            &extra_hdrs,
+            html.as_bytes(),
+        )
+        .await;
+    }
+
+    // Every media, subtitle, and progress endpoint strictly requires the HttpOnly session cookie
+    if !has_valid_cookie {
+        return write_simple_response(&mut stream, "403 Forbidden", "text/plain", "", b"Forbidden")
             .await;
     }
 
     if method == "POST" && path_only == "/api/progress" {
         let mut body = req_bytes[header_end..].to_vec();
-        while body.len() < content_length && body.len() < 4096 {
-            let mut chunk = [0u8; 1024];
-            let m = stream.read(&mut chunk).await?;
-            if m == 0 {
-                break;
+        let target_len = content_length.min(4096);
+        let _ = tokio::time::timeout(BODY_READ_TIMEOUT, async {
+            while body.len() < target_len {
+                let mut chunk = [0u8; 1024];
+                match stream.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(m) => body.extend_from_slice(&chunk[..m]),
+                }
             }
-            body.extend_from_slice(&chunk[..m]);
-        }
+        })
+        .await;
         if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) {
             let lid = v.get("lecture_id").and_then(|x| x.as_u64()).unwrap_or(0);
             let pos = v.get("position_secs").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -1188,8 +1367,14 @@ async fn handle_connection(
                 on_progress(lid, pos, dur);
             }
         }
-        return write_simple_response(&mut stream, "200 OK", "application/json", b"{\"ok\":true}")
-            .await;
+        return write_simple_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            "",
+            b"{\"ok\":true}",
+        )
+        .await;
     }
 
     if method != "GET" && method != "HEAD" {
@@ -1197,31 +1382,22 @@ async fn handle_connection(
             &mut stream,
             "405 Method Not Allowed",
             "text/plain",
+            "",
             b"Method Not Allowed",
-        )
-        .await;
-    }
-
-    if let Some(sid) = path_only.strip_prefix("/watch/") {
-        let sess = sessions.read().await.get(sid).cloned();
-        let Some(session) = sess else {
-            return write_simple_response(&mut stream, "404 Not Found", "text/plain", b"Not Found")
-                .await;
-        };
-        let html = render_player_html(sid, &expected_token, &session);
-        return write_simple_response(
-            &mut stream,
-            "200 OK",
-            "text/html; charset=utf-8",
-            html.as_bytes(),
         )
         .await;
     }
 
     if let Some(rest) = path_only.strip_prefix("/sub/") {
         let Some((sid, idx_s)) = rest.split_once('/') else {
-            return write_simple_response(&mut stream, "404 Not Found", "text/plain", b"Not Found")
-                .await;
+            return write_simple_response(
+                &mut stream,
+                "404 Not Found",
+                "text/plain",
+                "",
+                b"Not Found",
+            )
+            .await;
         };
         let idx: usize = idx_s.parse().unwrap_or(usize::MAX);
         let track = sessions
@@ -1230,8 +1406,14 @@ async fn handle_connection(
             .get(sid)
             .and_then(|s| s.subtitles.get(idx).cloned());
         let Some(track) = track else {
-            return write_simple_response(&mut stream, "404 Not Found", "text/plain", b"Not Found")
-                .await;
+            return write_simple_response(
+                &mut stream,
+                "404 Not Found",
+                "text/plain",
+                "",
+                b"Not Found",
+            )
+            .await;
         };
         let path_clone = track.path.clone();
         let is_enc = track.is_encrypted;
@@ -1244,27 +1426,53 @@ async fn handle_connection(
         })
         .await
         .unwrap_or_else(|e| Err(std::io::Error::other(e)))?;
-        return write_simple_response(&mut stream, "200 OK", "text/vtt; charset=utf-8", &bytes)
-            .await;
+        return write_simple_response(
+            &mut stream,
+            "200 OK",
+            "text/vtt; charset=utf-8",
+            MEDIA_SECURITY_HEADERS,
+            &bytes,
+        )
+        .await;
     }
 
     if let Some(sid) = path_only.strip_prefix("/media/") {
         let sess = sessions.read().await.get(sid).cloned();
         let Some(session) = sess else {
-            return write_simple_response(&mut stream, "404 Not Found", "text/plain", b"Not Found")
-                .await;
+            return write_simple_response(
+                &mut stream,
+                "404 Not Found",
+                "text/plain",
+                "",
+                b"Not Found",
+            )
+            .await;
         };
         let mime = content_type_for_path(&session.file_path);
 
         if session.is_encrypted {
-            // O(1) range-seeking V2 Vault streaming: decrypts ONLY the 1–4 MB window requested
-            // by the browser (instant startup & scrubbing even on 1 GB+ encrypted videos!).
-            let p_idx = session.file_path.clone();
-            let v2_index = tokio::task::spawn_blocking(move || {
-                udeler_downloader::downloader::index_vault_v2(&p_idx).map_err(std::io::Error::other)
-            })
-            .await
-            .unwrap_or_else(|e| Err(std::io::Error::other(e)))?;
+            // O(1) range-seeking V2/V3 Vault streaming: cache the frame index per path and reuse
+            // Vault::shared() so Range seeks never re-index the file or re-derive keys.
+            let cached_idx = v2_index_cache.read().await.get(&session.file_path).cloned();
+            let v2_index = match cached_idx {
+                Some(entry) => entry,
+                None => {
+                    let p_idx = session.file_path.clone();
+                    let computed = tokio::task::spawn_blocking(move || {
+                        udeler_downloader::downloader::index_vault_v2(&p_idx)
+                            .map_err(std::io::Error::other)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(std::io::Error::other(e)))?
+                    .map(Arc::new);
+                    let mut guard = v2_index_cache.write().await;
+                    if guard.len() >= 16 {
+                        guard.clear();
+                    }
+                    guard.insert(session.file_path.clone(), computed.clone());
+                    computed
+                }
+            };
 
             if let Some(index) = v2_index {
                 let total_len = index.total_plain_len;
@@ -1284,8 +1492,8 @@ async fn handle_connection(
                     "200 OK"
                 };
                 let mut hdr = format!(
-                    "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
-                    status, mime, slice_len
+                    "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{}Connection: close\r\n",
+                    status, mime, slice_len, MEDIA_SECURITY_HEADERS
                 );
                 if is_partial {
                     hdr.push_str(&format!(
@@ -1297,9 +1505,10 @@ async fn handle_connection(
                 stream.write_all(hdr.as_bytes()).await?;
                 if method != "HEAD" && slice_len > 0 {
                     let p_read = session.file_path.clone();
+                    let idx_read = index.clone();
                     let plain_slice = tokio::task::spawn_blocking(move || {
                         udeler_downloader::downloader::read_vault_v2_range(
-                            &p_read, &index, start, end,
+                            &p_read, &idx_read, start, end,
                         )
                         .map_err(std::io::Error::other)
                     })
@@ -1310,11 +1519,29 @@ async fn handle_connection(
                 return stream.flush().await;
             }
 
-            // Legacy V1 text vault fallback
-            let p = session.file_path.clone();
-            let plain = tokio::task::spawn_blocking(move || decrypt_vault_to_vec(&p))
-                .await
-                .unwrap_or_else(|e| Err(std::io::Error::other(e)))?;
+            // Legacy V1 text vault fallback — cached per active file so Range requests don't re-decrypt
+            let cached = {
+                let guard = v1_cache.read().await;
+                guard.as_ref().and_then(|(cached_path, bytes)| {
+                    if cached_path == &session.file_path {
+                        Some(bytes.clone())
+                    } else {
+                        None
+                    }
+                })
+            };
+            let plain = match cached {
+                Some(b) => b,
+                None => {
+                    let p = session.file_path.clone();
+                    let decoded = tokio::task::spawn_blocking(move || decrypt_vault_to_vec(&p))
+                        .await
+                        .unwrap_or_else(|e| Err(std::io::Error::other(e)))?;
+                    let arc = Arc::new(decoded);
+                    *v1_cache.write().await = Some((session.file_path.clone(), arc.clone()));
+                    arc
+                }
+            };
             let total_len = plain.len() as u64;
             let (start, end, is_partial) = match range_header
                 .as_deref()
@@ -1330,8 +1557,8 @@ async fn handle_connection(
                 "200 OK"
             };
             let mut hdr = format!(
-                "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
-                status, mime, slice_len
+                "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{}Connection: close\r\n",
+                status, mime, slice_len, MEDIA_SECURITY_HEADERS
             );
             if is_partial {
                 hdr.push_str(&format!(
@@ -1366,8 +1593,8 @@ async fn handle_connection(
             "200 OK"
         };
         let mut hdr = format!(
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n",
-            status, mime, slice_len
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\n{}Connection: close\r\n",
+            status, mime, slice_len, MEDIA_SECURITY_HEADERS
         );
         if is_partial {
             hdr.push_str(&format!(
@@ -1395,7 +1622,7 @@ async fn handle_connection(
         return stream.flush().await;
     }
 
-    write_simple_response(&mut stream, "404 Not Found", "text/plain", b"Not Found").await
+    write_simple_response(&mut stream, "404 Not Found", "text/plain", "", b"Not Found").await
 }
 
 #[cfg(test)]
@@ -1484,5 +1711,101 @@ mod tests {
             "<!DOCTYPE html><html><body><h1>Notes</h1><p>Just reading material.</p></body></html>";
         assert!(!is_quiz_html_head(article));
         assert!(parse_offline_quiz_html(article).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_local_media_server_one_time_code_and_httponly_cookie() {
+        let tmp = std::env::temp_dir().join(format!(
+            "udeler_player_auth_test_{}.mp4",
+            std::process::id()
+        ));
+        std::fs::write(&tmp, b"FAKE_MP4_PAYLOAD").unwrap();
+
+        let srv = LocalMediaServer::start(Arc::new(|_, _, _| {}))
+            .await
+            .expect("server should bind");
+        let watch_url = srv
+            .register_session(PlayerMediaSession {
+                file_path: tmp.clone(),
+                title: "Test".into(),
+                course_title: "Course".into(),
+                lecture_id: 1,
+                is_encrypted: false,
+                start_secs: 0,
+                accent_hex: "#2563eb".into(),
+                subtitles: Vec::new(),
+            })
+            .await;
+
+        let path_and_query = watch_url
+            .strip_prefix(&format!("http://127.0.0.1:{}", srv.port))
+            .unwrap()
+            .to_string();
+        let code_len = path_and_query.split("?code=").nth(1).unwrap().len();
+        assert_eq!(
+            code_len, 64,
+            "bootstrap code must be 256-bit (64 hex chars)"
+        );
+
+        async fn raw_get(port: u16, host: &str, target: &str, cookie: Option<&str>) -> String {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let mut req = format!("GET {} HTTP/1.1\r\nHost: {}\r\n", target, host);
+            if let Some(c) = cookie {
+                req.push_str(&format!("Cookie: {}\r\n", c));
+            }
+            req.push_str("\r\n");
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut resp = Vec::new();
+            s.read_to_end(&mut resp).await.unwrap();
+            String::from_utf8_lossy(&resp).to_string()
+        }
+
+        let valid_host = format!("127.0.0.1:{}", srv.port);
+
+        // 0. DNS rebinding check: non-loopback Host header MUST be rejected before consuming code
+        let r0 = raw_get(srv.port, "evil.example:80", &path_and_query, None).await;
+        assert!(r0.starts_with("HTTP/1.1 403 Forbidden"));
+
+        // 1. First load with one-time code succeeds and sets HttpOnly SameSite=Strict cookie + CSP
+        let r1 = raw_get(srv.port, &valid_host, &path_and_query, None).await;
+        assert!(r1.starts_with("HTTP/1.1 200 OK"));
+        assert!(r1.contains("Content-Security-Policy:"));
+        let set_cookie_line = r1
+            .lines()
+            .find(|l| l.starts_with("Set-Cookie: "))
+            .expect("must issue Set-Cookie");
+        assert!(set_cookie_line.contains("HttpOnly"));
+        assert!(set_cookie_line.contains("SameSite=Strict"));
+        let cookie_pair = set_cookie_line
+            .strip_prefix("Set-Cookie: ")
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        // 2. Replaying the one-time bootstrap code (e.g. captured from `ps`) MUST be rejected
+        let r2 = raw_get(srv.port, &valid_host, &path_and_query, None).await;
+        assert!(r2.starts_with("HTTP/1.1 403 Forbidden"));
+
+        // 3. Direct /media/s1 request without cookie MUST be rejected
+        let r3 = raw_get(srv.port, &valid_host, "/media/s1", None).await;
+        assert!(r3.starts_with("HTTP/1.1 403 Forbidden"));
+
+        // 4. Direct /media/s1 request WITH the HttpOnly cookie succeeds with sandboxed CSP
+        let r4 = raw_get(srv.port, &valid_host, "/media/s1", Some(&cookie_pair)).await;
+        assert!(r4.starts_with("HTTP/1.1 200 OK"));
+        assert!(
+            r4.contains("Content-Security-Policy: default-src 'none'; media-src 'self'; sandbox")
+        );
+        assert!(r4.ends_with("FAKE_MP4_PAYLOAD"));
+
+        // 5. Untrusted HTML is never served as active text/html
+        assert_eq!(
+            content_type_for_path(Path::new("evil.html")),
+            "text/plain; charset=utf-8"
+        );
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

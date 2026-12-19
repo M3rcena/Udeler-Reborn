@@ -15,8 +15,167 @@ use udeler_core::vault::Vault;
 
 const VAULT_HEADER_V1: &str = "UDELER_VAULT_V1\n";
 const VAULT_HEADER_V2: &[u8] = b"UDELER_VAULT_V2\n";
+const VAULT_HEADER_V3: &[u8] = b"UDELER_VAULT_V3\n";
 const VAULT_CHUNK_SIZE: usize = 1024 * 1024; // 1 MB streaming chunks
+/// Maximum valid ciphertext length for a single Vault V2/V3 chunk (`VAULT_CHUNK_SIZE + 16-byte GCM tag`).
+/// Enforced before allocating buffers to prevent 4 GiB OOM DoS from corrupted or crafted files.
+pub const MAX_VAULT_CHUNK_CT_LEN: usize = VAULT_CHUNK_SIZE + 16;
 const MAX_AUTO_RETRIES: u32 = 5;
+const MAX_PLAYLIST_BYTES: usize = 10 * 1024 * 1024; // 10 MB max .m3u8 playlist
+const MAX_SUBTITLE_BYTES: usize = 10 * 1024 * 1024; // 10 MB max .vtt subtitle
+const MAX_ATTACHMENT_BYTES: u64 = 512 * 1024 * 1024; // 512 MB max attachment
+const MAX_MEDIA_BYTES: u64 = 10 * 1024 * 1024 * 1024; // 10 GB max media file
+
+/// Resolves an absolute, verified `ffmpeg` executable path (never searching relative/CWD
+/// directories, preventing Windows current-directory binary hijacking).
+/// Honors explicit absolute overrides via `UDELER_FFMPEG` or `FFMPEG_PATH`.
+fn resolve_ffmpeg_binary() -> Option<PathBuf> {
+    let bin_name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+
+    for env_var in ["UDELER_FFMPEG", "FFMPEG_PATH"] {
+        if let Ok(val) = std::env::var(env_var) {
+            let p = PathBuf::from(val.trim());
+            if p.is_absolute() && p.is_file() {
+                return std::fs::canonicalize(&p).ok().or(Some(p));
+            }
+        }
+    }
+
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            // Strictly skip empty or relative PATH entries (e.g. `.`) to block CWD hijacking
+            if !dir.is_absolute() {
+                continue;
+            }
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(meta) = candidate.metadata() {
+                        if meta.permissions().mode() & 0o111 == 0 {
+                            continue;
+                        }
+                    }
+                }
+                return std::fs::canonicalize(&candidate).ok().or(Some(candidate));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    let fallbacks = [
+        "/usr/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/opt/homebrew/bin/ffmpeg",
+    ];
+    #[cfg(windows)]
+    let fallbacks = [
+        "C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe",
+        "C:\\ffmpeg\\bin\\ffmpeg.exe",
+    ];
+    for p_str in fallbacks {
+        let p = PathBuf::from(p_str);
+        if p.is_file() {
+            return std::fs::canonicalize(&p).ok().or(Some(p));
+        }
+    }
+    None
+}
+
+async fn commit_part_file(
+    part_path: &Path,
+    plain_dest: &Path,
+    vault_dest: &Path,
+    vault_mode: bool,
+) -> Result<(), DownloadError> {
+    if vault_mode {
+        encrypt_file_to_vault(part_path, vault_dest).await?;
+    } else {
+        if fs::rename(part_path, plain_dest).await.is_err() {
+            fs::copy(part_path, plain_dest).await?;
+            let _ = fs::remove_file(part_path).await;
+        }
+    }
+    Ok(())
+}
+
+/// Validates that an untrusted download URL (from API responses, HLS playlists, or redirects)
+/// uses `https://`, carries no embedded userinfo, and targets a public domain name rather than
+/// localhost, raw IP literals (loopback/LAN/cloud-metadata SSRF), or internal hostnames.
+pub fn validate_download_url(raw_url: &str) -> Result<url::Url, DownloadError> {
+    let parsed = url::Url::parse(raw_url.trim())
+        .map_err(|e| DownloadError::AssetUnavailable(format!("Invalid download URL: {}", e)))?;
+
+    if parsed.scheme() != "https" {
+        return Err(DownloadError::AssetUnavailable(format!(
+            "Blocked non-HTTPS download URL scheme: {}",
+            parsed.scheme()
+        )));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(DownloadError::AssetUnavailable(
+            "Blocked download URL containing credentials".into(),
+        ));
+    }
+
+    match parsed.host() {
+        Some(url::Host::Domain(domain)) => {
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+            let is_blocked_host = lower.is_empty()
+                || !lower.contains('.')
+                || lower == "localhost"
+                || lower.ends_with(".localhost")
+                || lower.ends_with(".local")
+                || lower.ends_with(".internal")
+                || lower.ends_with(".lan")
+                || lower.ends_with(".home.arpa");
+            if is_blocked_host {
+                return Err(DownloadError::AssetUnavailable(format!(
+                    "Blocked private/local download host: {}",
+                    domain
+                )));
+            }
+            Ok(parsed)
+        }
+        Some(url::Host::Ipv4(_)) | Some(url::Host::Ipv6(_)) | None => {
+            Err(DownloadError::AssetUnavailable(
+                "Blocked download URL targeting a raw IP address or missing host".into(),
+            ))
+        }
+    }
+}
+
+async fn read_bounded_bytes(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, DownloadError> {
+    if let Some(len) = response.content_length() {
+        if len > max_bytes as u64 {
+            return Err(DownloadError::AssetUnavailable(format!(
+                "Response size {} exceeds limit of {} bytes",
+                len, max_bytes
+            )));
+        }
+    }
+    let mut out = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        if out.len().saturating_add(bytes.len()) > max_bytes {
+            return Err(DownloadError::AssetUnavailable(format!(
+                "Response exceeded size limit of {} bytes",
+                max_bytes
+            )));
+        }
+        out.extend_from_slice(&bytes);
+    }
+    Ok(out)
+}
 
 #[derive(Error, Debug)]
 pub enum DownloadError {
@@ -81,15 +240,153 @@ pub enum DownloadProgressEvent {
     },
 }
 
+const MAX_FILENAME_BYTES: usize = 120;
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM0"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT0"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Hardens an untrusted course, chapter, lecture, or attachment name into a safe single path
+/// component across Windows, macOS, and Linux:
+/// - Strips ASCII/Unicode control characters and bidi overrides
+/// - Replaces OS-illegal characters and neutralizes `..` traversal sequences
+/// - Trims leading/trailing dots and whitespace (Windows silently strips trailing `.`/` `)
+/// - Rejects `.`, `..`, and empty names (replaced with `"untitled"`)
+/// - Prefixes Windows reserved device names (`CON`, `NUL`, `PRN`, `AUX`, `COM0`–`COM9`, `LPT0`–`LPT9`)
+/// - Truncates safely on a UTF-8 char boundary (<= 120 bytes) while preserving short extensions
 pub fn sanitize_filename(name: &str) -> String {
-    let sanitized: String = name
+    let cleaned: String = name
         .chars()
+        .filter(|&c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+                )
+        })
         .map(|c| match c {
             '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
             _ => c,
         })
         .collect();
-    sanitized.trim().to_string()
+
+    let mut cleaned = cleaned
+        .trim_matches(|c: char| c.is_whitespace() || c == '.')
+        .to_string();
+
+    while cleaned.contains("..") {
+        cleaned = cleaned.replace("..", "_");
+    }
+
+    let trimmed = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    let mut out = if trimmed.is_empty() {
+        "untitled".to_string()
+    } else {
+        trimmed.to_string()
+    };
+
+    if is_windows_reserved_name(&out) {
+        out = format!("_{}", out);
+    }
+
+    if out.len() > MAX_FILENAME_BYTES {
+        if let Some(dot) = out.rfind('.') {
+            let ext = &out[dot..];
+            if dot > 0 && ext.len() <= 16 && !ext.contains(' ') {
+                let stem_budget = MAX_FILENAME_BYTES.saturating_sub(ext.len());
+                let stem = truncate_utf8_bytes(&out[..dot], stem_budget)
+                    .trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+                let safe_stem = if stem.is_empty() { "untitled" } else { stem };
+                out = format!("{}{}", safe_stem, ext);
+            } else {
+                out = truncate_utf8_bytes(&out, MAX_FILENAME_BYTES)
+                    .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+                    .to_string();
+            }
+        } else {
+            out = truncate_utf8_bytes(&out, MAX_FILENAME_BYTES)
+                .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+                .to_string();
+        }
+        if out.is_empty() {
+            out = "untitled".to_string();
+        }
+        if is_windows_reserved_name(&out) {
+            out = format!("_{}", out);
+        }
+    }
+
+    out
+}
+
+/// Final defense-in-depth containment guard verifying that `candidate`'s parent directory
+/// canonicalizes inside `download_root` and that its file name is a single normal component.
+pub fn ensure_within_root(download_root: &Path, candidate: &Path) -> Result<(), DownloadError> {
+    use std::path::Component;
+
+    let Some(parent) = candidate.parent() else {
+        return Err(DownloadError::Vault("Invalid download target path".into()));
+    };
+    let Some(fname) = candidate.file_name() else {
+        return Err(DownloadError::Vault("Missing target filename".into()));
+    };
+    let mut fname_components = Path::new(fname).components();
+    match (fname_components.next(), fname_components.next()) {
+        (Some(Component::Normal(_)), None) => {}
+        _ => {
+            return Err(DownloadError::Vault(
+                "Unsafe filename component blocked".into(),
+            ));
+        }
+    }
+
+    let canon_root = std::fs::canonicalize(download_root)?;
+    let canon_parent = std::fs::canonicalize(parent)?;
+    if !canon_parent.starts_with(&canon_root) {
+        return Err(DownloadError::Vault(format!(
+            "Path traversal blocked: {:?} escapes download root {:?}",
+            candidate, download_root
+        )));
+    }
+    Ok(())
 }
 
 fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
@@ -148,35 +445,72 @@ pub struct VaultV2ChunkMeta {
 pub struct VaultV2Index {
     pub total_plain_len: u64,
     pub chunks: Vec<VaultV2ChunkMeta>,
+    /// Present for Vault V3 files (32-byte CSPRNG salt used for HKDF-SHA256 per-file key).
+    pub v3_file_salt: Option<[u8; 32]>,
 }
 
-/// Scans only the 16-byte V2 frame headers of `enc_path` to build an `O(1)` seek index.
+/// Scans only the binary frame headers of `enc_path` (Vault V2 or V3) to build an `O(1)` seek index.
+/// Strictly validates `ct_len` bounds and exact file length so truncated frames, trailing garbage,
+/// or forged 4 GiB chunk lengths are immediately rejected.
 /// Returns `Ok(None)` for legacy V1 text-format vault files.
 pub fn index_vault_v2(enc_path: &Path) -> Result<Option<VaultV2Index>, DownloadError> {
     use std::io::{Read, Seek, SeekFrom};
 
     let mut file = std::fs::File::open(enc_path)?;
+    let file_len = file.metadata()?.len();
+    if file_len < 16 {
+        return Err(DownloadError::Vault("Truncated vault header".into()));
+    }
+
     let mut header = [0u8; 16];
     file.read_exact(&mut header)?;
-    if header != VAULT_HEADER_V2 {
+
+    let (v3_file_salt, mut file_offset) = if header == VAULT_HEADER_V3 {
+        if file_len < 48 {
+            return Err(DownloadError::Vault(
+                "Truncated vault V3 salt header".into(),
+            ));
+        }
+        let mut salt = [0u8; 32];
+        file.read_exact(&mut salt)?;
+        (Some(salt), 48u64)
+    } else if header == VAULT_HEADER_V2 {
+        (None, 16u64)
+    } else {
         return Ok(None);
-    }
+    };
 
     let mut chunks = Vec::new();
     let mut plain_offset: u64 = 0;
-    let mut file_offset: u64 = 16;
     let mut len_buf = [0u8; 4];
 
-    loop {
-        match file.read_exact(&mut len_buf) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(DownloadError::Io(e)),
+    while file_offset < file_len {
+        if file_len - file_offset < 4 {
+            return Err(DownloadError::Vault(
+                "Truncated vault chunk length header at EOF".into(),
+            ));
         }
+        file.read_exact(&mut len_buf)?;
         let ct_len = u32::from_le_bytes(len_buf);
-        if ct_len < 16 {
-            return Err(DownloadError::Vault("Truncated V2 vault chunk".into()));
+        if ct_len < 16 || (ct_len as usize) > MAX_VAULT_CHUNK_CT_LEN {
+            return Err(DownloadError::Vault(format!(
+                "Invalid vault chunk length: {} bytes",
+                ct_len
+            )));
         }
+        let frame_bytes = 4u64
+            .checked_add(12)
+            .and_then(|v| v.checked_add(ct_len as u64))
+            .ok_or_else(|| DownloadError::Vault("Vault frame size overflow".into()))?;
+        let next_offset = file_offset
+            .checked_add(frame_bytes)
+            .ok_or_else(|| DownloadError::Vault("Vault file offset overflow".into()))?;
+        if next_offset > file_len {
+            return Err(DownloadError::Vault(
+                "Truncated vault chunk frame exceeds file length".into(),
+            ));
+        }
+
         let plain_len = ct_len - 16;
         chunks.push(VaultV2ChunkMeta {
             plain_offset,
@@ -184,20 +518,27 @@ pub fn index_vault_v2(enc_path: &Path) -> Result<Option<VaultV2Index>, DownloadE
             file_offset,
             ct_len,
         });
-        plain_offset += plain_len as u64;
-        // Skip 12-byte nonce + ciphertext bytes without reading them into memory
-        file.seek(SeekFrom::Current(12 + ct_len as i64))?;
-        file_offset += 4 + 12 + ct_len as u64;
+        plain_offset = plain_offset
+            .checked_add(plain_len as u64)
+            .ok_or_else(|| DownloadError::Vault("Vault plaintext length overflow".into()))?;
+        file.seek(SeekFrom::Start(next_offset))?;
+        file_offset = next_offset;
+    }
+
+    if v3_file_salt.is_some() && chunks.is_empty() {
+        return Err(DownloadError::Vault("Empty Vault V3 container".into()));
     }
 
     Ok(Some(VaultV2Index {
         total_plain_len: plain_offset,
         chunks,
+        v3_file_salt,
     }))
 }
 
-/// Decrypts ONLY the V2 chunks overlapping plaintext byte range `[start..=end]`!
-/// Enables instant startup and random seeking on 100 MB – 5 GB encrypted videos with minimal RAM.
+/// Decrypts ONLY the chunks overlapping plaintext byte range `[start..=end]` (supports V2 & V3)!
+/// Reuses the process-wide `Vault::shared()` instance so Range requests never re-derive keys
+/// or re-read `/etc/machine-id`.
 pub fn read_vault_v2_range(
     enc_path: &Path,
     index: &VaultV2Index,
@@ -216,23 +557,40 @@ pub fn read_vault_v2_range(
         .chunks
         .partition_point(|c| c.plain_offset + (c.plain_len as u64) <= start);
 
-    let vault = Vault::new();
+    let vault = Vault::shared();
+    let file_key = index
+        .v3_file_salt
+        .as_ref()
+        .map(|s| vault.derive_file_key(s));
+    let total_chunks = index.chunks.len();
     let mut file = std::fs::File::open(enc_path)?;
     let mut out = Vec::with_capacity(wanted_len);
     let mut nonce_buf = [0u8; 12];
     let mut buf = Vec::new();
 
-    for chunk in &index.chunks[first_idx..] {
+    for (rel_idx, chunk) in index.chunks[first_idx..].iter().enumerate() {
         if chunk.plain_offset > clamped_end {
             break;
         }
+        if (chunk.ct_len as usize) < 16 || (chunk.ct_len as usize) > MAX_VAULT_CHUNK_CT_LEN {
+            return Err(DownloadError::Vault(
+                "Vault chunk length out of bounds".into(),
+            ));
+        }
+        let chunk_idx = first_idx + rel_idx;
+        let is_final = chunk_idx + 1 == total_chunks;
         file.seek(SeekFrom::Start(chunk.file_offset + 4))?;
         file.read_exact(&mut nonce_buf)?;
         buf.resize(chunk.ct_len as usize, 0);
         file.read_exact(&mut buf)?;
-        vault
-            .decrypt_chunk_in_place(&nonce_buf, &mut buf)
-            .map_err(DownloadError::Vault)?;
+        if let Some(ref fk) = file_key {
+            fk.decrypt_chunk_in_place(&nonce_buf, &mut buf, chunk_idx as u64, is_final)
+                .map_err(DownloadError::Vault)?;
+        } else {
+            vault
+                .decrypt_chunk_in_place(&nonce_buf, &mut buf)
+                .map_err(DownloadError::Vault)?;
+        }
 
         let slice_start = start.saturating_sub(chunk.plain_offset) as usize;
         let chunk_end = chunk.plain_offset + (buf.len() as u64);
@@ -243,8 +601,9 @@ pub fn read_vault_v2_range(
     Ok(out)
 }
 
-/// Encrypts `src_path` into `enc_path` using the hardware-accelerated parallel V2 binary
-/// streaming format (`ring` AES-256-GCM across CPU cores), then removes `src_path`.
+/// Encrypts `src_path` into `enc_path` using the hardware-accelerated parallel V3 binary
+/// streaming format (32-byte CSPRNG salt + HKDF-SHA256 per-file AES-256-GCM key + per-chunk
+/// `(chunk_index, is_final)` AAD binding across CPU cores), then removes `src_path`.
 pub async fn encrypt_file_to_vault(
     src_path: &Path,
     enc_path: &Path,
@@ -256,8 +615,9 @@ pub async fn encrypt_file_to_vault(
         use std::io::{BufReader, BufWriter, Write};
 
         let tmp_enc_path = PathBuf::from(format!("{}.tmp", enc_owned.display()));
-        let vault = Vault::new();
-        let file_salt = Vault::random_file_salt();
+        let vault = Vault::shared();
+        let file_salt = Vault::random_file_salt_32();
+        let file_key = vault.derive_file_key(&file_salt);
 
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -274,23 +634,48 @@ pub async fn encrypt_file_to_vault(
             .open(&tmp_enc_path)?;
         let mut writer = BufWriter::with_capacity(4 * 1024 * 1024, dst_file);
 
-        writer.write_all(VAULT_HEADER_V2)?;
+        writer.write_all(VAULT_HEADER_V3)?;
+        writer.write_all(&file_salt)?;
 
         let mut chunk_index: u64 = 0;
-        let mut batch: Vec<(u64, Vec<u8>)> = (0..workers)
-            .map(|_| (0u64, Vec::with_capacity(VAULT_CHUNK_SIZE + 16)))
+        let mut batch: Vec<(u64, bool, Vec<u8>)> = (0..workers)
+            .map(|_| (0u64, false, Vec::with_capacity(VAULT_CHUNK_SIZE + 16)))
             .collect();
+        // One-chunk lookahead so we always know with certainty which chunk is the final chunk
+        // before encrypting it with `is_final = true` in AES-256-GCM AAD.
+        let mut lookahead: Option<Vec<u8>> = {
+            let mut first = Vec::with_capacity(VAULT_CHUNK_SIZE + 16);
+            let n = read_full_chunk(&mut reader, &mut first, VAULT_CHUNK_SIZE)?;
+            if n == 0 {
+                // Even a 0-byte file gets one authenticated final empty chunk
+                Some(Vec::new())
+            } else {
+                Some(first)
+            }
+        };
 
-        loop {
+        while lookahead.is_some() {
             let mut filled = 0usize;
-            for slot in &mut batch {
-                let n = read_full_chunk(&mut reader, &mut slot.1, VAULT_CHUNK_SIZE)?;
-                if n == 0 {
+            while filled < workers {
+                let Some(cur_buf) = lookahead.take() else {
                     break;
+                };
+                let mut next_buf = Vec::with_capacity(VAULT_CHUNK_SIZE + 16);
+                let next_n = read_full_chunk(&mut reader, &mut next_buf, VAULT_CHUNK_SIZE)?;
+                let is_final = next_n == 0;
+                if !is_final {
+                    lookahead = Some(next_buf);
                 }
-                slot.0 = chunk_index;
+
+                batch[filled].0 = chunk_index;
+                batch[filled].1 = is_final;
+                batch[filled].2 = cur_buf;
                 chunk_index += 1;
                 filled += 1;
+
+                if is_final {
+                    break;
+                }
             }
             if filled == 0 {
                 break;
@@ -300,10 +685,11 @@ pub async fn encrypt_file_to_vault(
             let nonces: Result<Vec<[u8; 12]>, String> = std::thread::scope(|s| {
                 let handles: Vec<_> = active
                     .iter_mut()
-                    .map(|(idx, buf)| {
+                    .map(|(idx, is_final, buf)| {
                         let idx_val = *idx;
-                        let vault_ref = &vault;
-                        s.spawn(move || vault_ref.encrypt_chunk_in_place(buf, file_salt, idx_val))
+                        let final_flag = *is_final;
+                        let key_ref = &file_key;
+                        s.spawn(move || key_ref.encrypt_chunk_in_place(buf, idx_val, final_flag))
                     })
                     .collect();
                 handles
@@ -316,15 +702,11 @@ pub async fn encrypt_file_to_vault(
             });
 
             let nonces = nonces.map_err(DownloadError::Vault)?;
-            for ((_, ciphertext), nonce) in active.iter().zip(nonces.iter()) {
+            for ((_, _, ciphertext), nonce) in active.iter().zip(nonces.iter()) {
                 let len_bytes = (ciphertext.len() as u32).to_le_bytes();
                 writer.write_all(&len_bytes)?;
                 writer.write_all(nonce)?;
                 writer.write_all(ciphertext)?;
-            }
-
-            if filled < workers {
-                break;
             }
         }
 
@@ -346,40 +728,78 @@ pub async fn encrypt_file_in_place(plain_path: &Path) -> Result<PathBuf, Downloa
     encrypt_file_to_vault(plain_path, &enc_path).await
 }
 
-/// Decrypts a `.udeler` vault file (supporting both V2 binary and legacy V1 text formats)
-/// directly into memory without writing plaintext temporary files to disk.
+/// Decrypts a `.udeler` vault file (supporting V3 per-file HKDF + AAD, V2 binary, and legacy V1
+/// text) directly into memory without writing plaintext temporary files to disk.
 pub fn decrypt_vault_to_bytes(enc_path: &Path) -> Result<Vec<u8>, DownloadError> {
     use std::io::{BufRead, BufReader, Read};
 
-    let vault = Vault::new();
+    let vault = Vault::shared();
     let src_file = std::fs::File::open(enc_path)?;
+    let file_len = src_file.metadata()?.len();
     let mut reader = BufReader::with_capacity(4 * 1024 * 1024, src_file);
 
     let mut header_buf = [0u8; 16];
     reader.read_exact(&mut header_buf)?;
 
     let mut out = Vec::new();
-    if header_buf == VAULT_HEADER_V2 {
+    if header_buf == VAULT_HEADER_V3 || header_buf == VAULT_HEADER_V2 {
+        let (file_key, mut file_offset) = if header_buf == VAULT_HEADER_V3 {
+            if file_len < 48 {
+                return Err(DownloadError::Vault("Truncated vault V3 header".into()));
+            }
+            let mut salt = [0u8; 32];
+            reader.read_exact(&mut salt)?;
+            (Some(vault.derive_file_key(&salt)), 48u64)
+        } else {
+            (None, 16u64)
+        };
         let mut len_buf = [0u8; 4];
         let mut nonce_buf = [0u8; 12];
         let mut ct_buf = Vec::new();
+        let mut chunk_index: u64 = 0;
 
-        loop {
-            match reader.read_exact(&mut len_buf) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(e) => return Err(DownloadError::Io(e)),
+        while file_offset < file_len {
+            if file_len - file_offset < 4 {
+                return Err(DownloadError::Vault(
+                    "Truncated vault chunk header at EOF".into(),
+                ));
+            }
+            reader.read_exact(&mut len_buf)?;
+            let ct_len = u32::from_le_bytes(len_buf) as usize;
+            if !(16..=MAX_VAULT_CHUNK_CT_LEN).contains(&ct_len) {
+                return Err(DownloadError::Vault(format!(
+                    "Invalid vault chunk length: {} bytes",
+                    ct_len
+                )));
+            }
+            let next_offset = file_offset
+                .checked_add(4 + 12 + ct_len as u64)
+                .ok_or_else(|| DownloadError::Vault("Vault file offset overflow".into()))?;
+            if next_offset > file_len {
+                return Err(DownloadError::Vault(
+                    "Truncated vault chunk exceeds file length".into(),
+                ));
             }
 
-            let ct_len = u32::from_le_bytes(len_buf) as usize;
+            let is_final = next_offset == file_len;
             reader.read_exact(&mut nonce_buf)?;
             ct_buf.resize(ct_len, 0);
             reader.read_exact(&mut ct_buf)?;
 
-            vault
-                .decrypt_chunk_in_place(&nonce_buf, &mut ct_buf)
-                .map_err(DownloadError::Vault)?;
+            if let Some(ref fk) = file_key {
+                fk.decrypt_chunk_in_place(&nonce_buf, &mut ct_buf, chunk_index, is_final)
+                    .map_err(DownloadError::Vault)?;
+            } else {
+                vault
+                    .decrypt_chunk_in_place(&nonce_buf, &mut ct_buf)
+                    .map_err(DownloadError::Vault)?;
+            }
             out.extend_from_slice(&ct_buf);
+            file_offset = next_offset;
+            chunk_index += 1;
+        }
+        if file_key.is_some() && chunk_index == 0 {
+            return Err(DownloadError::Vault("Empty Vault V3 container".into()));
         }
     } else if header_buf == VAULT_HEADER_V1.as_bytes() {
         let mut line = String::new();
@@ -404,7 +824,7 @@ pub fn decrypt_vault_to_bytes(enc_path: &Path) -> Result<Vec<u8>, DownloadError>
     Ok(out)
 }
 
-/// Decrypts a `.udeler` vault file (supporting parallel V2 binary and legacy V1 text formats)
+/// Decrypts a `.udeler` vault file (supporting parallel V3/V2 binary and legacy V1 text formats)
 /// back to `dest_path`.
 pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(), DownloadError> {
     let enc_owned = enc_path.to_path_buf();
@@ -413,8 +833,9 @@ pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(),
     tokio::task::spawn_blocking(move || -> Result<(), DownloadError> {
         use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 
-        let vault = Vault::new();
+        let vault = Vault::shared();
         let src_file = std::fs::File::open(&enc_owned)?;
+        let file_len = src_file.metadata()?.len();
         let mut reader = BufReader::with_capacity(4 * 1024 * 1024, src_file);
 
         let mut header_buf = [0u8; 16];
@@ -427,28 +848,68 @@ pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(),
             .open(&dest_owned)?;
         let mut writer = BufWriter::with_capacity(4 * 1024 * 1024, dst_file);
 
-        if header_buf == VAULT_HEADER_V2 {
+        if header_buf == VAULT_HEADER_V3 || header_buf == VAULT_HEADER_V2 {
+            let (file_key, mut file_offset) = if header_buf == VAULT_HEADER_V3 {
+                if file_len < 48 {
+                    return Err(DownloadError::Vault("Truncated vault V3 header".into()));
+                }
+                let mut salt = [0u8; 32];
+                reader.read_exact(&mut salt)?;
+                (Some(vault.derive_file_key(&salt)), 48u64)
+            } else {
+                (None, 16u64)
+            };
             let workers = std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(4)
                 .clamp(2, 8);
-            let mut batch: Vec<([u8; 12], Vec<u8>)> = (0..workers)
-                .map(|_| ([0u8; 12], Vec::with_capacity(VAULT_CHUNK_SIZE + 16)))
+            let mut batch: Vec<(u64, bool, [u8; 12], Vec<u8>)> = (0..workers)
+                .map(|_| {
+                    (
+                        0u64,
+                        false,
+                        [0u8; 12],
+                        Vec::with_capacity(VAULT_CHUNK_SIZE + 16),
+                    )
+                })
                 .collect();
             let mut len_buf = [0u8; 4];
+            let mut chunk_index: u64 = 0;
 
-            loop {
+            while file_offset < file_len {
                 let mut filled = 0usize;
                 for slot in &mut batch {
-                    match reader.read_exact(&mut len_buf) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                        Err(e) => return Err(DownloadError::Io(e)),
+                    if file_offset >= file_len {
+                        break;
                     }
+                    if file_len - file_offset < 4 {
+                        return Err(DownloadError::Vault(
+                            "Truncated vault chunk header at EOF".into(),
+                        ));
+                    }
+                    reader.read_exact(&mut len_buf)?;
                     let ct_len = u32::from_le_bytes(len_buf) as usize;
-                    reader.read_exact(&mut slot.0)?;
-                    slot.1.resize(ct_len, 0);
-                    reader.read_exact(&mut slot.1)?;
+                    if !(16..=MAX_VAULT_CHUNK_CT_LEN).contains(&ct_len) {
+                        return Err(DownloadError::Vault(format!(
+                            "Invalid vault chunk length: {} bytes",
+                            ct_len
+                        )));
+                    }
+                    let next_offset = file_offset
+                        .checked_add(4 + 12 + ct_len as u64)
+                        .ok_or_else(|| DownloadError::Vault("Vault file offset overflow".into()))?;
+                    if next_offset > file_len {
+                        return Err(DownloadError::Vault(
+                            "Truncated vault chunk exceeds file length".into(),
+                        ));
+                    }
+                    slot.0 = chunk_index;
+                    slot.1 = next_offset == file_len;
+                    reader.read_exact(&mut slot.2)?;
+                    slot.3.resize(ct_len, 0);
+                    reader.read_exact(&mut slot.3)?;
+                    file_offset = next_offset;
+                    chunk_index += 1;
                     filled += 1;
                 }
                 if filled == 0 {
@@ -459,10 +920,18 @@ pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(),
                 let res: Result<(), String> = std::thread::scope(|s| {
                     let handles: Vec<_> = active
                         .iter_mut()
-                        .map(|(nonce, buf)| {
+                        .map(|(idx, is_final, nonce, buf)| {
+                            let idx_val = *idx;
+                            let final_flag = *is_final;
                             let n = *nonce;
-                            let vault_ref = &vault;
-                            s.spawn(move || vault_ref.decrypt_chunk_in_place(&n, buf))
+                            let fk_ref = file_key.as_ref();
+                            s.spawn(move || {
+                                if let Some(fk) = fk_ref {
+                                    fk.decrypt_chunk_in_place(&n, buf, idx_val, final_flag)
+                                } else {
+                                    vault.decrypt_chunk_in_place(&n, buf)
+                                }
+                            })
                         })
                         .collect();
                     for h in handles {
@@ -473,13 +942,12 @@ pub async fn decrypt_vault_file(enc_path: &Path, dest_path: &Path) -> Result<(),
                 });
                 res.map_err(DownloadError::Vault)?;
 
-                for (_, plain) in active.iter() {
+                for (_, _, _, plain) in active.iter() {
                     writer.write_all(plain)?;
                 }
-
-                if filled < workers {
-                    break;
-                }
+            }
+            if file_key.is_some() && chunk_index == 0 {
+                return Err(DownloadError::Vault("Empty Vault V3 container".into()));
             }
         } else if header_buf == VAULT_HEADER_V1.as_bytes() {
             let mut line = String::new();
@@ -518,9 +986,20 @@ impl Downloader {
     pub fn new(client: Arc<UdemyClient>, limiter: BandwidthLimiter) -> Self {
         // Use connect_timeout + read_timeout instead of a total request timeout
         // so large video downloads taking longer than 60 seconds are never aborted mid-stream.
+        // Validate every redirect hop against HTTPS + SSRF rules.
+        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 10 {
+                return attempt.error("too many redirects");
+            }
+            if let Err(e) = validate_download_url(attempt.url().as_str()) {
+                return attempt.error(e.to_string());
+            }
+            attempt.follow()
+        });
         let http_client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(30))
             .read_timeout(Duration::from_secs(60))
+            .redirect(redirect_policy)
             .build()
             .unwrap_or_default();
         Self {
@@ -668,17 +1147,22 @@ impl Downloader {
             .and_then(|v| v.get_url().map(|s| s.to_string()))
     }
 
-    /// Resolves a relative or absolute URI against an `.m3u8` playlist URL.
+    /// Resolves a relative or absolute URI against an `.m3u8` playlist URL, enforcing HTTPS
+    /// and blocking SSRF targets (loopback, private IPs, or local domains).
     fn resolve_hls_url(base_url: &str, uri: &str) -> Result<String, DownloadError> {
         let trimmed = uri.trim();
-        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-            return Ok(trimmed.to_string());
-        }
-        let base = url::Url::parse(base_url)
-            .map_err(|e| DownloadError::AssetUnavailable(format!("Invalid HLS base URL: {}", e)))?;
-        base.join(trimmed)
-            .map(|u| u.to_string())
-            .map_err(|e| DownloadError::AssetUnavailable(format!("Invalid HLS URI: {}", e)))
+        let resolved = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else {
+            let base = url::Url::parse(base_url).map_err(|e| {
+                DownloadError::AssetUnavailable(format!("Invalid HLS base URL: {}", e))
+            })?;
+            base.join(trimmed)
+                .map(|u| u.to_string())
+                .map_err(|e| DownloadError::AssetUnavailable(format!("Invalid HLS URI: {}", e)))?
+        };
+        let validated = validate_download_url(&resolved)?;
+        Ok(validated.to_string())
     }
 
     /// Parses an HLS master playlist (`#EXT-X-STREAM-INF`) and returns the variant URL
@@ -797,24 +1281,28 @@ impl Downloader {
         progress_tx: &Option<UnboundedSender<DownloadProgressEvent>>,
         cancel_flag: &Arc<AtomicBool>,
     ) -> Result<String, DownloadError> {
+        validate_download_url(hls_url)?;
         let first_resp = self.http_client.get(hls_url).send().await?;
         if !first_resp.status().is_success() {
             return Err(DownloadError::Network(
                 first_resp.error_for_status().unwrap_err(),
             ));
         }
-        let first_text = first_resp.text().await?;
+        let first_bytes = read_bounded_bytes(first_resp, MAX_PLAYLIST_BYTES).await?;
+        let first_text = String::from_utf8_lossy(&first_bytes).to_string();
 
         let (media_url, media_text) = if let Some(variant_url) =
             Self::select_hls_variant_url(hls_url, &first_text, preferred_quality)?
         {
+            validate_download_url(&variant_url)?;
             let var_resp = self.http_client.get(&variant_url).send().await?;
             if !var_resp.status().is_success() {
                 return Err(DownloadError::Network(
                     var_resp.error_for_status().unwrap_err(),
                 ));
             }
-            let text = var_resp.text().await?;
+            let var_bytes = read_bounded_bytes(var_resp, MAX_PLAYLIST_BYTES).await?;
+            let text = String::from_utf8_lossy(&var_bytes).to_string();
             (variant_url, text)
         } else {
             (hls_url.to_string(), first_text)
@@ -858,11 +1346,19 @@ impl Downloader {
                 return Err(DownloadError::Canceled);
             }
 
+            validate_download_url(seg_url)?;
             let resp = self.http_client.get(seg_url).send().await?;
             if !resp.status().is_success() {
                 return Err(DownloadError::Network(resp.error_for_status().unwrap_err()));
             }
-            let bytes = resp.bytes().await?;
+            let remaining_cap = MAX_MEDIA_BYTES.saturating_sub(downloaded_bytes);
+            if remaining_cap == 0 {
+                return Err(DownloadError::AssetUnavailable(
+                    "HLS download exceeded maximum permitted media size".into(),
+                ));
+            }
+            let bytes =
+                read_bounded_bytes(resp, remaining_cap.min(256 * 1024 * 1024) as usize).await?;
             self.limiter.consume(bytes.len()).await;
             file.write_all(&bytes).await?;
 
@@ -902,26 +1398,30 @@ impl Downloader {
             return Ok(".mp4".to_string());
         }
 
-        // Losslessly remux MPEG-TS -> MP4 if `ffmpeg` is available on PATH; otherwise keep `.ts`.
+        // Losslessly remux MPEG-TS -> MP4 if a verified absolute `ffmpeg` binary is available; otherwise keep `.ts`.
         let remux_path = temp_file_path.with_extension("remux.mp4");
-        let ffmpeg_ok = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-i",
-                &temp_file_path.to_string_lossy(),
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                &remux_path.to_string_lossy(),
-            ])
-            .status()
-            .await
-            .map(|s| s.success())
-            .unwrap_or(false);
+        let ffmpeg_ok = if let Some(ffmpeg_bin) = resolve_ffmpeg_binary() {
+            tokio::process::Command::new(&ffmpeg_bin)
+                .args([
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    &temp_file_path.to_string_lossy(),
+                    "-c",
+                    "copy",
+                    "-movflags",
+                    "+faststart",
+                    &remux_path.to_string_lossy(),
+                ])
+                .status()
+                .await
+                .map(|s| s.success())
+                .unwrap_or(false)
+        } else {
+            false
+        };
 
         if ffmpeg_ok && remux_path.exists() {
             let _ = fs::remove_file(temp_file_path).await;
@@ -955,6 +1455,8 @@ impl Downloader {
         progress_tx: &Option<UnboundedSender<DownloadProgressEvent>>,
         cancel_flag: &Arc<AtomicBool>,
     ) -> Result<u64, DownloadError> {
+        validate_download_url(stream_url)?;
+
         let mut existing_bytes = 0u64;
         if temp_file_path.exists() {
             if let Ok(meta) = fs::metadata(temp_file_path).await {
@@ -997,6 +1499,15 @@ impl Downloader {
                 ));
             };
 
+        if let Some(tot) = total_bytes {
+            if tot > MAX_MEDIA_BYTES {
+                return Err(DownloadError::AssetUnavailable(format!(
+                    "Media file size {} exceeds maximum limit of {} bytes",
+                    tot, MAX_MEDIA_BYTES
+                )));
+            }
+        }
+
         if let Some(tx) = progress_tx {
             let _ = tx.send(DownloadProgressEvent::Started {
                 lecture_id,
@@ -1035,6 +1546,13 @@ impl Downloader {
 
             let chunk = chunk_res?;
             let chunk_len = chunk.len();
+            if downloaded_bytes.saturating_add(chunk_len as u64) > MAX_MEDIA_BYTES {
+                let _ = file.flush().await;
+                let _ = fs::remove_file(temp_file_path).await;
+                return Err(DownloadError::AssetUnavailable(
+                    "Download exceeded maximum permitted media size".into(),
+                ));
+            }
 
             self.limiter.consume(chunk_len).await;
 
@@ -1112,12 +1630,15 @@ impl Downloader {
             req.lecture_id
         );
 
+        fs::create_dir_all(&req.download_path).await?;
         let target_dir = req.download_path.join(&clean_course).join(&clean_chapter);
         fs::create_dir_all(&target_dir).await?;
+        ensure_within_root(&req.download_path, &target_dir.join("probe"))?;
 
         // Handle quizzes & coding exercises: fetch real questions, instructions, starter code & solutions
         if req.item_type == "Quiz" {
             let file_path = target_dir.join(format!("{}.quiz.html", clean_lecture));
+            ensure_within_root(&req.download_path, &file_path)?;
             let base = self.client.credentials().base_url();
             let quiz_url = format!(
                 "{}/course/{}/learn/quiz/{}",
@@ -1476,10 +1997,13 @@ impl Downloader {
             .as_ref()
             .ok_or_else(|| DownloadError::AssetUnavailable("Missing asset metadata".into()))?;
 
-        // Retrieve and store WebVTT closed captions
+        let blobs_dir = req.download_path.join(".blobs");
+        fs::create_dir_all(&blobs_dir).await?;
+
+        // Retrieve and store WebVTT closed captions (bounded streaming directly to .part on disk)
         if !req.skip_subtitles {
             if let Some(captions) = &asset.captions {
-                for cap in captions {
+                for (cap_idx, cap) in captions.iter().enumerate() {
                     if let Some(url) = cap.get_url() {
                         let locale = cap
                             .locale
@@ -1489,12 +2013,70 @@ impl Downloader {
                         let clean_locale = sanitize_filename(locale);
                         let sub_path =
                             target_dir.join(format!("{}_{}.vtt", clean_lecture, clean_locale));
+                        if ensure_within_root(&req.download_path, &sub_path).is_err() {
+                            continue;
+                        }
                         let enc_sub_path = PathBuf::from(format!("{}.udeler", sub_path.display()));
-                        if !sub_path.exists() && !enc_sub_path.exists() {
+                        if !sub_path.exists()
+                            && !enc_sub_path.exists()
+                            && validate_download_url(url).is_ok()
+                        {
                             if let Ok(res) = self.http_client.get(url).send().await {
-                                if let Ok(text) = res.text().await {
-                                    if fs::write(&sub_path, text).await.is_ok() && req.vault_mode {
-                                        let _ = encrypt_file_in_place(&sub_path).await;
+                                if res.status().is_success()
+                                    && res
+                                        .content_length()
+                                        .is_none_or(|l| l <= MAX_SUBTITLE_BYTES as u64)
+                                {
+                                    let part_path = blobs_dir.join(format!(
+                                        "sub_{}_{}.vtt.part",
+                                        req.lecture_id, cap_idx
+                                    ));
+                                    if let Ok(mut out) = OpenOptions::new()
+                                        .create(true)
+                                        .write(true)
+                                        .truncate(true)
+                                        .open(&part_path)
+                                        .await
+                                    {
+                                        let mut written = 0u64;
+                                        let mut ok = true;
+                                        let mut stream = res.bytes_stream();
+                                        while let Some(chunk_res) = stream.next().await {
+                                            match chunk_res {
+                                                Ok(chunk)
+                                                    if written
+                                                        .saturating_add(chunk.len() as u64)
+                                                        <= MAX_SUBTITLE_BYTES as u64 =>
+                                                {
+                                                    if out.write_all(&chunk).await.is_err() {
+                                                        ok = false;
+                                                        break;
+                                                    }
+                                                    written += chunk.len() as u64;
+                                                }
+                                                _ => {
+                                                    ok = false;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        let flushed = ok && out.flush().await.is_ok();
+                                        drop(out);
+                                        if flushed {
+                                            if commit_part_file(
+                                                &part_path,
+                                                &sub_path,
+                                                &enc_sub_path,
+                                                req.vault_mode,
+                                            )
+                                            .await
+                                            .is_err()
+                                            {
+                                                let _ = fs::remove_file(&part_path).await;
+                                            }
+                                        } else {
+                                            let _ = fs::remove_file(&part_path).await;
+                                        }
                                     }
                                 }
                             }
@@ -1504,23 +2086,76 @@ impl Downloader {
             }
         }
 
-        // Retrieve and store supplementary course resources
+        // Retrieve and store supplementary course resources (bounded streaming + atomic .part staging)
         if !req.skip_attachments {
             if let Some(supplementary) = &details.supplementary_assets {
-                for supp in supplementary {
+                for (supp_idx, supp) in supplementary.iter().enumerate() {
                     if let (Some(filename), Some(dl_map)) = (&supp.filename, &supp.download_urls) {
                         if let Some(files) = &dl_map.file {
                             if let Some(file_url) = files.first().and_then(|f| f.get_url()) {
                                 let supp_path = target_dir.join(sanitize_filename(filename));
+                                if ensure_within_root(&req.download_path, &supp_path).is_err() {
+                                    continue;
+                                }
                                 let enc_supp_path =
                                     PathBuf::from(format!("{}.udeler", supp_path.display()));
-                                if !supp_path.exists() && !enc_supp_path.exists() {
+                                if !supp_path.exists()
+                                    && !enc_supp_path.exists()
+                                    && validate_download_url(file_url).is_ok()
+                                {
                                     if let Ok(res) = self.http_client.get(file_url).send().await {
-                                        if let Ok(bytes) = res.bytes().await {
-                                            if fs::write(&supp_path, bytes).await.is_ok()
-                                                && req.vault_mode
+                                        if res.status().is_success()
+                                            && res
+                                                .content_length()
+                                                .is_none_or(|l| l <= MAX_ATTACHMENT_BYTES)
+                                        {
+                                            let part_path = blobs_dir.join(format!(
+                                                "supp_{}_{}.part",
+                                                req.lecture_id, supp_idx
+                                            ));
+                                            if let Ok(mut f) = OpenOptions::new()
+                                                .create(true)
+                                                .write(true)
+                                                .truncate(true)
+                                                .open(&part_path)
+                                                .await
                                             {
-                                                let _ = encrypt_file_in_place(&supp_path).await;
+                                                let mut written = 0u64;
+                                                let mut ok = true;
+                                                let mut st = res.bytes_stream();
+                                                while let Some(chunk) = st.next().await {
+                                                    match chunk {
+                                                        Ok(b)
+                                                            if written
+                                                                .saturating_add(b.len() as u64)
+                                                                <= MAX_ATTACHMENT_BYTES =>
+                                                        {
+                                                            if f.write_all(&b).await.is_err() {
+                                                                ok = false;
+                                                                break;
+                                                            }
+                                                            written += b.len() as u64;
+                                                        }
+                                                        _ => {
+                                                            ok = false;
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                                let _ = f.flush().await;
+                                                drop(f);
+                                                if !ok
+                                                    || commit_part_file(
+                                                        &part_path,
+                                                        &supp_path,
+                                                        &enc_supp_path,
+                                                        req.vault_mode,
+                                                    )
+                                                    .await
+                                                    .is_err()
+                                                {
+                                                    let _ = fs::remove_file(&part_path).await;
+                                                }
                                             }
                                         }
                                     }
@@ -1535,6 +2170,7 @@ impl Downloader {
         // Handle text articles
         if req.item_type == "Article" {
             let file_path = target_dir.join(format!("{}.html", clean_lecture));
+            ensure_within_root(&req.download_path, &file_path)?;
             let body_content = asset
                 .body
                 .as_deref()
@@ -1588,6 +2224,7 @@ impl Downloader {
         };
 
         let final_file_path = target_dir.join(format!("{}{}", clean_lecture, ext));
+        ensure_within_root(&req.download_path, &final_file_path)?;
         let final_vault_path = PathBuf::from(format!("{}.udeler", final_file_path.display()));
         let expected_existing = if req.vault_mode {
             &final_vault_path
@@ -1663,6 +2300,7 @@ impl Downloader {
         }
 
         let final_file_path = target_dir.join(format!("{}{}", clean_lecture, ext));
+        ensure_within_root(&req.download_path, &final_file_path)?;
         let final_vault_path = PathBuf::from(format!("{}.udeler", final_file_path.display()));
 
         // Encrypt directly from staging to final .udeler path when Vault Mode is enabled,
@@ -1910,5 +2548,159 @@ seg001.ts
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_vault_v3_rejects_oversized_ct_len_truncated_and_reordered_chunks() {
+        let dir =
+            std::env::temp_dir().join(format!("udeler_vault_tamper_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 2.5 MB -> 3 chunks (0, 1, 2)
+        let payload: Vec<u8> = (0..(2 * VAULT_CHUNK_SIZE + 512 * 1024))
+            .map(|i| ((i * 17) & 0xFF) as u8)
+            .collect();
+        let src = dir.join("lesson.mp4");
+        let enc = dir.join("lesson.mp4.udeler");
+        std::fs::write(&src, &payload).unwrap();
+        encrypt_file_to_vault(&src, &enc).await.unwrap();
+        let valid_bytes = std::fs::read(&enc).unwrap();
+        let idx = index_vault_v2(&enc).unwrap().expect("V3 index");
+        assert_eq!(idx.chunks.len(), 3);
+
+        // 1. Oversized ct_len (4 GiB DoS) must be rejected immediately without allocating
+        let mut bad_len = valid_bytes.clone();
+        bad_len[48..52].copy_from_slice(&u32::MAX.to_le_bytes());
+        let p_dos = dir.join("dos.udeler");
+        std::fs::write(&p_dos, &bad_len).unwrap();
+        assert!(index_vault_v2(&p_dos).is_err());
+        assert!(decrypt_vault_to_bytes(&p_dos).is_err());
+
+        // 2. Clean chunk-boundary truncation (drop final chunk 2) must fail is_final AAD check
+        let chunk2_off = idx.chunks[2].file_offset as usize;
+        let p_trunc = dir.join("trunc_boundary.udeler");
+        std::fs::write(&p_trunc, &valid_bytes[..chunk2_off]).unwrap();
+        assert!(decrypt_vault_to_bytes(&p_trunc).is_err());
+        let trunc_idx = index_vault_v2(&p_trunc).unwrap().expect("index builds");
+        assert!(
+            read_vault_v2_range(&p_trunc, &trunc_idx, 0, trunc_idx.total_plain_len - 1).is_err()
+        );
+
+        // 3. Reordered chunks (swap chunk 0 and chunk 1) must fail chunk_index AAD check
+        let c0 = idx.chunks[0].file_offset as usize;
+        let c1 = idx.chunks[1].file_offset as usize;
+        let c2 = idx.chunks[2].file_offset as usize;
+        let mut reordered = Vec::with_capacity(valid_bytes.len());
+        reordered.extend_from_slice(&valid_bytes[..c0]);
+        reordered.extend_from_slice(&valid_bytes[c1..c2]);
+        reordered.extend_from_slice(&valid_bytes[c0..c1]);
+        reordered.extend_from_slice(&valid_bytes[c2..]);
+        let p_reord = dir.join("reordered.udeler");
+        std::fs::write(&p_reord, &reordered).unwrap();
+        assert!(decrypt_vault_to_bytes(&p_reord).is_err());
+
+        // 4. Stray 2 trailing bytes at EOF must be rejected by index_vault_v2
+        let mut trailing = valid_bytes.clone();
+        trailing.extend_from_slice(&[0xAA, 0xBB]);
+        let p_trail = dir.join("trailing.udeler");
+        std::fs::write(&p_trail, &trailing).unwrap();
+        assert!(index_vault_v2(&p_trail).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sanitize_filename_blocks_traversal_reserved_and_long_names() {
+        assert_eq!(sanitize_filename(".."), "untitled");
+        assert_eq!(sanitize_filename("."), "untitled");
+        assert_eq!(sanitize_filename("..."), "untitled");
+        assert_eq!(sanitize_filename("   ...  "), "untitled");
+        assert!(!sanitize_filename("../../etc/passwd").contains(".."));
+        assert!(!sanitize_filename("../../etc/passwd").contains('/'));
+        assert!(!sanitize_filename("..\\..\\windows\\system32").contains('\\'));
+
+        // Windows reserved device names
+        assert_eq!(sanitize_filename("CON"), "_CON");
+        assert_eq!(sanitize_filename("nul.txt"), "_nul.txt");
+        assert_eq!(sanitize_filename("COM1"), "_COM1");
+        assert_eq!(sanitize_filename("lpt9.pdf"), "_lpt9.pdf");
+
+        // Control characters, NUL bytes, bidi overrides, trailing dots/spaces
+        assert_eq!(
+            sanitize_filename("hello\0\r\n\u{202E}world...  "),
+            "helloworld"
+        );
+
+        // Multi-byte UTF-8 truncation preserves valid UTF-8 & short extension
+        let long_utf8 = format!("{}.pdf", "Ελληνικά🚀".repeat(40));
+        let safe_long = sanitize_filename(&long_utf8);
+        assert!(safe_long.len() <= MAX_FILENAME_BYTES);
+        assert!(safe_long.ends_with(".pdf"));
+    }
+
+    #[test]
+    fn test_ensure_within_root_blocks_escape() {
+        let base =
+            std::env::temp_dir().join(format!("udeler_path_guard_test_{}", std::process::id()));
+        let root = base.join("downloads");
+        let outside = base.join("outside");
+        let inside = root.join("course");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        assert!(ensure_within_root(&root, &inside.join("lesson.mp4")).is_ok());
+        assert!(ensure_within_root(&root, &outside.join("evil.txt")).is_err());
+        assert!(ensure_within_root(
+            &root,
+            &inside
+                .join("..")
+                .join("..")
+                .join("outside")
+                .join("evil.txt")
+        )
+        .is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_validate_download_url_blocks_http_and_ssrf() {
+        assert!(validate_download_url("https://mp4-c.udemycdn.com/video/123.mp4").is_ok());
+        assert!(validate_download_url("https://hls-c.udemycdn.com/playlist/index.m3u8").is_ok());
+
+        // Plaintext HTTP, file://, loopback, cloud metadata, LAN, and raw IPs MUST be blocked
+        for bad in [
+            "http://mp4-c.udemycdn.com/video/123.mp4",
+            "file:///etc/passwd",
+            "https://127.0.0.1/secret",
+            "https://127.0.0.1:8080/media/s1",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/internal",
+            "https://[::1]/secret",
+            "https://localhost/admin",
+            "https://foo.localhost/admin",
+            "https://router.local/config",
+            "https://intranet/file",
+            "https://user:pass@mp4-c.udemycdn.com/video.mp4",
+        ] {
+            assert!(
+                validate_download_url(bad).is_err(),
+                "expected URL to be rejected: {}",
+                bad
+            );
+        }
+
+        // HLS playlist pointing to an SSRF target MUST fail resolution
+        assert!(Downloader::resolve_hls_url(
+            "https://hls-c.udemycdn.com/v1/master.m3u8",
+            "http://127.0.0.1:9222/json"
+        )
+        .is_err());
+        assert!(Downloader::resolve_hls_url(
+            "https://hls-c.udemycdn.com/v1/master.m3u8",
+            "seg001.ts"
+        )
+        .is_ok());
     }
 }

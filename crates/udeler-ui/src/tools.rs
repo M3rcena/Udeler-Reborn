@@ -11,6 +11,56 @@ use udeler_core::settings::AppSettings;
 
 const MAX_DIAGNOSTIC_LINES: usize = 2000;
 
+/// Redacts personally identifying home directory paths (replacing with `~`) and strips
+/// query strings / fragments from any `http://` or `https://` URLs so diagnostic exports
+/// shared on public issue trackers never leak OS usernames or signed CDN tokens.
+pub fn redact_sensitive_text(input: &str) -> String {
+    let mut out = input.to_string();
+
+    if let Some(ud) = directories::UserDirs::new() {
+        let home = ud.home_dir().to_string_lossy().to_string();
+        if !home.is_empty() && home != "/" {
+            let trimmed = home.trim_end_matches(['/', '\\']);
+            if !trimmed.is_empty() {
+                out = out.replace(trimmed, "~");
+                let fwd = trimmed.replace('\\', "/");
+                if fwd != trimmed {
+                    out = out.replace(&fwd, "~");
+                }
+            }
+        }
+    }
+
+    // Strip `?query` and `#fragment` from any HTTP/HTTPS URL embedded in the text
+    let mut redacted = String::with_capacity(out.len());
+    let mut rest = out.as_str();
+    while let Some(pos) = rest.find("https://").or_else(|| rest.find("http://")) {
+        // Pick whichever scheme appears earliest in `rest`
+        let pos = match (rest.find("https://"), rest.find("http://")) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => pos,
+        };
+        redacted.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        let url_end = after
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>' | ',' | ';')
+            })
+            .unwrap_or(after.len());
+        let token = &after[..url_end];
+        if let Some(qpos) = token.find(['?', '#']) {
+            redacted.push_str(&token[..qpos]);
+            redacted.push_str("?[redacted]");
+        } else {
+            redacted.push_str(token);
+        }
+        rest = &after[url_end..];
+    }
+    redacted.push_str(rest);
+    redacted
+}
+
 /// Thread-safe circular buffer capturing `tracing` logs for diagnostic export.
 #[derive(Clone)]
 pub struct DiagnosticLogBuffer {
@@ -59,7 +109,7 @@ impl DiagnosticLogBuffer {
         out.push_str(&format!("Loaded Courses   : {}\n", course_count));
         out.push_str(&format!(
             "Download Root    : {}\n",
-            settings.resolve_effective_download_path().display()
+            redact_sensitive_text(&settings.resolve_effective_download_path().to_string_lossy())
         ));
         out.push_str(&format!("Video Quality    : {}\n", settings.video_quality));
         out.push_str(&format!("Vault Mode       : {}\n", settings.vault_mode));
@@ -85,7 +135,7 @@ impl DiagnosticLogBuffer {
             out.push_str("No diagnostic log entries recorded in this session.\n");
         } else {
             for line in lines {
-                out.push_str(&line);
+                out.push_str(&redact_sensitive_text(&line));
                 out.push('\n');
             }
         }
@@ -157,13 +207,13 @@ impl<S: Subscriber> Layer<S> for DiagnosticLayer {
         };
         event.record(&mut visitor);
         let ts = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let line = format!(
+        let line = redact_sensitive_text(&format!(
             "[{}] [{:<5}] [{}] {}",
             ts,
             meta.level(),
             meta.target(),
             visitor.message
-        );
+        ));
         self.buffer.push(line);
     }
 }
@@ -210,39 +260,52 @@ fn extract_lecture_id_tag(file_name: &str) -> Option<u64> {
     rest[..end].parse::<u64>().ok()
 }
 
-/// Verifies `.udeler` Vault header and V2 chunk framing (catches truncated encrypted files).
+/// Verifies `.udeler` Vault header and V2/V3 chunk framing (catches truncated encrypted files,
+/// trailing partial headers, and forged oversized chunk lengths).
 fn verify_vault_structure(path: &Path) -> Result<(), &'static str> {
     let mut file = std::fs::File::open(path).map_err(|_| "Unreadable Vault file")?;
+    let file_len = file
+        .metadata()
+        .map_err(|_| "Unreadable Vault metadata")?
+        .len();
     let mut header = [0u8; 16];
     if file.read_exact(&mut header).is_err() {
         return Err("Corrupted or truncated Vault header");
     }
-    if &header == b"UDELER_VAULT_V2\n" {
+    if &header == b"UDELER_VAULT_V3\n" || &header == b"UDELER_VAULT_V2\n" {
+        let mut offset: u64 = 16;
+        if &header == b"UDELER_VAULT_V3\n" {
+            let mut salt = [0u8; 32];
+            if file.read_exact(&mut salt).is_err() {
+                return Err("Truncated Vault V3 per-file salt");
+            }
+            offset = 48;
+        }
+        let max_ct = udeler_downloader::downloader::MAX_VAULT_CHUNK_CT_LEN as u64;
         let mut len_buf = [0u8; 4];
-        let mut nonce_buf = [0u8; 12];
         let mut chunks = 0usize;
-        loop {
-            match file.read_exact(&mut len_buf) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(_) => return Err("Corrupted Vault chunk frame"),
+        while offset < file_len {
+            if file_len - offset < 4 {
+                return Err("Truncated Vault chunk length header");
+            }
+            if file.read_exact(&mut len_buf).is_err() {
+                return Err("Corrupted Vault chunk frame");
             }
             let ct_len = u32::from_le_bytes(len_buf) as u64;
-            if !(16..=64 * 1024 * 1024).contains(&ct_len) {
+            if !(16..=max_ct).contains(&ct_len) {
                 return Err("Corrupted Vault chunk length");
             }
-            if file.read_exact(&mut nonce_buf).is_err() {
-                return Err("Truncated Vault nonce header");
-            }
-            use std::io::Seek;
-            let pos = file.stream_position().unwrap_or(0);
-            let end = file.seek(std::io::SeekFrom::End(0)).unwrap_or(0);
-            if pos + ct_len > end {
+            let Some(next_offset) = offset.checked_add(4 + 12 + ct_len) else {
+                return Err("Vault chunk offset overflow");
+            };
+            if next_offset > file_len {
                 return Err("Truncated Vault encrypted chunk");
             }
-            if file.seek(std::io::SeekFrom::Start(pos + ct_len)).is_err() {
+            use std::io::Seek;
+            if file.seek(std::io::SeekFrom::Start(next_offset)).is_err() {
                 return Err("Unreadable Vault payload");
             }
+            offset = next_offset;
             chunks += 1;
         }
         if chunks == 0 {
@@ -618,27 +681,79 @@ pub fn compute_gc_stats(download_root: &Path) -> StorageGcStats {
     stats
 }
 
-fn remove_empty_subdirs(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    let mut is_empty = true;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            if remove_empty_subdirs(&p) {
-                let _ = std::fs::remove_dir(&p);
-            } else {
-                is_empty = false;
+/// Returns `true` if `path` is a dangerous top-level directory (filesystem/drive root, user
+/// home directory, Desktop, Documents, or Downloads) that must never be recursively wiped.
+pub fn is_dangerous_storage_root(path: &Path) -> bool {
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if canon.parent().is_none() {
+        return true;
+    }
+    if let Some(ud) = directories::UserDirs::new() {
+        let checks = [
+            Some(ud.home_dir()),
+            ud.desktop_dir(),
+            ud.document_dir(),
+            ud.download_dir(),
+            ud.video_dir(),
+            ud.picture_dir(),
+        ];
+        for c in checks.into_iter().flatten() {
+            let c_canon = std::fs::canonicalize(c).unwrap_or_else(|_| c.to_path_buf());
+            if canon == c_canon {
+                return true;
             }
-        } else {
-            is_empty = false;
         }
     }
-    is_empty
+    false
 }
 
-/// Cleans `.blobs` partial staging files, decrypted playback cache, and empty folders.
+/// Returns `true` when `path` carries an unambiguous Udeler marker (`[ID_<digits>]`, `.udeler`,
+/// or `.quiz.html`) so cleanup/deletion never removes unrelated user files in a shared folder.
+pub fn is_udeler_managed_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".udeler")
+        || lower.ends_with(".quiz.html")
+        || extract_lecture_id_tag(name).is_some()
+}
+
+/// Removes all decrypted external playback staging files under `~/.cache/udeler/playback`.
+pub fn cleanup_playback_cache() {
+    if let Some(cache_dir) = playback_cache_dir() {
+        if cache_dir.is_dir() {
+            let _ = std::fs::remove_dir_all(&cache_dir);
+        }
+    }
+}
+
+/// Creates a private (`0700` on Unix), randomly named per-session directory for temporary
+/// external player decryption so decrypted files never collide across courses or leak to
+/// other local users.
+pub fn create_private_playback_session_dir() -> std::io::Result<PathBuf> {
+    let base =
+        playback_cache_dir().unwrap_or_else(|| std::env::temp_dir().join("udeler_playback_cache"));
+    std::fs::create_dir_all(&base)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700));
+    }
+
+    let rand_id = u64::from_le_bytes(udeler_core::vault::Vault::random_bytes::<8>());
+    let session_dir = base.join(format!("session_{}_{:016x}", std::process::id(), rand_id));
+    std::fs::create_dir_all(&session_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&session_dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(session_dir)
+}
+
+/// Cleans `.blobs` partial staging files and Udeler's decrypted playback cache without
+/// touching unrelated user directories inside `download_root`.
 pub fn run_garbage_collector(download_root: &Path) -> (usize, u64) {
     let mut removed_files = 0usize;
     let mut reclaimed_bytes = 0u64;
@@ -665,16 +780,6 @@ pub fn run_garbage_collector(download_root: &Path) -> (usize, u64) {
             if std::fs::remove_dir_all(&cache_dir).is_ok() {
                 removed_files += c;
                 reclaimed_bytes += b;
-            }
-        }
-    }
-
-    // Prune empty course/chapter subdirectories inside download_root without removing root itself
-    if let Ok(entries) = std::fs::read_dir(download_root) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() && remove_empty_subdirs(&p) {
-                let _ = std::fs::remove_dir(&p);
             }
         }
     }
@@ -716,34 +821,134 @@ fn sha256_file(path: &Path) -> Result<([u8; 32], u64), String> {
     Ok((digest, total))
 }
 
-/// Moves a single file safely with zero corruption risk:
-/// 1. Attempts atomic `rename` (same filesystem).
-/// 2. Across drives: streams to `<dst>.udeler_moving.tmp`, flushes & `sync_all()`s to disk,
-///    re-reads and verifies exact SHA-256 hash & byte length against the source, atomically
-///    renames `.tmp` -> `dst`, and ONLY deletes `src` after verification succeeds.
+/// Returns `true` when `candidate` is NOT a symlink and resolves strictly inside `root`
+/// (i.e. inside `root`, and never equal to `root` itself).
+pub fn is_strictly_inside_root(root: &Path, candidate: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(candidate) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return false;
+    }
+    let Ok(canon_root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    let Ok(canon_cand) = std::fs::canonicalize(candidate) else {
+        return false;
+    };
+    canon_cand != canon_root && canon_cand.starts_with(&canon_root)
+}
+
+/// Finds the registered storage root that strictly contains `candidate` (rejecting symlinks
+/// and paths outside all registered storage roots).
+pub fn find_containing_root(candidate: &Path, roots: &[(String, PathBuf)]) -> Option<PathBuf> {
+    for (_, root) in roots {
+        if is_strictly_inside_root(root, candidate) {
+            return Some(root.clone());
+        }
+    }
+    None
+}
+
+/// Safely quarantines a hash- or size-mismatched file into `<root>/.udeler-quarantine/`
+/// instead of permanently deleting a video that the user may have intentionally edited or re-muxed.
+pub fn quarantine_file(root: &Path, file_path: &Path) -> Result<PathBuf, String> {
+    if !is_strictly_inside_root(root, file_path) {
+        return Err("Refusing to quarantine file outside registered storage root".to_string());
+    }
+    let quarantine_dir = root.join(".udeler-quarantine");
+    std::fs::create_dir_all(&quarantine_dir).map_err(|e| e.to_string())?;
+    let fname = file_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "quarantined_file".to_string());
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let rand_id = u32::from_le_bytes(udeler_core::vault::Vault::random_bytes::<4>());
+    let dst = quarantine_dir.join(format!("{}_{:08x}_{}", ts, rand_id, fname));
+    move_file_verified(file_path, &dst)?;
+    Ok(dst)
+}
+
+/// Resolves a possibly-nonexistent path by canonicalizing its deepest existing ancestor
+/// and appending the remaining path components, for safe containment checks.
+fn resolve_canonical_like(path: &Path) -> Result<PathBuf, String> {
+    if path.exists() {
+        return std::fs::canonicalize(path).map_err(|e| e.to_string());
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path;
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else {
+            return Err("Path has no existing ancestor".to_string());
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            return Err("Path has no existing parent".to_string());
+        };
+        cur = parent;
+    }
+    let mut base = std::fs::canonicalize(cur).map_err(|e| e.to_string())?;
+    for comp in tail.into_iter().rev() {
+        base.push(comp);
+    }
+    Ok(base)
+}
+
+/// Moves a single file safely with zero corruption and zero silent overwrites:
+/// 1. Refuses symlink sources and refuses to overwrite any existing destination file.
+/// 2. Attempts atomic `rename` (same filesystem).
+/// 3. Across drives: streams to a private `.tmp` file (`create_new`, `0o600` on Unix), flushes
+///    & `sync_all()`s to disk, re-reads and verifies exact SHA-256 hash & byte length against the
+///    source, re-checks `!dst.exists()`, atomically renames `.tmp` -> `dst`, and ONLY deletes
+///    `src` after verification succeeds.
 pub fn move_file_verified(src: &Path, dst: &Path) -> Result<(), String> {
     if src == dst {
         return Ok(());
+    }
+    let src_meta =
+        std::fs::symlink_metadata(src).map_err(|e| format!("Source stat failed: {}", e))?;
+    if src_meta.file_type().is_symlink() || !src_meta.file_type().is_file() {
+        return Err("Refusing to move symlink or non-regular file".to_string());
+    }
+    // Never silently overwrite an existing file or symlink at `dst`
+    if std::fs::symlink_metadata(dst).is_ok() {
+        return Err(format!(
+            "Destination already exists; refusing to overwrite: {}",
+            dst.display()
+        ));
     }
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
-    // Fast path: atomic same-filesystem rename
-    if std::fs::rename(src, dst).is_ok() {
+    // Fast path: atomic same-filesystem rename (re-checked not to overwrite)
+    if std::fs::symlink_metadata(dst).is_err() && std::fs::rename(src, dst).is_ok() {
         return Ok(());
     }
 
     // Cross-drive verified copy -> sync -> SHA-256 verify -> atomic rename -> remove source
-    let tmp_dst = PathBuf::from(format!("{}.udeler_moving.tmp", dst.display()));
+    let rand_id = u64::from_le_bytes(udeler_core::vault::Vault::random_bytes::<8>());
+    let tmp_dst = PathBuf::from(format!(
+        "{}.{}.{}.udeler_moving.tmp",
+        dst.display(),
+        std::process::id(),
+        rand_id
+    ));
 
     let src_file = std::fs::File::open(src).map_err(|e| format!("Open source failed: {}", e))?;
     let mut reader = BufReader::with_capacity(1024 * 1024, src_file);
 
-    let dst_file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
+    let mut dst_opts = std::fs::OpenOptions::new();
+    dst_opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        dst_opts.mode(0o600);
+    }
+    let dst_file = dst_opts
         .open(&tmp_dst)
         .map_err(|e| format!("Create destination temp failed: {}", e))?;
     let mut writer = BufWriter::with_capacity(1024 * 1024, dst_file);
@@ -804,6 +1009,14 @@ pub fn move_file_verified(src: &Path, dst: &Path) -> Result<(), String> {
         ));
     }
 
+    if std::fs::symlink_metadata(dst).is_ok() {
+        let _ = std::fs::remove_file(&tmp_dst);
+        return Err(format!(
+            "Destination appeared during move; refusing to overwrite: {}",
+            dst.display()
+        ));
+    }
+
     if let Err(e) = std::fs::rename(&tmp_dst, dst) {
         let _ = std::fs::remove_file(&tmp_dst);
         return Err(format!("Finalize rename failed: {}", e));
@@ -814,28 +1027,48 @@ pub fn move_file_verified(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 /// Moves all files and subdirectories from `src` to `dst` using SHA-256 verified cross-drive moves.
+/// Refuses symlink traversal and refuses moving a directory into itself or any of its subfolders.
 pub fn move_directory_contents(src: &Path, dst: &Path) -> Result<usize, String> {
     if src == dst {
         return Ok(0);
     }
-    if !src.is_dir() {
-        return Err("Source folder does not exist".to_string());
+    let src_meta =
+        std::fs::symlink_metadata(src).map_err(|_| "Source folder does not exist".to_string())?;
+    if src_meta.file_type().is_symlink() || !src_meta.file_type().is_dir() {
+        return Err("Source must be a real directory (not a symlink)".to_string());
     }
+
+    let canon_src = std::fs::canonicalize(src).map_err(|e| e.to_string())?;
+    let resolved_dst = resolve_canonical_like(dst)?;
+    if resolved_dst == canon_src {
+        return Ok(0);
+    }
+    if resolved_dst.starts_with(&canon_src) {
+        return Err("Cannot move a folder into a subfolder of itself".to_string());
+    }
+
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
 
     let mut moved_count = 0usize;
     let entries = std::fs::read_dir(src).map_err(|e| e.to_string())?;
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        // Never follow symlinks during recursive directory moves
+        if ft.is_symlink() {
+            continue;
+        }
         let from = entry.path();
         let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            if std::fs::rename(&from, &to).is_ok() {
+        if ft.is_dir() {
+            if std::fs::symlink_metadata(&to).is_err() && std::fs::rename(&from, &to).is_ok() {
                 moved_count += 1;
             } else {
                 moved_count += move_directory_contents(&from, &to)?;
-                let _ = std::fs::remove_dir_all(&from);
+                let _ = std::fs::remove_dir(&from);
             }
-        } else {
+        } else if ft.is_file() {
             move_file_verified(&from, &to)?;
             moved_count += 1;
         }
@@ -847,8 +1080,13 @@ pub fn move_directory_contents(src: &Path, dst: &Path) -> Result<usize, String> 
 pub fn reveal_in_file_manager(path: &Path) {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        // Pass `/select,` and the explicitly quoted path via `raw_arg` so paths containing
+        // commas, spaces, or special shell characters are never misparsed by explorer.exe.
+        let safe_path = path.to_string_lossy().replace('"', "");
         let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
+            .raw_arg("/select,")
+            .raw_arg(format!("\"{}\"", safe_path))
             .spawn();
     }
     #[cfg(target_os = "macos")]
@@ -992,5 +1230,54 @@ mod tests {
         let p = std::env::temp_dir().join(name);
         let _ = std::fs::remove_file(&p);
         p
+    }
+
+    #[test]
+    fn test_move_safety_no_overwrite_and_no_subfolder_recursion() {
+        let base =
+            std::env::temp_dir().join(format!("udeler_move_safety_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let a = src.join("a.mp4");
+        let b = src.join("b.mp4");
+        std::fs::write(&a, b"alpha").unwrap();
+        std::fs::write(&b, b"beta").unwrap();
+
+        // move_file_verified MUST refuse to overwrite existing destination
+        assert!(move_file_verified(&a, &b).is_err());
+        assert_eq!(std::fs::read(&a).unwrap(), b"alpha");
+        assert_eq!(std::fs::read(&b).unwrap(), b"beta");
+
+        // move_directory_contents MUST refuse moving into a subfolder of itself
+        let nested = src.join("nested_sub");
+        assert!(move_directory_contents(&src, &nested).is_err());
+
+        // Quarantine moves file safely inside .udeler-quarantine and rejects outside-root paths
+        let q = quarantine_file(&base, &a).unwrap();
+        assert!(q.exists());
+        assert!(!a.exists());
+        assert!(q.starts_with(base.join(".udeler-quarantine")));
+        assert!(!is_strictly_inside_root(&base, &base));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_redact_sensitive_text_masks_home_dir_and_url_queries() {
+        let raw =
+            "Fetching https://mp4-c.udemycdn.com/vid.mp4?Expires=999&Signature=SECRET_SIG done";
+        let out = redact_sensitive_text(raw);
+        assert!(!out.contains("SECRET_SIG"));
+        assert!(out.contains("https://mp4-c.udemycdn.com/vid.mp4?[redacted]"));
+
+        if let Some(ud) = directories::UserDirs::new() {
+            let home_sample = format!(
+                "Download Root: {}/Downloads/Udeler",
+                ud.home_dir().display()
+            );
+            let redacted = redact_sensitive_text(&home_sample);
+            assert!(redacted.contains("~/Downloads/Udeler"));
+        }
     }
 }
