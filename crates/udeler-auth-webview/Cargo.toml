@@ -2,6 +2,7 @@
 name = "udeler-auth-webview"
 version = "4.0.0"
 edition = "2021"
+publish = false
 authors = ["M3rcena"]
 description = "One-shot browser authentication helper for Udemy login"
 

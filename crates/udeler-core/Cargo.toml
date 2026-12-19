@@ -2,6 +2,7 @@
 name = "udeler-core"
 version = "4.0.0"
 edition = "2021"
+publish = false
 authors = ["M3rcena"]
 description = "Core library for Udeler: Udemy API client, models, authentication, and settings"
 

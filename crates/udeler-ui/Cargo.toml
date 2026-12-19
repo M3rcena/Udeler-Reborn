@@ -2,6 +2,7 @@
 name = "udeler-ui"
 version = "4.0.0"
 edition = "2021"
+publish = false
 authors = ["M3rcena"]
 description = "Native desktop GUI application for Udeler built with Slint and Rust"
 

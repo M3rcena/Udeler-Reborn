@@ -2,6 +2,7 @@
 name = "udeler-downloader"
 version = "4.0.0"
 edition = "2021"
+publish = false
 authors = ["M3rcena"]
 description = "High performance async chunked downloader with resume, throttle, and queue management"
 
