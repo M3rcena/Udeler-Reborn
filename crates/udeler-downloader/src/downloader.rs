@@ -1437,6 +1437,81 @@ impl Downloader {
         Ok(".ts".to_string())
     }
 
+    /// Streams a bounded auxiliary resource (subtitle or supplementary attachment) directly to a
+    /// `.part` staging file on disk, commits it (with optional Vault V3 encryption), and records
+    /// its SHA-256 entry in `.udeler-manifest.json`.
+    async fn download_bounded_resource_to_disk(
+        &self,
+        url: &str,
+        part_path: &Path,
+        plain_dest: &Path,
+        max_bytes: u64,
+        req: &DownloadItemRequest,
+    ) {
+        if ensure_within_root(&req.download_path, plain_dest).is_err() {
+            return;
+        }
+        let vault_dest = PathBuf::from(format!("{}.udeler", plain_dest.display()));
+        if plain_dest.exists() || vault_dest.exists() || validate_download_url(url).is_err() {
+            return;
+        }
+        let Ok(res) = self.http_client.get(url).send().await else {
+            return;
+        };
+        if !res.status().is_success() || res.content_length().is_some_and(|l| l > max_bytes) {
+            return;
+        }
+        let Ok(mut out) = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(part_path)
+            .await
+        else {
+            return;
+        };
+
+        let mut written = 0u64;
+        let mut ok = true;
+        let mut stream = res.bytes_stream();
+        while let Some(chunk_res) = stream.next().await {
+            match chunk_res {
+                Ok(chunk) if written.saturating_add(chunk.len() as u64) <= max_bytes => {
+                    if out.write_all(&chunk).await.is_err() {
+                        ok = false;
+                        break;
+                    }
+                    written += chunk.len() as u64;
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        let flushed = ok && out.flush().await.is_ok();
+        drop(out);
+
+        if flushed {
+            match commit_part_file(part_path, plain_dest, &vault_dest, req.vault_mode).await {
+                Ok(final_path) => {
+                    record_manifest_async(
+                        req.download_path.clone(),
+                        final_path,
+                        req.course_id,
+                        req.lecture_id,
+                    )
+                    .await;
+                }
+                Err(_) => {
+                    let _ = fs::remove_file(part_path).await;
+                }
+            }
+        } else {
+            let _ = fs::remove_file(part_path).await;
+        }
+    }
+
     async fn finalize_with_optional_vault(
         &self,
         path: PathBuf,
@@ -2003,7 +2078,7 @@ impl Downloader {
         let blobs_dir = req.download_path.join(".blobs");
         fs::create_dir_all(&blobs_dir).await?;
 
-        // Retrieve and store WebVTT closed captions (bounded streaming directly to .part on disk)
+        // Retrieve and store WebVTT closed captions (bounded streaming + atomic .part + manifest)
         if !req.skip_subtitles {
             if let Some(captions) = &asset.captions {
                 for (cap_idx, cap) in captions.iter().enumerate() {
@@ -2013,193 +2088,48 @@ impl Downloader {
                             .as_deref()
                             .or(cap.title.as_deref())
                             .unwrap_or("unknown");
-                        let clean_locale = sanitize_filename(locale);
-                        let sub_path =
-                            target_dir.join(format!("{}_{}.vtt", clean_lecture, clean_locale));
-                        if ensure_within_root(&req.download_path, &sub_path).is_err() {
-                            continue;
-                        }
-                        let enc_sub_path = PathBuf::from(format!("{}.udeler", sub_path.display()));
-                        if !sub_path.exists()
-                            && !enc_sub_path.exists()
-                            && validate_download_url(url).is_ok()
-                        {
-                            if let Ok(res) = self.http_client.get(url).send().await {
-                                if res.status().is_success()
-                                    && res
-                                        .content_length()
-                                        .is_none_or(|l| l <= MAX_SUBTITLE_BYTES as u64)
-                                {
-                                    let part_path = blobs_dir.join(format!(
-                                        "sub_{}_{}.vtt.part",
-                                        req.lecture_id, cap_idx
-                                    ));
-                                    if let Ok(mut out) = OpenOptions::new()
-                                        .create(true)
-                                        .write(true)
-                                        .truncate(true)
-                                        .open(&part_path)
-                                        .await
-                                    {
-                                        let mut written = 0u64;
-                                        let mut ok = true;
-                                        let mut stream = res.bytes_stream();
-                                        while let Some(chunk_res) = stream.next().await {
-                                            match chunk_res {
-                                                Ok(chunk)
-                                                    if written
-                                                        .saturating_add(chunk.len() as u64)
-                                                        <= MAX_SUBTITLE_BYTES as u64 =>
-                                                {
-                                                    if out.write_all(&chunk).await.is_err() {
-                                                        ok = false;
-                                                        break;
-                                                    }
-                                                    written += chunk.len() as u64;
-                                                }
-                                                _ => {
-                                                    ok = false;
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        let flushed = ok && out.flush().await.is_ok();
-                                        drop(out);
-                                        if flushed {
-                                            match commit_part_file(
-                                                &part_path,
-                                                &sub_path,
-                                                &enc_sub_path,
-                                                req.vault_mode,
-                                            )
-                                            .await
-                                            {
-                                                Ok(final_path) => {
-                                                    let root_m = req.download_path.clone();
-                                                    let cid_m = req.course_id;
-                                                    let lid_m = req.lecture_id;
-                                                    let _ = tokio::task::spawn_blocking(move || {
-                                                        let _ = udeler_core::manifest::record_downloaded_file(
-                                                            &root_m,
-                                                            &final_path,
-                                                            Some(cid_m),
-                                                            Some(lid_m),
-                                                        );
-                                                    })
-                                                    .await;
-                                                }
-                                                Err(_) => {
-                                                    let _ = fs::remove_file(&part_path).await;
-                                                }
-                                            }
-                                        } else {
-                                            let _ = fs::remove_file(&part_path).await;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        let sub_path = target_dir.join(format!(
+                            "{}_{}.vtt",
+                            clean_lecture,
+                            sanitize_filename(locale)
+                        ));
+                        let part_path =
+                            blobs_dir.join(format!("sub_{}_{}.vtt.part", req.lecture_id, cap_idx));
+                        self.download_bounded_resource_to_disk(
+                            url,
+                            &part_path,
+                            &sub_path,
+                            MAX_SUBTITLE_BYTES as u64,
+                            &req,
+                        )
+                        .await;
                     }
                 }
             }
         }
 
-        // Retrieve and store supplementary course resources (bounded streaming + atomic .part staging)
+        // Retrieve and store supplementary course resources (bounded streaming + atomic .part + manifest)
         if !req.skip_attachments {
             if let Some(supplementary) = &details.supplementary_assets {
                 for (supp_idx, supp) in supplementary.iter().enumerate() {
                     if let (Some(filename), Some(dl_map)) = (&supp.filename, &supp.download_urls) {
-                        if let Some(files) = &dl_map.file {
-                            if let Some(file_url) = files.first().and_then(|f| f.get_url()) {
-                                let supp_path = target_dir.join(sanitize_filename(filename));
-                                if ensure_within_root(&req.download_path, &supp_path).is_err() {
-                                    continue;
-                                }
-                                let enc_supp_path =
-                                    PathBuf::from(format!("{}.udeler", supp_path.display()));
-                                if !supp_path.exists()
-                                    && !enc_supp_path.exists()
-                                    && validate_download_url(file_url).is_ok()
-                                {
-                                    if let Ok(res) = self.http_client.get(file_url).send().await {
-                                        if res.status().is_success()
-                                            && res
-                                                .content_length()
-                                                .is_none_or(|l| l <= MAX_ATTACHMENT_BYTES)
-                                        {
-                                            let part_path = blobs_dir.join(format!(
-                                                "supp_{}_{}.part",
-                                                req.lecture_id, supp_idx
-                                            ));
-                                            if let Ok(mut f) = OpenOptions::new()
-                                                .create(true)
-                                                .write(true)
-                                                .truncate(true)
-                                                .open(&part_path)
-                                                .await
-                                            {
-                                                let mut written = 0u64;
-                                                let mut ok = true;
-                                                let mut st = res.bytes_stream();
-                                                while let Some(chunk) = st.next().await {
-                                                    match chunk {
-                                                        Ok(b)
-                                                            if written
-                                                                .saturating_add(b.len() as u64)
-                                                                <= MAX_ATTACHMENT_BYTES =>
-                                                        {
-                                                            if f.write_all(&b).await.is_err() {
-                                                                ok = false;
-                                                                break;
-                                                            }
-                                                            written += b.len() as u64;
-                                                        }
-                                                        _ => {
-                                                            ok = false;
-                                                            break;
-                                                        }
-                                                    }
-                                                }
-                                                let _ = f.flush().await;
-                                                drop(f);
-                                                if ok {
-                                                    match commit_part_file(
-                                                        &part_path,
-                                                        &supp_path,
-                                                        &enc_supp_path,
-                                                        req.vault_mode,
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(final_path) => {
-                                                            let root_m = req.download_path.clone();
-                                                            let cid_m = req.course_id;
-                                                            let lid_m = req.lecture_id;
-                                                            let _ = tokio::task::spawn_blocking(
-                                                                move || {
-                                                                    let _ = udeler_core::manifest::record_downloaded_file(
-                                                                        &root_m,
-                                                                        &final_path,
-                                                                        Some(cid_m),
-                                                                        Some(lid_m),
-                                                                    );
-                                                                },
-                                                            )
-                                                            .await;
-                                                        }
-                                                        Err(_) => {
-                                                            let _ =
-                                                                fs::remove_file(&part_path).await;
-                                                        }
-                                                    }
-                                                } else {
-                                                    let _ = fs::remove_file(&part_path).await;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        if let Some(file_url) = dl_map
+                            .file
+                            .as_ref()
+                            .and_then(|files| files.first())
+                            .and_then(|f| f.get_url())
+                        {
+                            let supp_path = target_dir.join(sanitize_filename(filename));
+                            let part_path = blobs_dir
+                                .join(format!("supp_{}_{}.part", req.lecture_id, supp_idx));
+                            self.download_bounded_resource_to_disk(
+                                file_url,
+                                &part_path,
+                                &supp_path,
+                                MAX_ATTACHMENT_BYTES,
+                                &req,
+                            )
+                            .await;
                         }
                     }
                 }

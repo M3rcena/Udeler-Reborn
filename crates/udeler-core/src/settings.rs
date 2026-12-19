@@ -397,43 +397,9 @@ impl AppSettings {
     /// Crash-safe atomic write: writes JSON to a private sibling `.tmp` file (`0o600` on Unix),
     /// calls `sync_all()` to flush buffers to disk, then atomically renames over `path`.
     pub fn save_to_path(&self, path: &std::path::Path) -> Result<(), std::io::Error> {
-        use std::io::Write;
-        if let Some(parent) = path.parent() {
-            let existed = parent.exists();
-            fs::create_dir_all(parent)?;
-            #[cfg(unix)]
-            if !existed {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-            }
-        }
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-
-        let rand_id = u64::from_le_bytes(Vault::random_bytes::<8>());
-        let tmp_path = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), rand_id));
-        let mut opts = fs::OpenOptions::new();
-        opts.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts.open(&tmp_path)?;
-        if let Err(e) = file
-            .write_all(json.as_bytes())
-            .and_then(|_| file.sync_all())
-        {
-            drop(file);
-            let _ = fs::remove_file(&tmp_path);
-            return Err(e);
-        }
-        drop(file);
-        if let Err(e) = fs::rename(&tmp_path, path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(e);
-        }
-        Ok(())
+        crate::vault::write_file_atomic_private(path, json.as_bytes())
     }
 
     fn storage_dir() -> PathBuf {
@@ -611,7 +577,6 @@ impl AppSettings {
     }
 
     pub fn save_token(vault: &Vault, token: &str) -> Result<(), std::io::Error> {
-        use std::io::Write;
         let token_path = Self::storage_dir().join("token.vault");
         if token.trim().is_empty() {
             if token_path.exists() {
@@ -619,36 +584,8 @@ impl AppSettings {
             }
             return Ok(());
         }
-        match vault.encrypt(token.trim()) {
-            Ok(encrypted) => {
-                let rand_id = u64::from_le_bytes(Vault::random_bytes::<8>());
-                let tmp = token_path.with_extension(format!(
-                    "vault.{}.{}.tmp",
-                    std::process::id(),
-                    rand_id
-                ));
-                let mut opts = fs::OpenOptions::new();
-                opts.create_new(true).write(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    opts.mode(0o600);
-                }
-                let mut f = opts.open(&tmp)?;
-                if let Err(e) = f.write_all(encrypted.as_bytes()).and_then(|_| f.sync_all()) {
-                    drop(f);
-                    let _ = fs::remove_file(&tmp);
-                    return Err(e);
-                }
-                drop(f);
-                if let Err(e) = fs::rename(&tmp, &token_path) {
-                    let _ = fs::remove_file(&tmp);
-                    return Err(e);
-                }
-                Ok(())
-            }
-            Err(e) => Err(std::io::Error::other(e)),
-        }
+        let encrypted = vault.encrypt(token.trim()).map_err(std::io::Error::other)?;
+        crate::vault::write_file_atomic_private(&token_path, encrypted.as_bytes())
     }
 }
 

@@ -165,37 +165,8 @@ impl InstanceGuard {
         let secret = generate_instance_secret();
 
         // 3. Refuse to overwrite a symlink; atomically write `<port> <secret>` with mode `0600`
-        if let Ok(meta) = fs::symlink_metadata(&port_file) {
-            if meta.file_type().is_symlink() {
-                return None;
-            }
-        }
-        let rand_suffix: u64 = u64::from_le_bytes(udeler_core::vault::Vault::random_bytes::<8>());
-        let tmp_port =
-            port_file.with_extension(format!("{}.{}.tmp", std::process::id(), rand_suffix));
-        let mut opts = fs::OpenOptions::new();
-        opts.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
         let payload = format!("{} {}", port, secret);
-        if let Ok(mut f) = opts.open(&tmp_port) {
-            if f.write_all(payload.as_bytes()).is_ok() && f.sync_all().is_ok() {
-                drop(f);
-                if fs::rename(&tmp_port, &port_file).is_err() {
-                    let _ = fs::remove_file(&tmp_port);
-                    return None;
-                }
-            } else {
-                drop(f);
-                let _ = fs::remove_file(&tmp_port);
-                return None;
-            }
-        } else {
-            return None;
-        }
+        udeler_core::vault::write_file_atomic_private(&port_file, payload.as_bytes()).ok()?;
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_bg = stop_flag.clone();

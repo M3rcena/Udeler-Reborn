@@ -47,8 +47,8 @@ impl Default for IntegrityManifest {
     }
 }
 
-/// Streams a file with a 1 MB buffer and returns `(byte_length, lowercase_hex_sha256)`.
-pub fn compute_file_sha256(path: &Path) -> io::Result<(u64, String)> {
+/// Streams a file with a 1 MB buffer and returns `(byte_length, raw_32_byte_sha256)`.
+pub fn compute_file_sha256_raw(path: &Path) -> io::Result<(u64, [u8; 32])> {
     let file = File::open(path)?;
     let mut reader = BufReader::with_capacity(1024 * 1024, file);
     let mut hasher = Sha256::new();
@@ -62,7 +62,13 @@ pub fn compute_file_sha256(path: &Path) -> io::Result<(u64, String)> {
         hasher.update(&buf[..n]);
         total += n as u64;
     }
-    let digest = hasher.finalize();
+    let digest: [u8; 32] = hasher.finalize().into();
+    Ok((total, digest))
+}
+
+/// Streams a file with a 1 MB buffer and returns `(byte_length, lowercase_hex_sha256)`.
+pub fn compute_file_sha256(path: &Path) -> io::Result<(u64, String)> {
+    let (total, digest) = compute_file_sha256_raw(path)?;
     let mut hex = String::with_capacity(64);
     for b in digest {
         hex.push_str(&format!("{:02x}", b));
@@ -99,18 +105,11 @@ impl IntegrityManifest {
         Self::default()
     }
 
-    /// Writes the manifest atomically via a temporary file + rename.
+    /// Writes the manifest atomically via a private synced temporary file + rename.
     pub fn save(&self, root: &Path) -> io::Result<()> {
-        fs::create_dir_all(root)?;
         let final_path = Self::manifest_path(root);
-        let tmp_path = root.join(format!("{}.tmp", MANIFEST_FILENAME));
         let json = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
-        fs::write(&tmp_path, json)?;
-        if fs::rename(&tmp_path, &final_path).is_err() {
-            let _ = fs::remove_file(&final_path);
-            fs::rename(&tmp_path, &final_path)?;
-        }
-        Ok(())
+        crate::vault::write_file_atomic_private(&final_path, json.as_bytes())
     }
 }
 

@@ -8,6 +8,7 @@ mod platform_progress;
 mod player;
 mod tools;
 mod tray;
+mod updater;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::HashMap;
@@ -318,13 +319,6 @@ fn scan_offline_course_chapters(course_dir: &std::path::Path) -> Vec<OfflineChap
     chapters
 }
 
-fn extract_lecture_id_from_name(raw_name: &str) -> Option<u64> {
-    let start = raw_name.rfind("[ID_")?;
-    let rest = &raw_name[start + 4..];
-    let end = rest.find(']')?;
-    rest[..end].parse::<u64>().ok()
-}
-
 fn to_volume_items(volumes: &[StorageVolume]) -> Vec<VolumeItem> {
     volumes
         .iter()
@@ -445,7 +439,7 @@ fn scan_offline_chapter_lessons(
                 .unwrap_or(raw_stem)
                 .to_string();
 
-            let lecture_id = extract_lecture_id_from_name(&raw_name).unwrap_or(0);
+            let lecture_id = tools::extract_lecture_id_tag(&raw_name).unwrap_or(0);
             let wp = if lecture_id > 0 {
                 watch_progress.get(&lecture_id)
             } else {
@@ -586,7 +580,7 @@ fn scan_course_archived_files_across_roots(
                 if logical.ends_with(".vtt") || logical.ends_with(".srt") {
                     continue;
                 }
-                if let Some(lid) = extract_lecture_id_from_name(&raw_name) {
+                if let Some(lid) = tools::extract_lecture_id_tag(&raw_name) {
                     if !live_ids.contains(&lid) && seen_ids.insert(lid) {
                         let stem = std::path::Path::new(logical)
                             .file_stem()
@@ -1255,21 +1249,6 @@ fn recompute_curriculum_saved_state(ui: &MainWindow) {
     ui.set_curriculum_all_saved(downloadable > 0 && saved == downloadable);
 }
 
-const MAX_SELF_UPDATE_BYTES: u64 = 250 * 1024 * 1024; // 250 MB hard cap
-const MAX_CHECKSUMS_FILE_BYTES: usize = 256 * 1024; // 256 KB cap on SHA256SUMS.txt
-/// Embedded raw 32-byte (64-hex-char) Ed25519 release signing public key.
-/// You can either paste the 64-char hex public key directly here OR pass it at build time via
-/// `UDELER_RELEASE_PUBKEY_HEX` (which `.github/workflows/release.yml` derives automatically from
-/// `RELEASE_SIGNING_PRIVATE_KEY_PEM`). Self-updates FAIL CLOSED whenever no key is embedded.
-const RELEASE_ED25519_PUBKEY_HEX: Option<&str> = None;
-
-fn resolve_release_ed25519_pubkey() -> Option<&'static str> {
-    RELEASE_ED25519_PUBKEY_HEX
-        .or(option_env!("UDELER_RELEASE_PUBKEY_HEX"))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
 /// RAII guard that ensures decrypted external playback staging files under
 /// `~/.cache/udeler/playback` are purged on every exit path (normal exit, early return, or unwind).
 struct PlaybackCacheGuard;
@@ -1278,18 +1257,6 @@ impl Drop for PlaybackCacheGuard {
     fn drop(&mut self) {
         tools::cleanup_playback_cache();
     }
-}
-
-#[derive(Clone, Debug)]
-struct GithubReleaseInfo {
-    tag_name: String,
-    name: String,
-    body: String,
-    html_url: String,
-    download_asset_name: Option<String>,
-    download_asset_url: Option<String>,
-    checksums_url: Option<String>,
-    checksums_sig_url: Option<String>,
 }
 
 /// Validates that a URL is strictly `https://` or `http://` with no embedded credentials
@@ -1373,55 +1340,6 @@ fn open_local_file_safely(path: &std::path::Path) {
     } else {
         tools::reveal_in_file_manager(path);
     }
-}
-
-/// Validates that a self-update download URL is HTTPS and hosted strictly on GitHub's release domains.
-fn validate_github_release_asset_url(raw_url: &str) -> Result<(), String> {
-    let parsed =
-        reqwest::Url::parse(raw_url.trim()).map_err(|e| format!("Invalid update URL: {}", e))?;
-    if parsed.scheme() != "https" {
-        return Err("Update URL must use HTTPS".into());
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("Update URL must not contain credentials".into());
-    }
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    let allowed = host == "github.com"
-        || host == "objects.githubusercontent.com"
-        || host == "release-assets.githubusercontent.com";
-    if !allowed {
-        return Err(format!("Blocked untrusted update host: {}", host));
-    }
-    Ok(())
-}
-
-/// Parses a `sha256sum`-format `SHA256SUMS.txt` file and returns the 64-char lowercase hex
-/// digest for `asset_name`, if present and well-formed.
-fn parse_sha256sum_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
-    for raw_line in sums_text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.splitn(2, char::is_whitespace);
-        let hash = parts.next()?.trim().to_ascii_lowercase();
-        let file_part = parts
-            .next()?
-            .trim()
-            .trim_start_matches('*')
-            .trim_start_matches("./");
-        let base_name = std::path::Path::new(file_part)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(file_part);
-        if hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
-            && (file_part == asset_name || base_name == asset_name)
-        {
-            return Some(hash);
-        }
-    }
-    None
 }
 
 /// Builds a collision-free temporary decrypted filename incorporating a hash of the source
@@ -1529,449 +1447,6 @@ fn delete_udeler_files_in_root(root: &std::path::Path) {
     }
 }
 
-fn parse_semver_version(raw: &str) -> Option<semver::Version> {
-    let trimmed = raw
-        .trim()
-        .strip_prefix('v')
-        .or_else(|| raw.trim().strip_prefix('V'))
-        .unwrap_or(raw.trim());
-    semver::Version::parse(trimmed).ok()
-}
-
-/// Returns `true` strictly when `candidate` is a valid SemVer version newer than `current`.
-/// Stable installations (`current.pre.is_empty()`) never treat pre-release tags (e.g.
-/// `4.1.0-rc.1`, `4.1.0-beta`) as eligible automatic upgrades.
-fn is_newer_release_version(current: &str, candidate: &str) -> bool {
-    let (Some(cur), Some(cand)) = (
-        parse_semver_version(current),
-        parse_semver_version(candidate),
-    ) else {
-        return false;
-    };
-    if cur.pre.is_empty() && !cand.pre.is_empty() {
-        return false;
-    }
-    cand > cur
-}
-
-fn resolve_self_update_target() -> Result<PathBuf, String> {
-    #[cfg(target_os = "linux")]
-    {
-        if let Some(appimage) = std::env::var_os("APPIMAGE") {
-            if !appimage.is_empty() {
-                return Ok(PathBuf::from(appimage));
-            }
-        }
-    }
-    std::env::current_exe().map_err(|e| e.to_string())
-}
-
-fn cleanup_old_binary() {
-    let mut targets = Vec::new();
-    if let Ok(target) = resolve_self_update_target() {
-        targets.push(target);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if !targets.contains(&exe) {
-            targets.push(exe);
-        }
-    }
-    for exe in targets {
-        let old_path = exe.with_extension("old");
-        if old_path.exists() {
-            let _ = std::fs::remove_file(&old_path);
-        }
-        let old_exe_path = PathBuf::from(format!("{}.old", exe.display()));
-        if old_exe_path.exists() {
-            let _ = std::fs::remove_file(&old_exe_path);
-        }
-    }
-}
-
-fn asset_matches_current_arch(lower_name: &str) -> bool {
-    let is_arm64_name = lower_name.contains("aarch64") || lower_name.contains("arm64");
-    let is_x64_name = lower_name.contains("x86_64")
-        || lower_name.contains("amd64")
-        || lower_name.contains("x64")
-        || lower_name.contains("intel");
-
-    match std::env::consts::ARCH {
-        "aarch64" => is_arm64_name && !is_x64_name,
-        "x86_64" => !is_arm64_name,
-        _ => true,
-    }
-}
-
-fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String)> {
-    let mut candidates: Vec<(String, String)> = Vec::new();
-    for asset in assets {
-        let Some(name) = asset.get("name").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let Some(url) = asset.get("browser_download_url").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        candidates.push((name.to_string(), url.to_string()));
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        let running_appimage = std::env::var_os("APPIMAGE")
-            .map(|v| !v.is_empty())
-            .unwrap_or(false);
-
-        if running_appimage {
-            if let Some(found) = candidates.iter().find(|(n, _)| {
-                let l = n.to_lowercase();
-                l.ends_with(".appimage") && asset_matches_current_arch(&l)
-            }) {
-                return Some(found.clone());
-            }
-        }
-
-        // Prefer AppImage or standalone linux binary matching host architecture
-        if let Some(found) = candidates.iter().find(|(n, _)| {
-            let l = n.to_lowercase();
-            asset_matches_current_arch(&l)
-                && (l.ends_with(".appimage")
-                    || (l.contains("linux")
-                        && !l.ends_with(".deb")
-                        && !l.ends_with(".rpm")
-                        && !l.ends_with(".blockmap")
-                        && !l.ends_with(".yml")
-                        && !l.ends_with(".sha256")
-                        && !l.ends_with(".tar.gz")
-                        && !l.ends_with(".zip")))
-        }) {
-            return Some(found.clone());
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(found) = candidates.iter().find(|(n, _)| {
-            let l = n.to_lowercase();
-            asset_matches_current_arch(&l)
-                && l.ends_with(".exe")
-                && !l.contains("setup")
-                && !l.contains("installer")
-        }) {
-            return Some(found.clone());
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(found) = candidates.iter().find(|(n, _)| {
-            let l = n.to_lowercase();
-            asset_matches_current_arch(&l)
-                && (l.contains("macos") || l.contains("darwin"))
-                && !l.ends_with(".dmg")
-                && !l.ends_with(".pkg")
-                && !l.ends_with(".zip")
-                && !l.ends_with(".tar.gz")
-                && !l.ends_with(".blockmap")
-                && !l.ends_with(".sha256")
-        }) {
-            return Some(found.clone());
-        }
-    }
-
-    None
-}
-
-async fn fetch_latest_github_release() -> Result<GithubReleaseInfo, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Udeler-Reborn")
-        .timeout(std::time::Duration::from_secs(6))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let resp = client
-        .get("https://api.github.com/repos/M3rcena/Udeler-Reborn/releases/latest")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-
-    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let tag_name = json
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let name = json
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or(&tag_name)
-        .to_string();
-    let body = json
-        .get("body")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let html_url = json
-        .get("html_url")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    let assets_arr = json.get("assets").and_then(|v| v.as_array());
-    let selected = assets_arr.and_then(|arr| select_platform_asset(arr));
-    let download_asset_name = selected.as_ref().map(|(n, _)| n.clone());
-    let download_asset_url = selected.map(|(_, u)| u);
-    let checksums_url = assets_arr.and_then(|arr| {
-        arr.iter().find_map(|a| {
-            let n = a.get("name").and_then(|v| v.as_str())?;
-            if n.eq_ignore_ascii_case("SHA256SUMS.txt") {
-                a.get("browser_download_url")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string())
-            } else {
-                None
-            }
-        })
-    });
-    let checksums_sig_url = assets_arr.and_then(|arr| {
-        arr.iter().find_map(|a| {
-            let n = a.get("name").and_then(|v| v.as_str())?;
-            if n.eq_ignore_ascii_case("SHA256SUMS.txt.sig") {
-                a.get("browser_download_url")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string())
-            } else {
-                None
-            }
-        })
-    });
-
-    Ok(GithubReleaseInfo {
-        tag_name,
-        name,
-        body,
-        html_url,
-        download_asset_name,
-        download_asset_url,
-        checksums_url,
-        checksums_sig_url,
-    })
-}
-
-/// Downloads and applies a verified self-update:
-/// 1. Refuses downgrades (`tag_name` must be strictly newer than current `CARGO_PKG_VERSION`).
-/// 2. Enforces HTTPS + GitHub release host allowlist across all redirects.
-/// 3. Downloads `SHA256SUMS.txt` from the release and requires a valid SHA-256 entry for the asset.
-/// 4. Caps download size at `MAX_SELF_UPDATE_BYTES` (250 MB) and verifies exact SHA-256 in
-///    constant time before replacing the running binary.
-async fn download_and_apply_self_update<F>(
-    rel: &GithubReleaseInfo,
-    on_progress: F,
-) -> Result<(), String>
-where
-    F: Fn(f32) + Send + Sync,
-{
-    use sha2::{Digest, Sha256};
-    use tokio::io::AsyncWriteExt;
-
-    if !is_newer_release_version(env!("CARGO_PKG_VERSION"), &rel.tag_name) {
-        return Err(format!(
-            "Refusing update to non-newer or pre-release version '{}' (current: v{})",
-            rel.tag_name,
-            env!("CARGO_PKG_VERSION")
-        ));
-    }
-
-    // Fail closed: never apply a self-update without an embedded Ed25519 release signing key
-    let pubkey_hex = resolve_release_ed25519_pubkey().ok_or_else(|| {
-        "Self-update disabled: this binary has no embedded Ed25519 release signing key. Please download updates manually from GitHub Releases.".to_string()
-    })?;
-
-    let (asset_name, url) = match (&rel.download_asset_name, &rel.download_asset_url) {
-        (Some(n), Some(u)) => (n.as_str(), u.as_str()),
-        _ => return Err("Release has no matching binary asset for this platform".into()),
-    };
-    let checksums_url = rel.checksums_url.as_deref().ok_or_else(|| {
-        "Release is missing SHA256SUMS.txt — refusing unverified update".to_string()
-    })?;
-
-    validate_github_release_asset_url(url)?;
-    validate_github_release_asset_url(checksums_url)?;
-
-    let lower_url = url.to_lowercase();
-    for ext in [".dmg", ".deb", ".rpm", ".zip", ".tar.gz", ".msi", ".pkg"] {
-        if lower_url.ends_with(ext) {
-            return Err(format!(
-                "Package format ({}) requires manual install from release page",
-                ext
-            ));
-        }
-    }
-
-    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= 10 {
-            return attempt.error("too many redirects");
-        }
-        if let Err(e) = validate_github_release_asset_url(attempt.url().as_str()) {
-            return attempt.error(e);
-        }
-        attempt.follow()
-    });
-    let client = reqwest::Client::builder()
-        .user_agent("Udeler-Reborn")
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .redirect(redirect_policy)
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    // Fetch and parse SHA256SUMS.txt first before touching disk
-    let mut sums_resp = client
-        .get(checksums_url)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {}", e))?;
-    if !sums_resp.status().is_success() {
-        return Err(format!(
-            "Failed to fetch SHA256SUMS.txt: HTTP {}",
-            sums_resp.status()
-        ));
-    }
-    let mut sums_bytes = Vec::new();
-    while let Some(chunk) = sums_resp.chunk().await.map_err(|e| e.to_string())? {
-        if sums_bytes.len().saturating_add(chunk.len()) > MAX_CHECKSUMS_FILE_BYTES {
-            return Err("SHA256SUMS.txt exceeded 256 KB safety limit".into());
-        }
-        sums_bytes.extend_from_slice(&chunk);
-    }
-
-    // Cryptographically verify SHA256SUMS.txt.sig against the embedded Ed25519 public key
-    let sig_url = rel.checksums_sig_url.as_deref().ok_or_else(|| {
-        "Release is missing SHA256SUMS.txt.sig — refusing unsigned update".to_string()
-    })?;
-    validate_github_release_asset_url(sig_url)?;
-    let mut sig_resp = client
-        .get(sig_url)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt.sig: {}", e))?;
-    if !sig_resp.status().is_success() {
-        return Err(format!(
-            "Failed to fetch SHA256SUMS.txt.sig: HTTP {}",
-            sig_resp.status()
-        ));
-    }
-    let mut sig_bytes = Vec::new();
-    while let Some(chunk) = sig_resp.chunk().await.map_err(|e| e.to_string())? {
-        if sig_bytes.len().saturating_add(chunk.len()) > 4096 {
-            return Err("SHA256SUMS.txt.sig exceeded 4 KB safety limit".into());
-        }
-        sig_bytes.extend_from_slice(&chunk);
-    }
-    let sig_b64 = String::from_utf8_lossy(&sig_bytes);
-    udeler_core::vault::verify_ed25519_signature(pubkey_hex, &sums_bytes, &sig_b64)?;
-
-    let sums_text = String::from_utf8_lossy(&sums_bytes);
-    let expected_sha256 = parse_sha256sum_for_asset(&sums_text, asset_name).ok_or_else(|| {
-        format!(
-            "SHA256SUMS.txt did not contain a checksum for '{}' — refusing unverified update",
-            asset_name
-        )
-    })?;
-
-    let current_exe = resolve_self_update_target()?;
-    let parent_dir = current_exe
-        .parent()
-        .ok_or_else(|| "Cannot resolve executable directory".to_string())?;
-    let tmp_path = parent_dir.join(".udeler_update_tmp");
-    let old_path = PathBuf::from(format!("{}.old", current_exe.display()));
-
-    // Verify target directory is writable before downloading (e.g. /usr/bin via deb/rpm is read-only)
-    let mut file = tokio::fs::File::create(&tmp_path).await.map_err(|e| {
-        format!(
-            "Install location is managed by OS/package manager ({}): {}",
-            parent_dir.display(),
-            e
-        )
-    })?;
-
-    let mut resp = client.get(url).send().await.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp_path);
-        e.to_string()
-    })?;
-    if !resp.status().is_success() {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("Download failed: HTTP {}", resp.status()));
-    }
-
-    let total_bytes = resp.content_length().unwrap_or(0);
-    if total_bytes > MAX_SELF_UPDATE_BYTES {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!(
-            "Update binary size ({} bytes) exceeds 250 MB safety cap",
-            total_bytes
-        ));
-    }
-    let mut downloaded: u64 = 0;
-    let mut hasher = Sha256::new();
-
-    while let Some(chunk) = resp.chunk().await.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp_path);
-        e.to_string()
-    })? {
-        if downloaded.saturating_add(chunk.len() as u64) > MAX_SELF_UPDATE_BYTES {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err("Update download exceeded 250 MB safety cap".into());
-        }
-        hasher.update(&chunk);
-        file.write_all(&chunk).await.map_err(|e| {
-            let _ = std::fs::remove_file(&tmp_path);
-            e.to_string()
-        })?;
-        downloaded += chunk.len() as u64;
-
-        if total_bytes > 0 {
-            on_progress((downloaded as f32) / (total_bytes as f32));
-        }
-    }
-
-    file.flush().await.map_err(|e| e.to_string())?;
-    drop(file);
-
-    // Mandatory constant-time SHA-256 verification before renaming over the live executable
-    let computed_sha256: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{:02x}", b))
-        .collect();
-    if !udeler_core::vault::constant_time_eq(computed_sha256.as_bytes(), expected_sha256.as_bytes())
-    {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err("SHA-256 checksum mismatch — update binary rejected".into());
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&tmp_path, perms).map_err(|e| e.to_string())?;
-    }
-
-    let _ = std::fs::remove_file(&old_path);
-    if let Err(e) = std::fs::rename(&current_exe, &old_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(e.to_string());
-    }
-    if let Err(e) = std::fs::rename(&tmp_path, &current_exe) {
-        let _ = std::fs::rename(&old_path, &current_exe);
-        return Err(e.to_string());
-    }
-
-    Ok(())
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     udeler_core::init_tls_provider();
@@ -1990,7 +1465,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .init();
     info!("Starting Udeler Reborn v4 (Pure Rust)...");
-    cleanup_old_binary();
+    updater::cleanup_old_binary();
     tools::cleanup_playback_cache();
     let _playback_cache_guard = PlaybackCacheGuard;
 
@@ -2036,7 +1511,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let current_version = env!("CARGO_PKG_VERSION");
 
     // Discord-style startup updater splash window
-    let startup_release: Arc<TokioMutex<Option<GithubReleaseInfo>>> =
+    let startup_release: Arc<TokioMutex<Option<updater::GithubReleaseInfo>>> =
         Arc::new(TokioMutex::new(None));
     let startup_update_available = Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
@@ -2053,13 +1528,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let upd_flag = startup_update_available.clone();
 
         tokio::spawn(async move {
-            if let Ok(rel) = fetch_latest_github_release().await {
-                let has_newer = is_newer_release_version(current_version, &rel.tag_name);
+            if let Ok(rel) = updater::fetch_latest_github_release().await {
+                let has_newer = updater::is_newer_release_version(current_version, &rel.tag_name);
 
                 *rel_slot.lock().await = Some(rel.clone());
 
                 if has_newer {
-                    if resolve_release_ed25519_pubkey().is_some()
+                    if updater::resolve_release_ed25519_pubkey().is_some()
                         && rel.download_asset_url.is_some()
                         && rel.checksums_url.is_some()
                         && rel.checksums_sig_url.is_some()
@@ -2074,7 +1549,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
 
                         let splash_prog = splash_weak.clone();
-                        if download_and_apply_self_update(&rel, move |pct| {
+                        if updater::download_and_apply_self_update(&rel, move |pct| {
                             let w = splash_prog.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(s) = w.upgrade() {
@@ -2093,7 +1568,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             });
                             tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
-                            if let Ok(exe) = resolve_self_update_target() {
+                            if let Ok(exe) = updater::resolve_self_update_target() {
                                 let _ = std::process::Command::new(exe).spawn();
                             }
                             std::process::exit(0);
@@ -3989,7 +3464,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
 
-            let lec_id = extract_lecture_id_from_name(&path_str).unwrap_or(0);
+            let lec_id = tools::extract_lecture_id_tag(&path_str).unwrap_or(0);
 
             // For videos: use Udeler's built-in authenticated streaming player (zero-temp Vault
             // streaming, .vtt captions, and automatic second-by-second timestamp resume!).
@@ -4801,15 +4276,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tokio::spawn(async move {
                 let current_version = env!("CARGO_PKG_VERSION");
                 let (status_text, is_available, release_url) =
-                    match fetch_latest_github_release().await {
+                    match updater::fetch_latest_github_release().await {
                         Ok(rel) => {
-                            let cur_v = parse_semver_version(current_version);
-                            let fetched_v = parse_semver_version(&rel.tag_name);
+                            let cur_v = updater::parse_semver_version(current_version);
+                            let fetched_v = updater::parse_semver_version(&rel.tag_name);
                             let tag = rel.tag_name.clone();
                             let html_url = rel.html_url.clone();
                             *rel_cache.lock().await = Some(rel);
 
-                            if is_newer_release_version(current_version, &tag) {
+                            if updater::is_newer_release_version(current_version, &tag) {
                                 (
                                     format!("Udeler Reborn {} is available!", tag),
                                     true,
@@ -4861,7 +4336,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tokio::spawn(async move {
                 let rel_opt = match rel_cache.lock().await.clone() {
                     Some(r) => Some(r),
-                    None => fetch_latest_github_release().await.ok(),
+                    None => updater::fetch_latest_github_release().await.ok(),
                 };
 
                 let Some(rel) = rel_opt else {
@@ -4882,7 +4357,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                     let w_prog = weak_window.clone();
                     let tag_prog = rel.tag_name.clone();
-                    match download_and_apply_self_update(&rel, move |pct| {
+                    match updater::download_and_apply_self_update(&rel, move |pct| {
                         let w = w_prog.clone();
                         let t = tag_prog.clone();
                         let _ = slint::invoke_from_event_loop(move || {
@@ -4904,7 +4379,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             });
                             tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
-                            if let Ok(exe) = resolve_self_update_target() {
+                            if let Ok(exe) = updater::resolve_self_update_target() {
                                 let _ = std::process::Command::new(exe).spawn();
                             }
                             std::process::exit(0);
@@ -6492,7 +5967,7 @@ async fn apply_course_volume_change(
                                     rel,
                                     udeler_core::manifest::ManifestEntry {
                                         course_id: Some(cid),
-                                        lecture_id: extract_lecture_id_from_name(
+                                        lecture_id: tools::extract_lecture_id_tag(
                                             &p.to_string_lossy(),
                                         ),
                                         size: sz,
@@ -6697,32 +6172,6 @@ mod tests {
     }
 
     #[test]
-    fn test_self_update_url_and_sha256sums_validation() {
-        assert!(validate_github_release_asset_url(
-            "https://github.com/M3rcena/Udeler-Reborn/releases/download/v4.1.0/Udeler-Reborn-linux-x86_64.AppImage"
-        )
-        .is_ok());
-        assert!(validate_github_release_asset_url(
-            "https://objects.githubusercontent.com/github-production-release-asset/123"
-        )
-        .is_ok());
-        assert!(validate_github_release_asset_url("http://github.com/evil").is_err());
-        assert!(validate_github_release_asset_url("https://evil.com/Udeler.exe").is_err());
-
-        let sums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Udeler-Reborn-windows-x86_64.exe\n\
-                    bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *Udeler-Reborn-linux-x86_64.AppImage\n";
-        assert_eq!(
-            parse_sha256sum_for_asset(sums, "Udeler-Reborn-windows-x86_64.exe").as_deref(),
-            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        );
-        assert_eq!(
-            parse_sha256sum_for_asset(sums, "Udeler-Reborn-linux-x86_64.AppImage").as_deref(),
-            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-        );
-        assert!(parse_sha256sum_for_asset(sums, "missing.exe").is_none());
-    }
-
-    #[test]
     fn test_safe_url_and_file_extension_allowlists() {
         assert!(is_safe_http_url("https://www.udemy.com/course/1/"));
         assert!(is_safe_http_url("http://example.com"));
@@ -6754,13 +6203,6 @@ mod tests {
         assert!(!is_safe_openable_file_extension(std::path::Path::new(
             "diagram.svg"
         )));
-
-        // Proper SemVer pre-release ordering
-        assert!(is_newer_release_version("4.0.0", "v4.1.0"));
-        assert!(!is_newer_release_version("4.0.0", "v4.1.0-rc.1"));
-        assert!(!is_newer_release_version("4.1.0", "v4.1.0-rc.1"));
-        assert!(is_newer_release_version("4.1.0-rc.1", "v4.1.0"));
-        assert!(!is_newer_release_version("4.1.0", "v4.0.9"));
     }
 
     #[test]

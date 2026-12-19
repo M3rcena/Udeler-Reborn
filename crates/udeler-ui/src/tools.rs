@@ -253,69 +253,30 @@ pub struct HealthScanReport {
     pub issues: Vec<IntegrityIssue>,
 }
 
-fn extract_lecture_id_tag(file_name: &str) -> Option<u64> {
+pub fn extract_lecture_id_tag(file_name: &str) -> Option<u64> {
     let start = file_name.rfind("[ID_")?;
     let rest = &file_name[start + 4..];
     let end = rest.find(']')?;
     rest[..end].parse::<u64>().ok()
 }
 
-/// Verifies `.udeler` Vault header and V2/V3 chunk framing (catches truncated encrypted files,
-/// trailing partial headers, and forged oversized chunk lengths).
+/// Verifies `.udeler` Vault header and V2/V3 chunk framing using `index_vault_v2`
+/// (single source of truth for container bounds, chunk size caps, and truncation checks).
 fn verify_vault_structure(path: &Path) -> Result<(), &'static str> {
-    let mut file = std::fs::File::open(path).map_err(|_| "Unreadable Vault file")?;
-    let file_len = file
-        .metadata()
-        .map_err(|_| "Unreadable Vault metadata")?
-        .len();
-    let mut header = [0u8; 16];
-    if file.read_exact(&mut header).is_err() {
-        return Err("Corrupted or truncated Vault header");
-    }
-    if &header == b"UDELER_VAULT_V3\n" || &header == b"UDELER_VAULT_V2\n" {
-        let mut offset: u64 = 16;
-        if &header == b"UDELER_VAULT_V3\n" {
-            let mut salt = [0u8; 32];
-            if file.read_exact(&mut salt).is_err() {
-                return Err("Truncated Vault V3 per-file salt");
+    match udeler_downloader::downloader::index_vault_v2(path) {
+        Ok(Some(idx)) if !idx.chunks.is_empty() => Ok(()),
+        Ok(Some(_)) => Err("Empty Vault container"),
+        Ok(None) => {
+            // Legacy V1 text vault check
+            let mut file = std::fs::File::open(path).map_err(|_| "Unreadable Vault file")?;
+            let mut header = [0u8; 16];
+            if file.read_exact(&mut header).is_ok() && &header == b"UDELER_VAULT_V1\n" {
+                Ok(())
+            } else {
+                Err("Invalid Vault header signature")
             }
-            offset = 48;
         }
-        let max_ct = udeler_downloader::downloader::MAX_VAULT_CHUNK_CT_LEN as u64;
-        let mut len_buf = [0u8; 4];
-        let mut chunks = 0usize;
-        while offset < file_len {
-            if file_len - offset < 4 {
-                return Err("Truncated Vault chunk length header");
-            }
-            if file.read_exact(&mut len_buf).is_err() {
-                return Err("Corrupted Vault chunk frame");
-            }
-            let ct_len = u32::from_le_bytes(len_buf) as u64;
-            if !(16..=max_ct).contains(&ct_len) {
-                return Err("Corrupted Vault chunk length");
-            }
-            let Some(next_offset) = offset.checked_add(4 + 12 + ct_len) else {
-                return Err("Vault chunk offset overflow");
-            };
-            if next_offset > file_len {
-                return Err("Truncated Vault encrypted chunk");
-            }
-            use std::io::Seek;
-            if file.seek(std::io::SeekFrom::Start(next_offset)).is_err() {
-                return Err("Unreadable Vault payload");
-            }
-            offset = next_offset;
-            chunks += 1;
-        }
-        if chunks == 0 {
-            return Err("Empty Vault container");
-        }
-        Ok(())
-    } else if &header == b"UDELER_VAULT_V1\n" {
-        Ok(())
-    } else {
-        Err("Invalid Vault header signature")
+        Err(_) => Err("Corrupted or truncated Vault container"),
     }
 }
 
@@ -802,25 +763,6 @@ pub fn collect_all_storage_roots(settings: &AppSettings) -> Vec<(String, PathBuf
     roots
 }
 
-/// Computes the SHA-256 digest and byte size of a file on disk.
-fn sha256_file(path: &Path) -> Result<([u8; 32], u64), String> {
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut reader = BufReader::with_capacity(1024 * 1024, f);
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1024 * 1024];
-    let mut total = 0u64;
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        total += n as u64;
-    }
-    let digest: [u8; 32] = hasher.finalize().into();
-    Ok((digest, total))
-}
-
 /// Returns `true` when `candidate` is NOT a symlink and resolves strictly inside `root`
 /// (i.e. inside `root`, and never equal to `root` itself).
 pub fn is_strictly_inside_root(root: &Path, candidate: &Path) -> bool {
@@ -993,7 +935,7 @@ pub fn move_file_verified(src: &Path, dst: &Path) -> Result<(), String> {
     drop(reader);
 
     let src_hash: [u8; 32] = src_hasher.finalize().into();
-    let (dst_hash, dst_len) = match sha256_file(&tmp_dst) {
+    let (dst_len, dst_hash) = match udeler_core::manifest::compute_file_sha256_raw(&tmp_dst) {
         Ok(res) => res,
         Err(e) => {
             let _ = std::fs::remove_file(&tmp_dst);

@@ -29,6 +29,79 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     bool::from(a.ct_eq(b))
 }
 
+/// Crash-safe atomic write to `path`:
+/// - Ensures the parent directory exists (`0o700` on newly created Unix directories)
+/// - Refuses to overwrite a symlink at `path`
+/// - Writes to a uniquely named sibling `.tmp` file (`create_new(true)`, `0o600` on Unix)
+/// - Calls `sync_all()` to flush to storage before atomically renaming over `path`
+/// - Cleans up the `.tmp` file on any failure
+pub fn write_file_atomic_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    if let Some(parent) = path.parent() {
+        let existed = parent.exists();
+        fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        if !existed {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Refusing to overwrite symlink",
+            ));
+        }
+    }
+
+    let rand_id = u64::from_le_bytes(Vault::random_bytes::<8>());
+    let tmp_name = format!(
+        ".{}.{}.{}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("udeler"),
+        std::process::id(),
+        rand_id
+    );
+    let tmp_path = path
+        .parent()
+        .map(|p| p.join(&tmp_name))
+        .unwrap_or_else(|| PathBuf::from(&tmp_name));
+
+    let mut opts = fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    let mut file = opts.open(&tmp_path)?;
+    if let Err(e) = file.write_all(data).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    drop(file);
+
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        // On Windows, fs::rename may fail if destination exists; fall back safely
+        #[cfg(windows)]
+        {
+            let _ = fs::remove_file(path);
+            if fs::rename(&tmp_path, path).is_ok() {
+                return Ok(());
+            }
+        }
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// Verifies a raw Ed25519 signature (base64-encoded 64 bytes, as produced by
 /// `openssl pkeyutl -sign -inkey key.pem -rawin -in SHA256SUMS.txt | base64 -w 0`)
 /// against a 32-byte hex-encoded Ed25519 public key.
