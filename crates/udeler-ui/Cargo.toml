@@ -6,6 +6,11 @@ publish = false
 authors = ["M3rcena"]
 description = "Native desktop GUI application for Udeler built with Slint and Rust"
 
+[features]
+default = []
+# Disables in-app self-update binary replacement for Microsoft Store (APPX/MSIX) compliance
+ms-store = []
+
 [dependencies]
 slint = "1.19"
 udeler-core = { path = "../udeler-core" }

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Udeler Reborn v4 App Icon">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="55%" stop-color="#0d1117" />
+      <stop offset="100%" stop-color="#090e1c" />
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00e5ff" stop-opacity="0.65" />
+      <stop offset="50%" stop-color="#2563eb" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.55" />
+    </linearGradient>
+    <radialGradient id="glowGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.52" />
+      <stop offset="55%" stop-color="#00e5ff" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#00e5ff" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="emblemGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00e5ff" />
+      <stop offset="52%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Squircle Background centered at (256, 256) -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="6" />
+
+  <!-- Ambient Glow centered at (256, 256) -->
+  <circle cx="256" cy="256" r="196" fill="url(#glowGrad)" />
+
+  <!-- Balanced Orbital Particles centered around (256, 256) -->
+  <g fill="url(#emblemGrad)">
+    <!-- Top arc -->
+    <circle cx="256" cy="92" r="5.5" />
+    <circle cx="204" cy="108" r="4" />
+    <circle cx="308" cy="106" r="6" />
+    <circle cx="152" cy="144" r="6" />
+    <circle cx="360" cy="146" r="4.5" />
+    <circle cx="230" cy="134" r="3.5" />
+    <circle cx="284" cy="132" r="3.5" />
+    <!-- Left & Right outer orbits -->
+    <circle cx="114" cy="204" r="4.5" />
+    <circle cx="398" cy="206" r="5" />
+    <circle cx="128" cy="256" r="7" />
+    <circle cx="384" cy="256" r="6.5" />
+    <circle cx="102" cy="294" r="3.5" />
+    <circle cx="410" cy="296" r="4" />
+    <circle cx="144" cy="340" r="5.5" />
+    <circle cx="368" cy="338" r="5.5" />
+    <!-- Bottom arc -->
+    <circle cx="188" cy="384" r="5" />
+    <circle cx="324" cy="382" r="5.5" />
+    <circle cx="222" cy="406" r="4" />
+    <circle cx="290" cy="404" r="3.5" />
+    <circle cx="256" cy="420" r="6" />
+    <!-- Inner sparkle accents (clean clearance from U stroke) -->
+    <circle cx="148" cy="218" r="3" />
+    <circle cx="364" cy="218" r="3" />
+    <circle cx="160" cy="326" r="3.5" />
+    <circle cx="352" cy="326" r="3.5" />
+  </g>
+
+  <!-- Exact Mathematically Centered U Arc:
+       Horizontal center = (190 + 322) / 2 = 256.0
+       Vertical visual bounds = [170 - 21 = 149 .. 276 + 66 + 21 = 363], center = (149 + 363) / 2 = 256.0 -->
+  <path d="M 190 170 L 190 276 A 66 66 0 0 0 322 276 L 322 170"
+        fill="none"
+        stroke="url(#emblemGrad)"
+        stroke-width="42"
+        stroke-linecap="round"
+        stroke-linejoin="round" />
+</svg>

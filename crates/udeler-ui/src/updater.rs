@@ -10,9 +10,12 @@ const MAX_SIGNATURE_FILE_BYTES: usize = 4 * 1024; // 4 KB cap on SHA256SUMS.txt.
 /// You can either paste the 64-char hex public key directly here OR pass it at build time via
 /// `UDELER_RELEASE_PUBKEY_HEX` (which `.github/workflows/release.yml` derives automatically from
 /// `RELEASE_SIGNING_PRIVATE_KEY_PEM`). Self-updates FAIL CLOSED whenever no key is embedded.
-const RELEASE_ED25519_PUBKEY_HEX: Option<&str> = None;
+const RELEASE_ED25519_PUBKEY_HEX: Option<&str> = "b0ad9d34024b225e0a57a49fcc1e45e8dbacb2d556085a35d0e59ffcf81f6b5e";
 
 pub fn resolve_release_ed25519_pubkey() -> Option<&'static str> {
+    if cfg!(feature = "ms-store") {
+        return None;
+    }
     RELEASE_ED25519_PUBKEY_HEX
         .or(option_env!("UDELER_RELEASE_PUBKEY_HEX"))
         .map(str::trim)

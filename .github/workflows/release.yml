@@ -41,7 +41,7 @@ jobs:
           echo "pubkey_hex=${PUB_HEX}" >> "${GITHUB_OUTPUT}"
 
   build-windows:
-    name: Build Windows (x86_64)
+    name: Build Windows (x86_64 — Portable, Setup, ZIP, MS Store APPX)
     needs: [prepare-signing]
     runs-on: windows-latest
     permissions:
@@ -56,30 +56,174 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Build Release Binary (Locked)
+      - name: Build Standard Release Binary (Locked)
         env:
           UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
         run: cargo build --release --locked --package udeler-ui
 
-      - name: Package Windows Artifacts
+      - name: Package Portable EXE, Portable ZIP & Inno Setup Installer
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $rawVer = "${{ github.ref_name }}" -replace '^v', ''
+          if ([string]::IsNullOrWhiteSpace($rawVer) -or $rawVer -notmatch '^\d+\.\d+\.\d+') {
+            $rawVer = "4.0.0"
+          }
+          $cleanVer = ($rawVer -split '-')[0]
+
           New-Item -ItemType Directory -Force -Path dist/portable | Out-Null
-          Copy-Item target/release/udeler-ui.exe dist/Udeler-Reborn-windows-x86_64.exe
+
+          # 1) Standalone portable executable (also used by verified in-app self-updater)
+          Copy-Item target/release/udeler-ui.exe dist/Udeler-Reborn-windows-x86_64-portable.exe
+
+          # 2) Portable ZIP archive
           Copy-Item target/release/udeler-ui.exe dist/portable/Udeler-Reborn.exe
           Copy-Item -Recurse locales dist/portable/locales
-          Compress-Archive -Path dist/portable/* -DestinationPath dist/Udeler-Reborn-windows-x86_64.zip -Force
+          Compress-Archive -Path dist/portable/* -DestinationPath dist/Udeler-Reborn-windows-x86_64-portable.zip -Force
+
+          # 3) Windows Installer (setup.exe via Inno Setup 6)
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          $repoRoot = (Get-Location).Path
+          $iss = @"
+          [Setup]
+          AppId={{7B1F65D3-A4F5-47A1-85A0-6EA330611D55}
+          AppName=Udeler Reborn
+          AppVersion=$cleanVer
+          AppPublisher=M3rcena
+          AppPublisherURL=https://udeler-reborn.ddns.net/
+          AppSupportURL=https://github.com/M3rcena/Udeler-Reborn/issues
+          DefaultDirName={autopf}\Udeler Reborn
+          DefaultGroupName=Udeler Reborn
+          DisableProgramGroupPage=yes
+          PrivilegesRequired=lowest
+          PrivilegesRequiredOverridesAllowed=dialog
+          OutputDir=$repoRoot\dist
+          OutputBaseFilename=Udeler-Reborn-windows-x86_64-setup
+          SetupIconFile=$repoRoot\assets\icons\icon.ico
+          UninstallDisplayIcon={app}\Udeler-Reborn.exe
+          Compression=lzma2/ultra64
+          SolidCompression=yes
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          WizardStyle=modern
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
+
+          [Files]
+          Source: "$repoRoot\target\release\udeler-ui.exe"; DestDir: "{app}"; DestName: "Udeler-Reborn.exe"; Flags: ignoreversion
+          Source: "$repoRoot\locales\*"; DestDir: "{app}\locales"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+          [Icons]
+          Name: "{autoprograms}\Udeler Reborn"; Filename: "{app}\Udeler-Reborn.exe"
+          Name: "{autodesktop}\Udeler Reborn"; Filename: "{app}\Udeler-Reborn.exe"; Tasks: desktopicon
+
+          [Run]
+          Filename: "{app}\Udeler-Reborn.exe"; Description: "Launch Udeler Reborn"; Flags: nowait postinstall skipifsilent
+          "@
+          Set-Content -Path dist/installer.iss -Value $iss -Encoding UTF8
+          & $iscc dist/installer.iss
+
+      - name: Build & Package Microsoft Store APPX (ms-store feature)
+        shell: pwsh
+        env:
+          MS_APPX_IDENTITY_NAME: ${{ secrets.MS_APPX_IDENTITY_NAME }}
+          MS_APPX_PUBLISHER_ID: ${{ secrets.MS_APPX_PUBLISHER_ID }}
+          MS_APPX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_APPX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:MS_APPX_IDENTITY_NAME) -or
+              [string]::IsNullOrWhiteSpace($env:MS_APPX_PUBLISHER_ID) -or
+              [string]::IsNullOrWhiteSpace($env:MS_APPX_PUBLISHER_DISPLAY_NAME)) {
+            Write-Host "::warning::Microsoft Store APPX secrets not configured; skipping store.appx."
+            exit 0
+          }
+
+          # Build Store-compliant binary (disables in-app self-updater per MS Store policy)
+          cargo build --release --locked --package udeler-ui --features ms-store
+
+          $rawVer = "${{ github.ref_name }}" -replace '^v', ''
+          if ([string]::IsNullOrWhiteSpace($rawVer) -or $rawVer -notmatch '^\d+\.\d+\.\d+') {
+            $rawVer = "4.0.0"
+          }
+          $appxVer = (($rawVer -split '-')[0]) + ".0"
+
+          $root = "dist/appx_root"
+          New-Item -ItemType Directory -Force -Path "$root/app/locales", "$root/assets" | Out-Null
+          Copy-Item target/release/udeler-ui.exe "$root/app/Udeler-Reborn.exe"
+          Copy-Item -Recurse locales/* "$root/app/locales/"
+          Copy-Item assets/icons/appx/*.png "$root/assets/"
+
+          $manifest = @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package
+            xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+            xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+            xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+            IgnorableNamespaces="uap rescap">
+            <Identity
+              Name="$($env:MS_APPX_IDENTITY_NAME)"
+              Publisher="$($env:MS_APPX_PUBLISHER_ID)"
+              Version="$appxVer"
+              ProcessorArchitecture="x64" />
+            <Properties>
+              <DisplayName>Udeler Reborn</DisplayName>
+              <PublisherDisplayName>$($env:MS_APPX_PUBLISHER_DISPLAY_NAME)</PublisherDisplayName>
+              <Logo>assets\StoreLogo.png</Logo>
+            </Properties>
+            <Dependencies>
+              <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+            </Dependencies>
+            <Resources>
+              <Resource Language="en-US" />
+            </Resources>
+            <Applications>
+              <Application
+                Id="UdelerReborn"
+                Executable="app\Udeler-Reborn.exe"
+                EntryPoint="Windows.FullTrustApplication">
+                <uap:VisualElements
+                  DisplayName="Udeler Reborn"
+                  Description="Native cross-platform Udemy course downloader"
+                  BackgroundColor="#0F111A"
+                  Square150x150Logo="assets\Square150x150Logo.png"
+                  Square44x44Logo="assets\Square44x44Logo.png">
+                  <uap:DefaultTile
+                    Wide310x150Logo="assets\Wide310x150Logo.png"
+                    Square310x310Logo="assets\Square310x310Logo.png" />
+                </uap:VisualElements>
+              </Application>
+            </Applications>
+            <Capabilities>
+              <rescap:Capability Name="runFullTrust" />
+            </Capabilities>
+          </Package>
+          "@
+          Set-Content -Path "$root/AppxManifest.xml" -Value $manifest -Encoding UTF8
+
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $makeappx) {
+            throw "makeappx.exe not found in Windows SDK."
+          }
+          & $makeappx pack /d $root /p dist/Udeler-Reborn-windows-x86_64-store.appx /o
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-windows
           path: |
-            dist/Udeler-Reborn-windows-x86_64.exe
-            dist/Udeler-Reborn-windows-x86_64.zip
+            dist/Udeler-Reborn-windows-x86_64-portable.exe
+            dist/Udeler-Reborn-windows-x86_64-portable.zip
+            dist/Udeler-Reborn-windows-x86_64-setup.exe
+            dist/Udeler-Reborn-windows-x86_64-store.appx
 
   build-macos:
-    name: Build macOS (${{ matrix.arch }})
+    name: Build macOS (${{ matrix.label }} — DMG, ZIP, PKG, Tarball)
     needs: [prepare-signing]
     runs-on: macos-14
     permissions:
@@ -88,9 +232,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: aarch64
+          - label: arm64
             target: aarch64-apple-darwin
-          - arch: x86_64
+          - label: x64
             target: x86_64-apple-darwin
     steps:
       - name: Checkout Source Code
@@ -109,7 +253,7 @@ jobs:
           UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
         run: cargo build --release --locked --package udeler-ui --target ${{ matrix.target }}
 
-      - name: Package macOS App Bundle & DMG
+      - name: Package macOS App Bundle, DMG, ZIP, PKG & Tarball
         shell: bash
         run: |
           set -euo pipefail
@@ -117,12 +261,14 @@ jobs:
           if [[ -z "${VERSION}" || "${VERSION}" == "${GITHUB_REF_NAME}" ]]; then
             VERSION="4.0.0"
           fi
+          ARCH_LABEL="${{ matrix.label }}"
+
           mkdir -p dist/dmg_root
           APP_DIR="dist/dmg_root/Udeler Reborn.app"
           mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
           cp "target/${{ matrix.target }}/release/udeler-ui" "${APP_DIR}/Contents/MacOS/udeler-ui"
           chmod +x "${APP_DIR}/Contents/MacOS/udeler-ui"
-          cp old/build/icon.icns "${APP_DIR}/Contents/Resources/icon.icns"
+          cp assets/icons/icon.icns "${APP_DIR}/Contents/Resources/icon.icns"
           cp -R locales "${APP_DIR}/Contents/Resources/locales"
 
           cat > "${APP_DIR}/Contents/Info.plist" <<EOF
@@ -155,28 +301,45 @@ jobs:
           EOF
 
           # Fail loudly if codesigning fails instead of silently swallowing errors.
-          # Uses Developer ID signing when APPLE_SIGNING_IDENTITY is configured, else verified ad-hoc.
           if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
             codesign --force --deep --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${APP_DIR}"
           else
             codesign --force --deep --sign - "${APP_DIR}"
           fi
           codesign --verify --deep --strict "${APP_DIR}"
+
+          # 1) Native macOS ZIP (preserves code signatures and bundle metadata)
+          ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" \
+            "dist/Udeler-Reborn-macos-${ARCH_LABEL}.zip"
+
+          # 2) Gzipped .app tarball
+          tar -C dist/dmg_root -czf "dist/Udeler-Reborn-macos-${ARCH_LABEL}.tar.gz" "Udeler Reborn.app"
+
+          # 3) macOS Installer PKG
+          pkgbuild \
+            --component "${APP_DIR}" \
+            --install-location /Applications \
+            --identifier "net.ddns.udeler-reborn.app" \
+            --version "${VERSION}" \
+            "dist/Udeler-Reborn-macos-${ARCH_LABEL}.pkg"
+
+          # 4) Drag-to-Applications DMG
           ln -s /Applications dist/dmg_root/Applications
           hdiutil create -volname "Udeler Reborn" -srcfolder dist/dmg_root -ov -format UDZO \
-            "dist/Udeler-Reborn-macos-${{ matrix.arch }}.dmg"
-          tar -C dist/dmg_root -czf "dist/Udeler-Reborn-macos-${{ matrix.arch }}.tar.gz" "Udeler Reborn.app"
+            "dist/Udeler-Reborn-macos-${ARCH_LABEL}.dmg"
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: dist-macos-${{ matrix.arch }}
+          name: dist-macos-${{ matrix.label }}
           path: |
-            dist/Udeler-Reborn-macos-${{ matrix.arch }}.dmg
-            dist/Udeler-Reborn-macos-${{ matrix.arch }}.tar.gz
+            dist/Udeler-Reborn-macos-${{ matrix.label }}.dmg
+            dist/Udeler-Reborn-macos-${{ matrix.label }}.zip
+            dist/Udeler-Reborn-macos-${{ matrix.label }}.pkg
+            dist/Udeler-Reborn-macos-${{ matrix.label }}.tar.gz
 
   build-linux:
-    name: Build Linux (x86_64 — AppImage, DEB, RPM, Tarball)
+    name: Build Linux (x86_64 — AppImage, DEB, RPM, Snap, Tarball)
     needs: [prepare-signing]
     runs-on: ubuntu-latest
     permissions:
@@ -195,6 +358,7 @@ jobs:
             libxkbcommon-x11-dev \
             rpm \
             dpkg-dev \
+            squashfs-tools \
             file
 
       - name: Setup Rust Toolchain
@@ -208,7 +372,7 @@ jobs:
           UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
         run: cargo build --release --locked --package udeler-ui
 
-      - name: Package Portable Tarball, DEB, RPM, and AppImage
+      - name: Package Portable Tarball, DEB, RPM, Snap & AppImage
         shell: bash
         run: |
           set -euo pipefail
@@ -237,7 +401,7 @@ jobs:
           chmod +x dist/portable/udeler-reborn
           cp -R locales/* dist/portable/locales/
           cp dist/udeler-reborn.desktop dist/portable/
-          cp old/build/icon.png dist/portable/udeler-reborn.png
+          cp assets/icons/icon.png dist/portable/udeler-reborn.png
           tar -C dist/portable -czf dist/Udeler-Reborn-linux-x86_64.tar.gz .
 
           # 2) Debian / Ubuntu .deb package
@@ -250,7 +414,7 @@ jobs:
           cp target/release/udeler-ui "${DEB_ROOT}/usr/bin/udeler-reborn"
           chmod 755 "${DEB_ROOT}/usr/bin/udeler-reborn"
           cp dist/udeler-reborn.desktop "${DEB_ROOT}/usr/share/applications/udeler-reborn.desktop"
-          cp old/build/icon.png "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png"
+          cp assets/icons/icon.png "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png"
           cp -R locales/* "${DEB_ROOT}/usr/share/udeler-reborn/locales/"
           cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
           Package: udeler-reborn
@@ -285,7 +449,7 @@ jobs:
           mkdir -p %{buildroot}/usr/share/udeler-reborn/locales
           install -m 755 ${PWD}/target/release/udeler-ui %{buildroot}/usr/bin/udeler-reborn
           install -m 644 ${PWD}/dist/udeler-reborn.desktop %{buildroot}/usr/share/applications/udeler-reborn.desktop
-          install -m 644 ${PWD}/old/build/icon.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png
+          install -m 644 ${PWD}/assets/icons/icon.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png
           cp -R ${PWD}/locales/* %{buildroot}/usr/share/udeler-reborn/locales/
 
           %files
@@ -297,7 +461,49 @@ jobs:
           rpmbuild --define "_topdir ${RPM_TOP}" -bb "${RPM_TOP}/SPECS/udeler-reborn.spec"
           cp "${RPM_TOP}"/RPMS/x86_64/*.rpm dist/Udeler-Reborn-linux-x86_64.rpm
 
-          # 4) Universal Linux AppImage
+          # 4) Ubuntu Snap package (.snap)
+          SNAP_ROOT="dist/snap_pkg"
+          mkdir -p "${SNAP_ROOT}/meta/gui" \
+            "${SNAP_ROOT}/usr/bin" \
+            "${SNAP_ROOT}/usr/share/udeler-reborn/locales"
+          cp target/release/udeler-ui "${SNAP_ROOT}/usr/bin/udeler-reborn"
+          chmod 755 "${SNAP_ROOT}/usr/bin/udeler-reborn"
+          cp -R locales/* "${SNAP_ROOT}/usr/share/udeler-reborn/locales/"
+          cp assets/icons/icon.png "${SNAP_ROOT}/meta/gui/icon.png"
+          sed 's|^Icon=.*|Icon=${SNAP}/meta/gui/icon.png|' dist/udeler-reborn.desktop \
+            > "${SNAP_ROOT}/meta/gui/udeler-reborn.desktop"
+          cat > "${SNAP_ROOT}/meta/snap.yaml" <<EOF
+          name: udeler-reborn
+          version: '${PKG_VER}'
+          summary: Native cross-platform Udemy course downloader
+          description: |
+            Udeler Reborn v4 is a native Rust + Slint desktop application for downloading,
+            encrypting (AES-256-GCM Vault), and studying Udemy courses offline.
+          architectures:
+            - amd64
+          base: core24
+          grade: stable
+          confinement: strict
+          apps:
+            udeler-reborn:
+              command: usr/bin/udeler-reborn
+              desktop: meta/gui/udeler-reborn.desktop
+              plugs:
+                - desktop
+                - desktop-legacy
+                - wayland
+                - x11
+                - opengl
+                - network
+                - home
+                - removable-media
+                - password-manager-service
+                - audio-playback
+          EOF
+          mksquashfs "${SNAP_ROOT}" dist/Udeler-Reborn-linux-x86_64.snap \
+            -noappend -comp xz -no-fragments -no-progress
+
+          # 5) Universal Linux AppImage
           APPDIR="dist/Udeler-Reborn.AppDir"
           mkdir -p "${APPDIR}/usr/bin" \
             "${APPDIR}/usr/share/applications" \
@@ -308,8 +514,8 @@ jobs:
           cp -R locales/* "${APPDIR}/usr/share/udeler-reborn/locales/"
           cp dist/udeler-reborn.desktop "${APPDIR}/udeler-reborn.desktop"
           cp dist/udeler-reborn.desktop "${APPDIR}/usr/share/applications/udeler-reborn.desktop"
-          cp old/build/icon.png "${APPDIR}/udeler-reborn.png"
-          cp old/build/icon.png "${APPDIR}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png"
+          cp assets/icons/icon.png "${APPDIR}/udeler-reborn.png"
+          cp assets/icons/icon.png "${APPDIR}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png"
           cat > "${APPDIR}/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "${0}")")"
@@ -331,6 +537,7 @@ jobs:
             dist/Udeler-Reborn-linux-x86_64.AppImage
             dist/Udeler-Reborn-linux-x86_64.deb
             dist/Udeler-Reborn-linux-x86_64.rpm
+            dist/Udeler-Reborn-linux-x86_64.snap
             dist/Udeler-Reborn-linux-x86_64.tar.gz
 
   publish:
