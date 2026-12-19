@@ -1,15 +1,15 @@
 <div align="center">
   <br />
-  <img src="https://raw.githubusercontent.com/m3rcena/Udeler-Reborn/master/src/renderer/src/assets/brand.svg" alt="Udeler Reborn Logo" width="480" />
+  <img src="assets/brand-v4.svg" alt="Udeler Reborn v4 Logo" width="520" />
   <br />
-  <h3><b>Udeler Reborn v4 (Pure Rust + Slint)</b></h3>
-  <p>A blazing-fast, native Rust desktop platform for archiving, encrypting, and organizing your Udemy courses offline.</p>
+  <br />
+  <p>A blazing-fast, native Rust desktop platform for archiving, encrypting, and studying your Udemy courses offline.</p>
   <p>🌐 <a href="https://udeler-reborn.ddns.net/"><b>udeler-reborn.ddns.net</b></a></p>
 
   <p>
     <img src="https://img.shields.io/github/v/release/m3rcena/Udeler-Reborn?include_prereleases&style=for-the-badge&color=2563eb" alt="Release" />
-    <img src="https://img.shields.io/github/license/m3rcena/Udeler-Reborn?style=for-the-badge&color=7e22ce" alt="License" />
-    <img src="https://img.shields.io/github/stars/m3rcena/Udeler-Reborn?style=for-the-badge&color=00e5ff" alt="Stars" />
+    <img src="https://img.shields.io/github/license/m3rcena/Udeler-Reborn?style=for-the-badge&color=0891b2" alt="License" />
+    <img src="https://img.shields.io/github/stars/m3rcena/Udeler-Reborn?style=for-the-badge&color=f59e0b" alt="Stars" />
   </p>
 
   <br />
@@ -26,11 +26,15 @@
 - **🎥 High-Performance Downloader (Direct MP4 + Non-DRM HLS `.m3u8`)**
   - Concurrent Tokio workers with Range resume, auto-retry backoff, token-bucket bandwidth throttling, scheduled off-peak download windows, queue reordering/prioritization, and DRM stream detection (safely skips DRM/Widevine/FairPlay manifests instead of writing corrupt `.mp4` files).
   - Non-DRM HLS (`.m3u8`) streams are fetched segment-by-segment matching your quality preference and losslessly remuxed to `.mp4` when `ffmpeg` is available (or saved directly as `.ts`).
-- **🔐 Encrypted Vault Mode & Zero-Temp Streaming Player**
-  - Optional chunked **AES-256-GCM** encryption (`.udeler` containers) for videos, subtitles, attachments, and stored auth tokens.
-  - Built-in authenticated localhost media player streams plain and encrypted `.udeler` videos directly from RAM with HTTP `206` seeking, `.vtt` closed captions, playback speed controls, and automatic **second-by-second cross-session timestamp resume** — plus one-click **Open in External Player**.
-- **💾 Multi-Drive Storage & SHA-256 Library Health**
+- **🔐 Hardware-Accelerated Vault V2 & Cinema Streaming Player**
+  - Optional multi-core **AES-256-GCM** encryption (`ring` AES-NI / ARMv8 Crypto, `~800 MB/s`) with `O(1)` instant byte-range seeking for `.udeler` videos, subtitles, articles, quizzes, attachments, and stored auth tokens.
+  - Built-in authenticated localhost cinema player streams plain and encrypted `.udeler` videos directly from RAM with custom theme-matched floating glassmorphic controls, HTTP `206` seeking, `.vtt` closed captions, speed controls (`0.5×`–`2.5×`), PiP, keyboard shortcuts, and automatic **second-by-second cross-session timestamp resume** — plus one-click **Open in External Player**.
+- **📝 Native In-App Article Reader & Interactive Quiz / Coding Exercise Runner**
+  - Read downloaded `.html`, `.md`, and `.txt` articles directly inside Udeler (decrypting Vault files in memory with zero temp files) with adjustable `A-`/`A+` typography.
+  - Take downloaded Udemy multiple-choice quizzes and **Coding Exercises** natively offline with interactive option selection, score tracking, monospace starter & evaluation test cards, revealable reference solutions, and one-click Copy buttons.
+- **💾 Multi-Drive Storage, Real-Time Library Sync & SHA-256 Library Health**
   - Register external SSDs, HDDs, or NAS folders, pick where each course installs, and migrate existing courses between drives safely with SHA-256 verification.
+  - Offline Library counts, file totals, disk usage, and course badges update live in real time as downloads finish or files change on disk (in-app or externally).
   - Per-drive `.udeler-manifest.json` integrity scanner verifies SHA-256 checksums, Vault headers, and partial files across all online drives — with one-click **Auto-Repair** to re-fetch only broken lectures.
 - **📚 Intelligent Course Updates & Archive Preservation**
   - Detects newly uploaded instructor lectures (`+N NEW` badge on course cards & `NEW` badge inside curriculum) and preserves downloaded lectures that the instructor later deleted from Udemy under an **Archived (Removed by Instructor)** section.
