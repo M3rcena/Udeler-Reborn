@@ -31,6 +31,13 @@
       "support": "Support me",
       "supportSub": "Keep Udeler Reborn free, fast & open-source."
     },
+    "tray": {
+      "show": "Show Udeler Reborn",
+      "pause": "Pause Downloads",
+      "resume": "Resume Downloads",
+      "quit": "Quit Udeler Reborn",
+      "paused": "Paused"
+    },
     "helpModal": {
       "locateToken": "Locate Your Token",
       "followSteps": "Follow these 4 steps in your browser to link your account.",
@@ -61,7 +68,9 @@
       "allSaved": "All Saved",
       "downloadMissing": "Download Missing",
       "downloadAll": "Download All",
-      "loading": "Loading Course Curriculum..."
+      "loading": "Loading Course Curriculum...",
+      "archivedSection": "Archived (Removed by Instructor)",
+      "archivedBadge": "Archived"
     },
     "drivePicker": {
       "defaultStorage": "Default Storage",
@@ -102,6 +111,37 @@
       "autoRepair": "Auto-Repair",
       "manifestNote": "Per-drive SHA-256 manifest (.udeler-manifest.json) — no duplicate blobs needed",
       "rescan": "Re-Scan Library"
+    },
+    "reader": {
+      "openOnUdemy": "Open on Udemy",
+      "openHtml": "Open HTML"
+    },
+    "quiz": {
+      "openOnUdemy": "Open on Udemy",
+      "exerciseCounter": "Exercise",
+      "questionCounter": "Question",
+      "unavailableTitle": "Offline Questions Unavailable",
+      "unavailableDesc": "This quiz was either downloaded with an older version (re-download it to fetch offline questions) or is an interactive coding exercise hosted on Udemy.",
+      "openQuizOnUdemy": "Open Quiz on Udemy",
+      "selectAll": "Select all that apply",
+      "starterCodeHeader": "Starter & Evaluation Code",
+      "copy": "Copy",
+      "copied": "Copied ✓",
+      "copySolution": "Copy Solution",
+      "solutionTitle": "Reference Solution & Explanation",
+      "noSolution": "No offline reference solution was provided by the instructor.",
+      "correct": "Correct!",
+      "incorrect": "Not quite — review the highlighted correct answer above.",
+      "completeTitle": "Quiz Complete!",
+      "scoreLabel": "Correct answers:",
+      "reviewAnswers": "Review Answers",
+      "retryQuiz": "Retry Quiz",
+      "previous": "Previous",
+      "revealSolution": "Reveal Solution",
+      "checkAnswer": "Check Answer",
+      "done": "Done",
+      "finishQuiz": "Finish Quiz",
+      "nextQuestion": "Next Question"
     }
   },
   "views": {
@@ -141,6 +181,7 @@
       "downloadSelected": "Download Selected",
       "contents": "Contents",
       "download": "Download",
+      "newBadge": "NEW",
       "loadingTitle": "Loading your Udemy library...",
       "loadingSub": "Fetching enrolled, subscribed, and archived courses.",
       "noSearchMatches": "No courses match your search",
@@ -168,7 +209,9 @@
       "libraryCrumb": "Library",
       "goBack": "Go Back",
       "playVideo": "Play Video",
+      "takeQuiz": "Take Quiz",
       "readContent": "Read Content",
+      "filesUnit": "files",
       "deleteAllTitle": "Delete All Downloaded Files?",
       "deleteAllDesc": "This will permanently delete all",
       "filesFromDisk": "downloaded files from your disk.",
