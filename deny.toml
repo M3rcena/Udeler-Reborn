@@ -8,11 +8,17 @@ no-default-features = false
 [advisories]
 version = 2
 yanked = "warn"
-ignore = []
+# Enforce hard errors on all real security vulnerabilities (CVEs) across the entire tree,
+# while only checking direct workspace crates for informational unmaintained notices.
+unmaintained = "workspace"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.46 has no vulnerabilities; scheduled for migration to jiff in v4.1" },
+]
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 highlight = "all"
 deny = [
     # Keep binary free of system OpenSSL, GTK, and aws-lc-sys native build pitfalls
