@@ -21,6 +21,7 @@ export struct CourseItem {
     selected: bool,
     is_downloaded: bool,
     is_pinned: bool,
+    new_lectures_count: int,
 }
 
 export struct DownloadRow {
@@ -41,6 +42,7 @@ export struct OfflineCourseItem {
     file_count: int,
     size_text: string,
     volume_name: string,
+    watch_progress: float,
 }
 
 export struct OfflineChapterItem {
@@ -53,11 +55,22 @@ export struct OfflineChapterItem {
 export struct OfflineLessonItem {
     title: string,
     path: string,
-    file_type: string, // "Video", "Article", "Subtitle", "Attachment"
+    file_type: string, // "Video", "Article", "Quiz", "Subtitle", "Attachment"
     size_text: string,
     is_encrypted: bool,
     lecture_id: int,
     is_watched: bool,
+    progress: float,
+    progress_text: string,
+}
+
+export struct QuizOptionItem {
+    index: int,
+    label: string,
+    text: string,
+    selected: bool,
+    is_correct: bool,
+    feedback: string,
 }
 
 export struct CurriculumLecture {
@@ -67,8 +80,11 @@ export struct CurriculumLecture {
     item_type: string, // "chapter", "lecture", "quiz", "practice"
     asset_type: string, // "Video", "Article", "Quiz"
     duration_text: string,
-    status: string, // "", "saved", "downloading", "drm", "error"
+    status: string, // "", "saved", "downloading", "drm", "error", "archived"
     is_watched: bool,
+    is_new: bool,
+    is_archived: bool,
+    local_path: string,
 }
 
 export struct IntegrityIssueItem {
@@ -113,6 +129,7 @@ export global I18n {
     in-out property <[LocaleOption]> locales: [{ code: "EnglishUS", name: "English (US)", country_code: "US" }];
     in-out property <string> current_code: "EnglishUS";
     in-out property <string> current_name: "English (US)";
+    in-out property <bool> is_rtl: false;
     in-out property <int> revision: 0;
 
     pure callback translate(string, string, int) -> string;

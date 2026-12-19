@@ -22,6 +22,7 @@ export component CurriculumModal {
     callback download_entire_course(int);
     callback download_lecture_item(int, int);
     callback open_course_drive_picker(int);
+    callback open_archived_file(string, bool);
 
     Rectangle {
         background: #000000b3;
@@ -429,6 +430,58 @@ export component CurriculumModal {
                                                         overflow: elide;
                                                         vertical-alignment: center;
                                                     }
+
+                                                    if item.is_new: VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            height: 20px;
+                                                            border-radius: 6px;
+                                                            background: #10b98126;
+                                                            border-width: 1px;
+                                                            border-color: #10b98166;
+
+                                                            HorizontalLayout {
+                                                                padding-left: 7px;
+                                                                padding-right: 7px;
+                                                                alignment: center;
+
+                                                                Text {
+                                                                    text: I18n.t("views.courses.newBadge", "NEW");
+                                                                    color: #10b981;
+                                                                    font-size: 9.5px;
+                                                                    font-weight: 800;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if item.is_archived: VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            height: 20px;
+                                                            border-radius: 6px;
+                                                            background: #f59e0b22;
+                                                            border-width: 1px;
+                                                            border-color: #f59e0b55;
+
+                                                            HorizontalLayout {
+                                                                padding-left: 7px;
+                                                                padding-right: 7px;
+                                                                alignment: center;
+
+                                                                Text {
+                                                                    text: I18n.t("modals.curriculum.archivedBadge", "Archived");
+                                                                    color: #f59e0b;
+                                                                    font-size: 9.5px;
+                                                                    font-weight: 800;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
 
                                                 HorizontalLayout {
@@ -464,7 +517,9 @@ export component CurriculumModal {
                                                         Rectangle {
                                                             height: 32px;
                                                             border-radius: 10px;
-                                                            background: item.status == "saved"
+                                                            background: item.is_archived
+                                                                ? (touch_dl_item.has-hover ? Theme.btn_bg_hover : Theme.btn_bg)
+                                                                : (item.status == "saved"
                                                                 ? #10b98122
                                                                 : (item.status == "drm"
                                                                 ? (Theme.is_dark ? #ffffff0c : #e2e8f0)
@@ -472,19 +527,25 @@ export component CurriculumModal {
                                                                 ? Theme.accent_glow
                                                                 : (item.status == "error"
                                                                 ? (touch_dl_item.has-hover ? #ef4444 : #ef444422)
-                                                                : (touch_dl_item.has-hover ? Theme.accent : (Theme.is_dark ? #ffffff12 : #e2e8f0)))));
+                                                                : (touch_dl_item.has-hover ? Theme.accent : (Theme.is_dark ? #ffffff12 : #e2e8f0))))));
                                                             border-width: 1px;
-                                                            border-color: item.status == "saved"
+                                                            border-color: item.is_archived
+                                                                ? Theme.btn_top_light_border
+                                                                : (item.status == "saved"
                                                                 ? #10b98144
                                                                 : (item.status == "" && touch_dl_item.has-hover
                                                                 ? Theme.btn_top_light_border
-                                                                : Theme.border_subtle);
+                                                                : Theme.border_subtle));
 
                                                             touch_dl_item := TouchArea {
-                                                                enabled: item.status == "" || item.status == "error";
-                                                                mouse-cursor: (item.status == "" || item.status == "error") ? pointer : default;
+                                                                enabled: item.is_archived || item.status == "" || item.status == "error";
+                                                                mouse-cursor: (item.is_archived || item.status == "" || item.status == "error") ? pointer : default;
                                                                 clicked => {
-                                                                    root.download_lecture_item(root.curriculum_course_id, item.id);
+                                                                    if (item.is_archived) {
+                                                                        root.open_archived_file(item.local_path, item.asset_type == "Vault");
+                                                                    } else {
+                                                                        root.download_lecture_item(root.curriculum_course_id, item.id);
+                                                                    }
                                                                 }
                                                             }
 
@@ -497,12 +558,16 @@ export component CurriculumModal {
                                                                     alignment: center;
 
                                                                     SvgIcon {
-                                                                        commands: item.status == "saved"
+                                                                        commands: item.is_archived
+                                                                            ? "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
+                                                                            : (item.status == "saved"
                                                                             ? "M5 13l4 4L19 7"
                                                                             : (item.status == "drm"
                                                                             ? "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                                                                            : "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4");
-                                                                        stroke_color: item.status == "saved"
+                                                                            : "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"));
+                                                                        stroke_color: item.is_archived
+                                                                            ? #ffffff
+                                                                            : (item.status == "saved"
                                                                             ? #10b981
                                                                             : (item.status == "drm"
                                                                             ? Theme.text_muted
@@ -510,13 +575,15 @@ export component CurriculumModal {
                                                                             ? Theme.accent
                                                                             : (item.status == "error"
                                                                             ? (touch_dl_item.has-hover ? #ffffff : #ef4444)
-                                                                            : (touch_dl_item.has-hover ? #ffffff : Theme.text_secondary))));
+                                                                            : (touch_dl_item.has-hover ? #ffffff : Theme.text_secondary)))));
                                                                         size: 14px;
                                                                     }
                                                                 }
 
                                                                 Text {
-                                                                    text: item.status == "saved"
+                                                                    text: item.is_archived
+                                                                        ? I18n.t("views.downloads.playVideo", "Play Video")
+                                                                        : (item.status == "saved"
                                                                         ? I18n.t("words.saved", "Saved")
                                                                         : (item.status == "drm"
                                                                         ? I18n.t("words.drmProtected", "DRM Protected")
@@ -524,8 +591,10 @@ export component CurriculumModal {
                                                                         ? I18n.t("words.downloading", "Downloading...")
                                                                         : (item.status == "error"
                                                                         ? I18n.t("words.retry", "Retry")
-                                                                        : I18n.t("views.courses.download", "Download"))));
-                                                                    color: item.status == "saved"
+                                                                        : I18n.t("views.courses.download", "Download")))));
+                                                                    color: item.is_archived
+                                                                        ? #ffffff
+                                                                        : (item.status == "saved"
                                                                         ? #10b981
                                                                         : (item.status == "drm"
                                                                         ? Theme.text_muted
@@ -533,7 +602,7 @@ export component CurriculumModal {
                                                                         ? Theme.accent
                                                                         : (item.status == "error"
                                                                         ? (touch_dl_item.has-hover ? #ffffff : #ef4444)
-                                                                        : (touch_dl_item.has-hover ? #ffffff : Theme.text_secondary))));
+                                                                        : (touch_dl_item.has-hover ? #ffffff : Theme.text_secondary)))));
                                                                     font-size: 12px;
                                                                     font-weight: 600;
                                                                     vertical-alignment: center;

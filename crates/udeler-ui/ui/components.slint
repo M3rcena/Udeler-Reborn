@@ -816,6 +816,31 @@ export component CourseCard {
                     background: @linear-gradient(180deg, transparent 0%, #00000088 100%);
                 }
 
+                // Bottom-Left Floating "+N New" Course Update Badge
+                if root.course.new_lectures_count > 0: Rectangle {
+                    x: 12px;
+                    y: parent.height - self.height - 10px;
+                    height: 22px;
+                    border-radius: 7px;
+                    background: #10b981e6;
+                    border-width: 1px;
+                    border-color: #ffffff44;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        alignment: center;
+
+                        Text {
+                            text: "+\{root.course.new_lectures_count} \{I18n.t("views.courses.newBadge", "NEW")}";
+                            color: #ffffff;
+                            font-size: 10px;
+                            font-weight: 800;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
                 // Top-Left Floating Selection Checkbox
                 Rectangle {
                     x: 12px;

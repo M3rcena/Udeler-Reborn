@@ -5,6 +5,7 @@ import {
     OfflineCourseItem,
     OfflineChapterItem,
     OfflineLessonItem,
+    QuizOptionItem,
     CurriculumLecture,
     IntegrityIssueItem,
     VolumeItem,
@@ -30,6 +31,8 @@ import {
     WhatsNewModal,
     LocalSearchModal,
     LibraryHealthModal,
+    ArticleReaderModal,
+    QuizModal,
     SplashWindow,
 } from "./modals_system.slint";
 
@@ -40,6 +43,7 @@ export {
     OfflineCourseItem,
     OfflineChapterItem,
     OfflineLessonItem,
+    QuizOptionItem,
     CurriculumLecture,
     IntegrityIssueItem,
     VolumeItem,
@@ -52,7 +56,8 @@ export {
 
 // Main Application Window Shell
 export component MainWindow inherits Window {
-    title: "Udeler Reborn v4";
+    in-out property <string> window_title: "Udeler Reborn v4";
+    title: root.window_title;
     preferred-width: 1180px;
     preferred-height: 780px;
     min-width: 960px;
@@ -106,6 +111,30 @@ export component MainWindow inherits Window {
     in-out property <string> active_offline_chapter_path: "";
     in-out property <[OfflineLessonItem]> active_offline_lessons: [];
     in-out property <string> offline_player_status: "";
+    in-out property <bool> show_article_reader: false;
+    in-out property <string> article_reader_title: "";
+    in-out property <string> article_reader_subtitle: "";
+    in-out property <string> article_reader_body: "";
+    in-out property <string> article_reader_url: "";
+    in-out property <string> article_reader_path: "";
+    in-out property <bool> article_reader_encrypted: false;
+    in-out property <bool> show_quiz_modal: false;
+    in-out property <string> quiz_title: "";
+    in-out property <string> quiz_subtitle: "";
+    in-out property <string> quiz_udemy_url: "";
+    in-out property <int> quiz_current_index: 0;
+    in-out property <int> quiz_total_questions: 0;
+    in-out property <string> quiz_question_prompt: "";
+    in-out property <string> quiz_code_block: "";
+    in-out property <string> quiz_copied_target: "";
+    in-out property <bool> quiz_multi_select: false;
+    in-out property <[QuizOptionItem]> quiz_options: [];
+    in-out property <bool> quiz_answered: false;
+    in-out property <bool> quiz_current_correct: false;
+    in-out property <string> quiz_explanation: "";
+    in-out property <bool> quiz_finished: false;
+    in-out property <int> quiz_score_correct: 0;
+    in-out property <int> quiz_score_total: 0;
     in-out property <bool> show_delete_all_modal: false;
     in-out property <bool> is_deleting_all_downloads: false;
 
@@ -234,6 +263,14 @@ export component MainWindow inherits Window {
     callback navigate_offline_back();
     callback reset_offline_navigation();
     callback open_offline_lesson(string, bool);
+    callback open_offline_lesson_external(string, bool);
+    callback quiz_toggle_option(int);
+    callback quiz_check_answer();
+    callback quiz_prev_question();
+    callback quiz_next_question();
+    callback quiz_retry();
+    callback quiz_review();
+    callback quiz_copy_text(string, string);
     callback delete_offline_file(string);
     callback delete_all_offline_files();
     callback open_local_search();
@@ -264,6 +301,14 @@ export component MainWindow inherits Window {
         key-pressed(event) => {
             if (event.modifiers.control && (event.text == "k" || event.text == "K") && root.is_logged_in) {
                 root.open_local_search();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_quiz_modal) {
+                root.show_quiz_modal = false;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_article_reader) {
+                root.show_article_reader = false;
                 return accept;
             }
             if (event.text == Key.Escape && root.show_drive_picker_modal) {
@@ -1146,6 +1191,7 @@ export component MainWindow inherits Window {
                 navigate_offline_back => { root.navigate_offline_back(); }
                 reset_offline_navigation => { root.reset_offline_navigation(); }
                 open_offline_lesson(p, enc) => { root.open_offline_lesson(p, enc); }
+                open_offline_lesson_external(p, enc) => { root.open_offline_lesson_external(p, enc); }
                 delete_offline_file(p) => { root.delete_offline_file(p); }
                 show_in_folder(p) => { root.show_in_folder(p); }
                 toggle_lesson_watched(id) => { root.toggle_lesson_watched(id); }
@@ -1244,6 +1290,7 @@ export component MainWindow inherits Window {
         download_entire_course(id) => { root.download_entire_course(id); }
         download_lecture_item(cid, lid) => { root.download_lecture_item(cid, lid); }
         open_course_drive_picker(cid) => { root.open_course_drive_picker(cid); }
+        open_archived_file(p, enc) => { root.open_offline_lesson(p, enc); }
     }
 
     if root.show_unsaved_dialog: UnsavedSettingsModal {
@@ -1312,5 +1359,47 @@ export component MainWindow inherits Window {
 
         confirm_drive_picker(vid) => { root.confirm_drive_picker(vid); }
         cancel_drive_picker => { root.cancel_drive_picker(); }
+    }
+
+    if root.show_article_reader: ArticleReaderModal {
+        show_article_reader <=> root.show_article_reader;
+        article_reader_title <=> root.article_reader_title;
+        article_reader_subtitle <=> root.article_reader_subtitle;
+        article_reader_body <=> root.article_reader_body;
+        article_reader_url <=> root.article_reader_url;
+        article_reader_path <=> root.article_reader_path;
+        article_reader_encrypted <=> root.article_reader_encrypted;
+
+        open_external_url(url) => { root.open_external_url(url); }
+        open_offline_lesson_external(p, enc) => { root.open_offline_lesson_external(p, enc); }
+    }
+
+    if root.show_quiz_modal: QuizModal {
+        show_quiz_modal <=> root.show_quiz_modal;
+        quiz_title <=> root.quiz_title;
+        quiz_subtitle <=> root.quiz_subtitle;
+        quiz_udemy_url <=> root.quiz_udemy_url;
+        quiz_current_index <=> root.quiz_current_index;
+        quiz_total_questions <=> root.quiz_total_questions;
+        quiz_question_prompt <=> root.quiz_question_prompt;
+        quiz_code_block <=> root.quiz_code_block;
+        quiz_copied_target <=> root.quiz_copied_target;
+        quiz_multi_select <=> root.quiz_multi_select;
+        quiz_options <=> root.quiz_options;
+        quiz_answered <=> root.quiz_answered;
+        quiz_current_correct <=> root.quiz_current_correct;
+        quiz_explanation <=> root.quiz_explanation;
+        quiz_finished <=> root.quiz_finished;
+        quiz_score_correct <=> root.quiz_score_correct;
+        quiz_score_total <=> root.quiz_score_total;
+
+        quiz_toggle_option(idx) => { root.quiz_toggle_option(idx); }
+        quiz_check_answer => { root.quiz_check_answer(); }
+        quiz_prev_question => { root.quiz_prev_question(); }
+        quiz_next_question => { root.quiz_next_question(); }
+        quiz_retry => { root.quiz_retry(); }
+        quiz_review => { root.quiz_review(); }
+        quiz_copy_text(target, txt) => { root.quiz_copy_text(target, txt); }
+        open_external_url(url) => { root.open_external_url(url); }
     }
 }

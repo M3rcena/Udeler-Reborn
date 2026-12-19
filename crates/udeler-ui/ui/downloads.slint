@@ -50,6 +50,7 @@ export component DownloadsTab {
     callback navigate_offline_back();
     callback reset_offline_navigation();
     callback open_offline_lesson(string, bool);
+    callback open_offline_lesson_external(string, bool);
     callback delete_offline_file(string);
     callback show_in_folder(string);
     callback toggle_lesson_watched(int);
@@ -1434,6 +1435,22 @@ export component DownloadsTab {
                                                 font-size: 11px;
                                                 font-weight: 500;
                                             }
+
+                                            if folder.watch_progress > 0.0: Rectangle {
+                                                height: 4px;
+                                                border-radius: 2px;
+                                                background: Theme.is_dark ? #ffffff18 : #cbd5e1;
+                                                clip: true;
+
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: parent.width * Math.max(0.0, Math.min(1.0, folder.watch_progress));
+                                                    height: 100%;
+                                                    border-radius: 2px;
+                                                    background: folder.watch_progress >= 0.99 ? #10b981 : Theme.accent;
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1528,7 +1545,7 @@ export component DownloadsTab {
                                             }
 
                                             Text {
-                                                text: "\{chapter.file_count} files  •  \{chapter.size_text}";
+                                                text: "\{chapter.file_count} \{I18n.t("views.downloads.filesUnit", "files")}  •  \{chapter.size_text}";
                                                 color: Theme.text_muted;
                                                 font-size: 11px;
                                                 font-weight: 500;
@@ -1597,7 +1614,9 @@ export component DownloadsTab {
                                                 border-radius: 10px;
                                                 background: lesson.file_type == "Video"
                                                     ? Theme.accent_glow
-                                                    : (lesson.file_type == "Article" ? #10b98122 : Theme.bg_card);
+                                                    : (lesson.file_type == "Quiz"
+                                                    ? #a855f722
+                                                    : (lesson.file_type == "Article" ? #10b98122 : Theme.bg_card));
 
                                                 HorizontalLayout {
                                                     alignment: center;
@@ -1608,10 +1627,14 @@ export component DownloadsTab {
                                                         SvgIcon {
                                                             commands: lesson.file_type == "Video"
                                                                 ? "M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
-                                                                : "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z";
+                                                                : (lesson.file_type == "Quiz"
+                                                                ? "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
+                                                                : "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z");
                                                             stroke_color: lesson.file_type == "Video"
                                                                 ? Theme.accent
-                                                                : (lesson.file_type == "Article" ? #10b981 : Theme.text_secondary);
+                                                                : (lesson.file_type == "Quiz"
+                                                                ? #a855f7
+                                                                : (lesson.file_type == "Article" ? #10b981 : Theme.text_secondary));
                                                             size: 18px;
                                                         }
                                                     }
@@ -1633,10 +1656,28 @@ export component DownloadsTab {
                                             }
 
                                             Text {
-                                                text: "\{lesson.file_type}  •  \{lesson.size_text}";
+                                                text: lesson.progress_text != ""
+                                                    ? "\{lesson.file_type}  •  \{lesson.size_text}  •  \{lesson.progress_text}"
+                                                    : "\{lesson.file_type}  •  \{lesson.size_text}";
                                                 color: Theme.text_muted;
                                                 font-size: 11px;
                                                 font-weight: 500;
+                                            }
+
+                                            if lesson.progress > 0.0: Rectangle {
+                                                height: 3.5px;
+                                                border-radius: 2px;
+                                                background: Theme.is_dark ? #ffffff18 : #cbd5e1;
+                                                clip: true;
+
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: parent.width * Math.max(0.0, Math.min(1.0, lesson.progress));
+                                                    height: 100%;
+                                                    border-radius: 2px;
+                                                    background: lesson.is_watched ? #10b981 : Theme.accent;
+                                                }
                                             }
                                         }
                                     }
@@ -1703,11 +1744,46 @@ export component DownloadsTab {
                                                     Text {
                                                         text: lesson.file_type == "Video"
                                                             ? I18n.t("views.downloads.playVideo", "Play Video")
-                                                            : I18n.t("views.downloads.readContent", "Read Content");
+                                                            : (lesson.file_type == "Quiz"
+                                                            ? I18n.t("views.downloads.takeQuiz", "Take Quiz")
+                                                            : I18n.t("views.downloads.readContent", "Read Content"));
                                                         color: #ffffff;
                                                         font-size: 12px;
                                                         font-weight: 700;
                                                         vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Open in OS External Media Player Button (for Videos)
+                                        if lesson.file_type == "Video": VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                width: 34px;
+                                                height: 34px;
+                                                border-radius: 10px;
+                                                background: touch_ext_les.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+                                                border-width: 1px;
+                                                border-color: touch_ext_les.has-hover ? Theme.accent : Theme.border_subtle;
+
+                                                touch_ext_les := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.open_offline_lesson_external(lesson.path, lesson.is_encrypted); }
+                                                }
+
+                                                HorizontalLayout {
+                                                    alignment: center;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        SvgIcon {
+                                                            commands: "M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14";
+                                                            stroke_color: touch_ext_les.has-hover ? Theme.accent : Theme.text_secondary;
+                                                            size: 15px;
+                                                        }
                                                     }
                                                 }
                                             }

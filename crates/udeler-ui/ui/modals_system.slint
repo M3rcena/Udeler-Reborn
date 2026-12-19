@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import {
     IntegrityIssueItem,
+    QuizOptionItem,
     SearchResultItem,
     I18n,
     Theme,
@@ -1638,6 +1639,1109 @@ export component LibraryHealthModal {
                                             color: root.is_scanning_health ? Theme.text_muted : #ffffff;
                                             font-size: 12px;
                                             font-weight: 800;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ArticleReaderModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> show_article_reader: false;
+    in-out property <string> article_reader_title: "";
+    in-out property <string> article_reader_subtitle: "";
+    in-out property <string> article_reader_body: "";
+    in-out property <string> article_reader_url: "";
+    in-out property <string> article_reader_path: "";
+    in-out property <bool> article_reader_encrypted: false;
+    private property <length> font_size: 14px;
+
+    callback open_external_url(string);
+    callback open_offline_lesson_external(string, bool);
+
+    Rectangle {
+        background: #000000b8;
+
+        TouchArea {
+            clicked => { root.show_article_reader = false; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Math.min(860px, root.width - 64px);
+                    height: Math.min(680px, root.height - 64px);
+                    background: Theme.bg_card;
+                    border-radius: 24px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 32px;
+                    drop-shadow-color: Theme.card_shadow_color;
+                    drop-shadow-offset-y: 12px;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: #10b9811f;
+                                        border-width: 1px;
+                                        border-color: #10b98144;
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z";
+                                                    stroke_color: #10b981;
+                                                    size: 19px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: root.article_reader_title;
+                                        color: Theme.text_primary;
+                                        font-size: 17px;
+                                        font-weight: 800;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: root.article_reader_subtitle;
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 9px;
+                                        background: touch_fs_dec.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        touch_fs_dec := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.font_size = Math.max(11px, root.font_size - 1px); }
+                                        }
+
+                                        Text {
+                                            text: "A-";
+                                            color: Theme.text_primary;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 9px;
+                                        background: touch_fs_inc.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        touch_fs_inc := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.font_size = Math.min(22px, root.font_size + 1px); }
+                                        }
+
+                                        Text {
+                                            text: "A+";
+                                            color: Theme.text_primary;
+                                            font-size: 11px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                if root.article_reader_url != "": VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        height: 32px;
+                                        border-radius: 9px;
+                                        background: touch_open_lnk.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+
+                                        touch_open_lnk := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open_external_url(root.article_reader_url); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 11px;
+                                            padding-right: 11px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: I18n.t("modals.reader.openOnUdemy", "Open on Udemy");
+                                                color: #ffffff;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.article_reader_url == "" && root.article_reader_path != "": VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        height: 32px;
+                                        border-radius: 9px;
+                                        background: touch_open_brw.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        touch_open_brw := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open_offline_lesson_external(root.article_reader_path, root.article_reader_encrypted); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: I18n.t("modals.reader.openHtml", "Open HTML");
+                                                color: Theme.text_secondary;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 17px;
+                                        background: touch_art_close.has-hover
+                                            ? (Theme.is_dark ? #ffffff20 : #e2e8f0)
+                                            : Theme.bg_card_secondary;
+
+                                        touch_art_close := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.show_article_reader = false; }
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M6 18L18 6M6 6l12 12";
+                                                    stroke_color: Theme.text_secondary;
+                                                    size: 16px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border_subtle;
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.bg_card_secondary;
+                            border-radius: 16px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            clip: true;
+
+                            scroll_art := ScrollView {
+                                width: 100%;
+                                height: 100%;
+
+                                VerticalLayout {
+                                    width: scroll_art.visible-width;
+                                    padding: 22px;
+
+                                    Text {
+                                        text: root.article_reader_body;
+                                        color: Theme.text_primary;
+                                        font-size: root.font_size;
+                                        font-weight: 500;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component QuizModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> show_quiz_modal: false;
+    in-out property <string> quiz_title: "";
+    in-out property <string> quiz_subtitle: "";
+    in-out property <string> quiz_udemy_url: "";
+    in-out property <int> quiz_current_index: 0;
+    in-out property <int> quiz_total_questions: 0;
+    in-out property <string> quiz_question_prompt: "";
+    in-out property <string> quiz_code_block: "";
+    in-out property <string> quiz_copied_target: "";
+    in-out property <bool> quiz_multi_select: false;
+    in-out property <[QuizOptionItem]> quiz_options: [];
+    in-out property <bool> quiz_answered: false;
+    in-out property <bool> quiz_current_correct: false;
+    in-out property <string> quiz_explanation: "";
+    in-out property <bool> quiz_finished: false;
+    in-out property <int> quiz_score_correct: 0;
+    in-out property <int> quiz_score_total: 0;
+
+    callback quiz_toggle_option(int);
+    callback quiz_check_answer();
+    callback quiz_prev_question();
+    callback quiz_next_question();
+    callback quiz_retry();
+    callback quiz_review();
+    callback quiz_copy_text(string, string);
+    callback open_external_url(string);
+
+    Rectangle {
+        background: #000000b8;
+
+        TouchArea {
+            clicked => { root.show_quiz_modal = false; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Math.min(820px, root.width - 64px);
+                    height: Math.min(680px, root.height - 64px);
+                    background: Theme.bg_card;
+                    border-radius: 24px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 32px;
+                    drop-shadow-color: Theme.card_shadow_color;
+                    drop-shadow-offset-y: 12px;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+
+                        // Header
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 42px;
+                                        height: 42px;
+                                        border-radius: 13px;
+                                        background: #a855f722;
+                                        border-width: 1px;
+                                        border-color: #a855f744;
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4";
+                                                    stroke_color: #a855f7;
+                                                    size: 20px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: root.quiz_title;
+                                        color: Theme.text_primary;
+                                        font-size: 17px;
+                                        font-weight: 800;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: root.quiz_subtitle;
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                if root.quiz_total_questions > 0 && !root.quiz_finished && root.quiz_udemy_url != "" && root.quiz_options.length == 0: VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: 9px;
+                                        background: touch_q_hdr_ext.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        touch_q_hdr_ext := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open_external_url(root.quiz_udemy_url); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: I18n.t("modals.quiz.openOnUdemy", "Open on Udemy");
+                                                color: Theme.text_secondary;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.quiz_total_questions > 0 && !root.quiz_finished: VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: 9px;
+                                        background: #a855f71c;
+                                        border-width: 1px;
+                                        border-color: #a855f744;
+
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: root.quiz_options.length == 0
+                                                    ? "\{I18n.t("modals.quiz.exerciseCounter", "Exercise")} \{root.quiz_current_index + 1} / \{root.quiz_total_questions}"
+                                                    : "\{I18n.t("modals.quiz.questionCounter", "Question")} \{root.quiz_current_index + 1} / \{root.quiz_total_questions}";
+                                                color: #c084fc;
+                                                font-size: 11px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 17px;
+                                        background: touch_quiz_close.has-hover
+                                            ? (Theme.is_dark ? #ffffff20 : #e2e8f0)
+                                            : Theme.bg_card_secondary;
+
+                                        touch_quiz_close := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.show_quiz_modal = false; }
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M6 18L18 6M6 6l12 12";
+                                                    stroke_color: Theme.text_secondary;
+                                                    size: 16px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Progress Bar
+                        if root.quiz_total_questions > 0: Rectangle {
+                            height: 5px;
+                            border-radius: 3px;
+                            background: Theme.bg_card_secondary;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width * (root.quiz_finished ? 1.0 : ((root.quiz_current_index + 1) / Math.max(1, root.quiz_total_questions)));
+                                height: 100%;
+                                border-radius: 3px;
+                                background: #a855f7;
+                                animate width { duration: 220ms; }
+                            }
+                        }
+
+                        // Case 1: No offline questions available (coding exercise or legacy redirect stub)
+                        if root.quiz_total_questions == 0: Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.bg_card_secondary;
+                            border-radius: 16px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+
+                            VerticalLayout {
+                                alignment: center;
+                                padding: 36px;
+                                spacing: 14px;
+
+                                Text {
+                                    text: I18n.t("modals.quiz.unavailableTitle", "Offline Questions Unavailable");
+                                    color: Theme.text_primary;
+                                    font-size: 17px;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                }
+
+                                Text {
+                                    text: I18n.t("modals.quiz.unavailableDesc", "This quiz was either downloaded with an older version (re-download it to fetch offline questions) or is an interactive coding exercise hosted on Udemy.");
+                                    color: Theme.text_secondary;
+                                    font-size: 13px;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+
+                                if root.quiz_udemy_url != "": HorizontalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        height: 38px;
+                                        border-radius: 11px;
+                                        background: touch_q_ext.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+
+                                        touch_q_ext := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open_external_url(root.quiz_udemy_url); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 18px;
+                                            padding-right: 18px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: I18n.t("modals.quiz.openQuizOnUdemy", "Open Quiz on Udemy");
+                                                color: #ffffff;
+                                                font-size: 13px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Case 2: Interactive Question View
+                        if root.quiz_total_questions > 0 && !root.quiz_finished: Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.bg_card_secondary;
+                            border-radius: 16px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            clip: true;
+
+                            scroll_quiz := ScrollView {
+                                width: 100%;
+                                height: 100%;
+
+                                VerticalLayout {
+                                    width: scroll_quiz.visible-width;
+                                    padding: 22px;
+                                    spacing: 16px;
+
+                                    // Question Prompt
+                                    VerticalLayout {
+                                        spacing: 8px;
+
+                                        if root.quiz_multi_select: HorizontalLayout {
+                                            alignment: start;
+
+                                            Rectangle {
+                                                height: 22px;
+                                                border-radius: 6px;
+                                                background: Theme.accent_glow;
+                                                border-width: 1px;
+                                                border-color: Theme.accent;
+
+                                                HorizontalLayout {
+                                                    padding-left: 8px;
+                                                    padding-right: 8px;
+                                                    alignment: center;
+
+                                                    Text {
+                                                        text: I18n.t("modals.quiz.selectAll", "Select all that apply");
+                                                        color: Theme.accent;
+                                                        font-size: 10px;
+                                                        font-weight: 800;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if root.quiz_question_prompt != "": Text {
+                                            text: root.quiz_question_prompt;
+                                            color: Theme.text_primary;
+                                            font-size: root.quiz_options.length == 0 ? 14px : 15px;
+                                            font-weight: root.quiz_options.length == 0 ? 500 : 700;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    // Monospace Starter & Test Code Block (for Coding Exercises)
+                                    if root.quiz_code_block != "": Rectangle {
+                                        border-radius: 13px;
+                                        background: Theme.is_dark ? #0b0e14 : #f1f5f9;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        VerticalLayout {
+                                            padding: 14px;
+                                            spacing: 10px;
+
+                                            HorizontalLayout {
+                                                alignment: space-between;
+
+                                                Text {
+                                                    text: I18n.t("modals.quiz.starterCodeHeader", "Starter & Evaluation Code");
+                                                    color: Theme.text_muted;
+                                                    font-size: 11px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+
+                                                Rectangle {
+                                                    height: 24px;
+                                                    border-radius: 7px;
+                                                    background: touch_copy_code.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+                                                    border-width: 1px;
+                                                    border-color: root.quiz_copied_target == "code" ? #10b981 : Theme.border_subtle;
+
+                                                    touch_copy_code := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.quiz_copy_text("code", root.quiz_code_block); }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 9px;
+                                                        padding-right: 9px;
+                                                        alignment: center;
+
+                                                        Text {
+                                                            text: root.quiz_copied_target == "code"
+                                                                ? I18n.t("modals.quiz.copied", "Copied ✓")
+                                                                : I18n.t("modals.quiz.copy", "Copy");
+                                                            color: root.quiz_copied_target == "code" ? #10b981 : Theme.text_secondary;
+                                                            font-size: 11px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                height: 1px;
+                                                background: Theme.border_subtle;
+                                            }
+
+                                            Text {
+                                                text: root.quiz_code_block;
+                                                color: Theme.text_primary;
+                                                font-family: "monospace";
+                                                font-size: 12.5px;
+                                                font-weight: 400;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+
+                                    // Answer Options
+                                    if root.quiz_options.length > 0: VerticalLayout {
+                                        spacing: 10px;
+
+                                        for opt in root.quiz_options: Rectangle {
+                                            border-radius: 13px;
+                                            border-width: 1.5px;
+                                            background: root.quiz_answered
+                                                ? (opt.is_correct
+                                                ? #10b9811e
+                                                : (opt.selected ? #ef44441e : Theme.bg_card))
+                                                : (opt.selected
+                                                ? #a855f71c
+                                                : (touch_opt.has-hover ? Theme.bg_card_hover : Theme.bg_card));
+                                            border-color: root.quiz_answered
+                                                ? (opt.is_correct
+                                                ? #10b981
+                                                : (opt.selected ? #ef4444 : Theme.border_subtle))
+                                                : (opt.selected
+                                                ? #a855f7
+                                                : (touch_opt.has-hover ? Theme.border_hover : Theme.border_subtle));
+                                            animate background { duration: 120ms; }
+                                            animate border-color { duration: 120ms; }
+
+                                            touch_opt := TouchArea {
+                                                mouse-cursor: root.quiz_answered ? default : pointer;
+                                                clicked => {
+                                                    if !root.quiz_answered {
+                                                        root.quiz_toggle_option(opt.index);
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                padding: 13px;
+                                                spacing: 6px;
+
+                                                HorizontalLayout {
+                                                    spacing: 12px;
+                                                    alignment: start;
+
+                                                    VerticalLayout {
+                                                        alignment: center;
+
+                                                        Rectangle {
+                                                            width: 28px;
+                                                            height: 28px;
+                                                            border-radius: root.quiz_multi_select ? 8px : 14px;
+                                                            background: root.quiz_answered
+                                                                ? (opt.is_correct
+                                                                ? #10b981
+                                                                : (opt.selected ? #ef4444 : Theme.bg_card_secondary))
+                                                                : (opt.selected ? #a855f7 : Theme.bg_card_secondary);
+                                                            border-width: 1px;
+                                                            border-color: root.quiz_answered
+                                                                ? (opt.is_correct
+                                                                ? #10b981
+                                                                : (opt.selected ? #ef4444 : Theme.border_subtle))
+                                                                : (opt.selected ? #a855f7 : Theme.border_subtle);
+
+                                                            Text {
+                                                                text: opt.label;
+                                                                color: (opt.selected || (root.quiz_answered && opt.is_correct)) ? #ffffff : Theme.text_secondary;
+                                                                font-size: 12px;
+                                                                font-weight: 800;
+                                                                horizontal-alignment: center;
+                                                                vertical-alignment: center;
+                                                            }
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        horizontal-stretch: 1;
+                                                        alignment: center;
+
+                                                        Text {
+                                                            text: opt.text;
+                                                            color: Theme.text_primary;
+                                                            font-size: 13px;
+                                                            font-weight: 600;
+                                                            wrap: word-wrap;
+                                                        }
+                                                    }
+                                                }
+
+                                                if root.quiz_answered && opt.feedback != "": Text {
+                                                    text: opt.feedback;
+                                                    color: opt.is_correct ? #10b981 : Theme.text_secondary;
+                                                    font-size: 12px;
+                                                    font-weight: 500;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Answer Feedback / Explanation Banner
+                                    if root.quiz_answered: Rectangle {
+                                        border-radius: 13px;
+                                        background: (root.quiz_options.length == 0 || root.quiz_current_correct) ? #10b98118 : #ef444418;
+                                        border-width: 1px;
+                                        border-color: (root.quiz_options.length == 0 || root.quiz_current_correct) ? #10b98166 : #ef444466;
+
+                                        VerticalLayout {
+                                            padding: 14px;
+                                            spacing: 10px;
+
+                                            HorizontalLayout {
+                                                alignment: space-between;
+                                                spacing: 10px;
+
+                                                Text {
+                                                    horizontal-stretch: 1;
+                                                    text: root.quiz_options.length == 0
+                                                        ? (root.quiz_explanation != ""
+                                                        ? I18n.t("modals.quiz.solutionTitle", "Reference Solution & Explanation")
+                                                        : I18n.t("modals.quiz.noSolution", "No offline reference solution was provided by the instructor."))
+                                                        : (root.quiz_current_correct
+                                                        ? I18n.t("modals.quiz.correct", "Correct!")
+                                                        : I18n.t("modals.quiz.incorrect", "Not quite — review the highlighted correct answer above."));
+                                                    color: (root.quiz_options.length == 0 || root.quiz_current_correct) ? #10b981 : #f87171;
+                                                    font-size: 13px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                    wrap: word-wrap;
+                                                }
+
+                                                if root.quiz_options.length == 0 && root.quiz_explanation != "": Rectangle {
+                                                    height: 24px;
+                                                    border-radius: 7px;
+                                                    background: touch_copy_sol.has-hover ? #10b98133 : #10b9811c;
+                                                    border-width: 1px;
+                                                    border-color: #10b98166;
+
+                                                    touch_copy_sol := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.quiz_copy_text("solution", root.quiz_explanation); }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 9px;
+                                                        padding-right: 9px;
+                                                        alignment: center;
+
+                                                        Text {
+                                                            text: root.quiz_copied_target == "solution"
+                                                                ? I18n.t("modals.quiz.copied", "Copied ✓")
+                                                                : I18n.t("modals.quiz.copySolution", "Copy Solution");
+                                                            color: #10b981;
+                                                            font-size: 11px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if root.quiz_explanation != "": Text {
+                                                text: root.quiz_explanation;
+                                                color: Theme.text_primary;
+                                                font-family: root.quiz_options.length == 0 ? "monospace" : "";
+                                                font-size: root.quiz_options.length == 0 ? 12.5px : 12px;
+                                                font-weight: root.quiz_options.length == 0 ? 400 : 500;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Case 3: Quiz Completion Summary
+                        if root.quiz_total_questions > 0 && root.quiz_finished: Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.bg_card_secondary;
+                            border-radius: 16px;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+
+                            VerticalLayout {
+                                alignment: center;
+                                padding: 36px;
+                                spacing: 18px;
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 96px;
+                                        height: 96px;
+                                        border-radius: 48px;
+                                        background: #a855f722;
+                                        border-width: 2px;
+                                        border-color: #a855f7;
+
+                                        Text {
+                                            text: "\{Math.round((root.quiz_score_correct * 100.0) / Math.max(1, root.quiz_score_total))}%";
+                                            color: Theme.text_primary;
+                                            font-size: 26px;
+                                            font-weight: 900;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 6px;
+
+                                    Text {
+                                        text: I18n.t("modals.quiz.completeTitle", "Quiz Complete!");
+                                        color: Theme.text_primary;
+                                        font-size: 20px;
+                                        font-weight: 900;
+                                        horizontal-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: "\{I18n.t("modals.quiz.scoreLabel", "Correct answers:")} \{root.quiz_score_correct} / \{root.quiz_score_total}";
+                                        color: Theme.text_secondary;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 12px;
+
+                                    Rectangle {
+                                        height: 38px;
+                                        border-radius: 11px;
+                                        background: touch_q_rev.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        touch_q_rev := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.quiz_review(); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 16px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: I18n.t("modals.quiz.reviewAnswers", "Review Answers");
+                                                color: Theme.text_primary;
+                                                font-size: 13px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 38px;
+                                        border-radius: 11px;
+                                        background: touch_q_retry.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+
+                                        touch_q_retry := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.quiz_retry(); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 18px;
+                                            padding-right: 18px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: I18n.t("modals.quiz.retryQuiz", "Retry Quiz");
+                                                color: #ffffff;
+                                                font-size: 13px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Footer Controls (when actively taking quiz)
+                        if root.quiz_total_questions > 0 && !root.quiz_finished: HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px;
+
+                            Rectangle {
+                                height: 38px;
+                                border-radius: 11px;
+                                background: root.quiz_current_index > 0
+                                    ? (touch_q_prev.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary)
+                                    : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+                                opacity: root.quiz_current_index > 0 ? 1.0 : 0.45;
+
+                                touch_q_prev := TouchArea {
+                                    mouse-cursor: root.quiz_current_index > 0 ? pointer : default;
+                                    clicked => {
+                                        if root.quiz_current_index > 0 {
+                                            root.quiz_prev_question();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: I18n.t("modals.quiz.previous", "Previous");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                if !root.quiz_answered: Rectangle {
+                                    height: 38px;
+                                    border-radius: 11px;
+                                    background: touch_q_chk.has-hover ? #9333ea : #a855f7;
+
+                                    touch_q_chk := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.quiz_check_answer(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: root.quiz_options.length == 0
+                                                ? I18n.t("modals.quiz.revealSolution", "Reveal Solution")
+                                                : I18n.t("modals.quiz.checkAnswer", "Check Answer");
+                                            color: #ffffff;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                if root.quiz_answered: Rectangle {
+                                    height: 38px;
+                                    border-radius: 11px;
+                                    background: touch_q_next.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+
+                                    touch_q_next := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.quiz_next_question(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 18px;
+                                        padding-right: 18px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: root.quiz_current_index + 1 >= root.quiz_total_questions
+                                                ? (root.quiz_options.length == 0
+                                                ? I18n.t("modals.quiz.done", "Done")
+                                                : I18n.t("modals.quiz.finishQuiz", "Finish Quiz"))
+                                                : I18n.t("modals.quiz.nextQuestion", "Next Question");
+                                            color: #ffffff;
+                                            font-size: 13px;
+                                            font-weight: 700;
                                             vertical-alignment: center;
                                         }
                                     }
