@@ -73,7 +73,14 @@ pub fn parse_signed_version(sums_text: &str) -> Option<String> {
 }
 
 /// Verifies that the Ed25519-signed `SHA256SUMS.txt` binds a version header matching the
-/// claimed release `tag_name` AND strictly newer than `current_version` (blocking rollback/replay).
+/// claimed release `tag_name` AND strictly newer than `current_version` (blocking rollback/downgrade
+/// and forged-tag replay).
+///
+/// **Accepted trade-off (partial-replay / freeze window):** Because `SHA256SUMS.txt` does not carry
+/// a signed freshness timestamp or expiry (e.g. TUF timestamp metadata), a network/metadata attacker
+/// could still serve an older validly signed release that is strictly newer than what the user runs
+/// (for example, offering signed `4.1.0` to a `4.0.0` client when `4.3.0` is current). Closing that
+/// window requires a signed expiry/timestamp and periodic re-signing.
 pub fn verify_signed_manifest_version(
     current_version: &str,
     claimed_tag: &str,
@@ -592,25 +599,6 @@ mod tests {
         assert!(!is_newer_release_version("4.1.0", "v4.1.0-rc.1"));
         assert!(is_newer_release_version("4.1.0-rc.1", "v4.1.0"));
         assert!(!is_newer_release_version("4.1.0", "v4.0.9"));
-
-        // Signed version binding anti-replay checks
-        let valid_manifest = format!(
-            "# version=4.1.0\n{}  Udeler-Reborn-linux-x86_64.AppImage\n",
-            "a".repeat(64)
-        );
-        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &valid_manifest).is_ok());
-
-        // Replay attack: old validly signed v4.0.0 manifest served under forged tag v4.1.0
-        let replayed_manifest = format!(
-            "# version=4.0.0\n{}  Udeler-Reborn-linux-x86_64.AppImage\n",
-            "a".repeat(64)
-        );
-        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &replayed_manifest).is_err());
-
-        // Missing signed version header MUST be rejected
-        let unsigned_ver_manifest =
-            format!("{}  Udeler-Reborn-linux-x86_64.AppImage\n", "a".repeat(64));
-        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &unsigned_ver_manifest).is_err());
 
         // Signed version binding anti-replay checks
         let valid_manifest = format!(
