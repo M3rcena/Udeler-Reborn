@@ -18,7 +18,10 @@ jobs:
     outputs:
       pubkey_hex: ${{ steps.derive.outputs.pubkey_hex }}
     steps:
-      - name: Derive Ed25519 Public Key from Signing Secret
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Derive & Verify Ed25519 Public Key Matches Pinned Source Constant
         id: derive
         shell: bash
         env:
@@ -33,12 +36,45 @@ jobs:
           trap 'rm -f "${KEY_FILE}"' EXIT
           chmod 600 "${KEY_FILE}"
           printf '%s\n' "${RELEASE_SIGNING_PRIVATE_KEY_PEM}" > "${KEY_FILE}"
-          PUB_HEX="$(openssl pkey -in "${KEY_FILE}" -pubout -outform DER | tail -c 32 | xxd -p -c 64)"
+          PUB_HEX="$(openssl pkey -in "${KEY_FILE}" -pubout -outform DER | tail -c 32 | xxd -p -c 64 | tr '[:upper:]' '[:lower:]')"
           if [[ ${#PUB_HEX} -ne 64 ]]; then
             echo "::error::Derived Ed25519 public key was not 64 hex chars."
             exit 1
           fi
+          PINNED_HEX="$(python3 -c '
+          import re, pathlib
+          src = pathlib.Path("crates/udeler-ui/src/updater.rs").read_text()
+          m = re.search(r"RELEASE_ED25519_PUBKEY_HEX[^=]*=\s*Some\(\s*\"([0-9a-fA-F]{64})\"\s*\)", src)
+          print(m.group(1).lower() if m else "")
+          ')"
+          if [[ -z "${PINNED_HEX}" ]]; then
+            echo "::error::RELEASE_ED25519_PUBKEY_HEX is not pinned in crates/udeler-ui/src/updater.rs."
+            exit 1
+          fi
+          if [[ "${PUB_HEX}" != "${PINNED_HEX}" ]]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY_PEM public key (${PUB_HEX}) does NOT match pinned RELEASE_ED25519_PUBKEY_HEX (${PINNED_HEX}) in updater.rs!"
+            exit 1
+          fi
+          echo "Verified signing secret matches pinned Ed25519 public key in updater.rs."
           echo "pubkey_hex=${PUB_HEX}" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify Release Tag Matches Cargo.toml Version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          BASE_TAG_VER="${TAG_VER%%-*}"
+          CRATE_VER="$(python3 -c '
+          import tomllib, pathlib
+          data = tomllib.loads(pathlib.Path("crates/udeler-ui/Cargo.toml").read_text())
+          print(data["package"]["version"])
+          ')"
+          if [[ "${TAG_VER}" != "${CRATE_VER}" && "${BASE_TAG_VER}" != "${CRATE_VER}" ]]; then
+            echo "::error::Release tag '${GITHUB_REF_NAME}' does not match crates/udeler-ui/Cargo.toml version '${CRATE_VER}'! Bump Cargo.toml before tagging."
+            exit 1
+          fi
+          echo "Verified tag ${GITHUB_REF_NAME} matches Cargo.toml version ${CRATE_VER}."
 
   build-windows:
     name: Build Windows (x86_64 — Portable, Setup, ZIP, MS Store APPX)
@@ -81,10 +117,13 @@ jobs:
           Copy-Item -Recurse locales dist/portable/locales
           Compress-Archive -Path dist/portable/* -DestinationPath dist/Udeler-Reborn-windows-x86_64-portable.zip -Force
 
-          # 3) Windows Installer (setup.exe via Inno Setup 6)
+          # 3) Windows Installer (setup.exe via Inno Setup 6, per-user default)
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
+            choco install innosetup --version=6.3.3 -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup 6 (ISCC.exe) not found."
           }
           $repoRoot = (Get-Location).Path
           $iss = @"
@@ -99,7 +138,6 @@ jobs:
           DefaultGroupName=Udeler Reborn
           DisableProgramGroupPage=yes
           PrivilegesRequired=lowest
-          PrivilegesRequiredOverridesAllowed=dialog
           OutputDir=$repoRoot\dist
           OutputBaseFilename=Udeler-Reborn-windows-x86_64-setup
           SetupIconFile=$repoRoot\assets\icons\icon.ico
@@ -566,9 +604,15 @@ jobs:
             exit 1
           fi
           cd release-assets
-          sha256sum * > SHA256SUMS.txt
+          RELEASE_VER="${GITHUB_REF_NAME#v}"
+          TMP_SUMS="$(mktemp)"
+          trap 'rm -f "${TMP_SUMS}" "${KEY_FILE:-}"' EXIT
+          {
+            echo "# version=${RELEASE_VER}"
+            sha256sum *
+          } > "${TMP_SUMS}"
+          mv "${TMP_SUMS}" SHA256SUMS.txt
           KEY_FILE="$(mktemp)"
-          trap 'rm -f "${KEY_FILE}"' EXIT
           chmod 600 "${KEY_FILE}"
           printf '%s\n' "${RELEASE_SIGNING_PRIVATE_KEY_PEM}" > "${KEY_FILE}"
           openssl pkeyutl -sign -inkey "${KEY_FILE}" -rawin -in SHA256SUMS.txt \

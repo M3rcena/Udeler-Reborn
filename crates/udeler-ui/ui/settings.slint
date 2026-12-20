@@ -30,8 +30,10 @@ export component SettingsTab {
     in-out property <string> setting_schedule_end: "06:00";
     in-out property <bool> setting_close_to_tray: false;
     in-out property <bool> setting_discord_rpc_enabled: false;
-    in-out property <bool> setting_discord_rpc_privacy: false;
+    in-out property <bool> setting_discord_rpc_privacy: true;
     in-out property <bool> setting_vault_mode: false;
+    in-out property <bool> setting_allow_insecure_vault: false;
+    in property <bool> vault_headless_fallback: false;
     in-out property <string> settings_save_status: "";
     in-out property <bool> has_unsaved_settings: false;
     in-out property <[VolumeItem]> storage_volumes: [];
@@ -1770,6 +1772,48 @@ export component SettingsTab {
                                     CustomToggleSwitch {
                                         checked <=> root.setting_vault_mode;
                                         toggled => { root.has_unsaved_settings = true; }
+                                    }
+                                }
+                            }
+
+                            if root.vault_headless_fallback: Rectangle {
+                                background: #f59e0b18;
+                                border-radius: 12px;
+                                border-width: 1px;
+                                border-color: #f59e0b66;
+
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 12px;
+                                    alignment: space-between;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: "Allow weaker fallback key (No OS Keychain Detected)";
+                                            color: #f59e0b;
+                                            font-size: 13px;
+                                            font-weight: 800;
+                                            wrap: word-wrap;
+                                        }
+
+                                        Text {
+                                            text: "Your system has no Secret Service / keychain daemon (e.g. minimal WM, container, or WSL). Enabling this allows signing in and encrypting files using a machine-derived key — obfuscation only, not protected against other processes running as your user. Equivalent to UDELER_ALLOW_INSECURE_VAULT=1.";
+                                            color: Theme.text_muted;
+                                            font-size: 11px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        CustomToggleSwitch {
+                                            checked <=> root.setting_allow_insecure_vault;
+                                            toggled => { root.has_unsaved_settings = true; }
+                                        }
                                     }
                                 }
                             }

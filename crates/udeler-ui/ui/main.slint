@@ -177,8 +177,10 @@ export component MainWindow inherits Window {
     in-out property <string> setting_schedule_end: "06:00";
     in-out property <bool> setting_close_to_tray: false;
     in-out property <bool> setting_discord_rpc_enabled: false;
-    in-out property <bool> setting_discord_rpc_privacy: false;
+    in-out property <bool> setting_discord_rpc_privacy: true;
     in-out property <bool> setting_vault_mode: false;
+    in-out property <bool> setting_allow_insecure_vault: false;
+    in-out property <bool> vault_headless_fallback: false;
     in-out property <string> settings_save_status: "";
     in-out property <bool> has_unsaved_settings: false;
     in-out property <bool> show_unsaved_dialog: false;
@@ -1219,6 +1221,8 @@ export component MainWindow inherits Window {
                 setting_discord_rpc_enabled <=> root.setting_discord_rpc_enabled;
                 setting_discord_rpc_privacy <=> root.setting_discord_rpc_privacy;
                 setting_vault_mode <=> root.setting_vault_mode;
+                setting_allow_insecure_vault <=> root.setting_allow_insecure_vault;
+                vault_headless_fallback: root.vault_headless_fallback;
                 settings_save_status <=> root.settings_save_status;
                 has_unsaved_settings <=> root.has_unsaved_settings;
                 storage_volumes <=> root.storage_volumes;

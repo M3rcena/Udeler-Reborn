@@ -156,8 +156,8 @@ struct CachedMasterKey {
     status: VaultKeyStatus,
 }
 
-/// Process-wide cached master key; only `KeychainBacked` and `HeadlessFallback` are cached
-/// permanently so transient errors (e.g. locked keychain) can recover once unlocked.
+/// Process-wide cached master key (including keychain errors so a locked keychain never
+/// triggers repeated OS unlock prompts during a session; unlock the keychain and restart).
 static MASTER_KEY_CACHE: Mutex<Option<CachedMasterKey>> = Mutex::new(None);
 /// Process-wide cached legacy machine key so `/etc/machine-id` is read at most once.
 static LEGACY_KEY_CACHE: OnceLock<[u8; 32]> = OnceLock::new();
@@ -332,16 +332,46 @@ impl Vault {
         &self.status
     }
 
+    /// Returns `true` when the user opted in via `UDELER_ALLOW_INSECURE_VAULT=1` (or `true`/`yes`).
+    pub fn env_allows_insecure_vault() -> bool {
+        std::env::var("UDELER_ALLOW_INSECURE_VAULT")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    }
+
+    /// Returns `true` when headless fallback writes are explicitly permitted (via Settings toggle
+    /// or `UDELER_ALLOW_INSECURE_VAULT=1`).
+    pub fn legacy_key_writes_allowed() -> bool {
+        ALLOW_LEGACY_KEY_WRITES.load(Ordering::Relaxed) || Self::env_allows_insecure_vault()
+    }
+
+    /// Returns `true` when the Vault is running in `HeadlessFallback` mode (no OS keychain daemon).
+    pub fn is_headless_fallback() -> bool {
+        matches!(
+            Self::load_or_init_master_key().status,
+            VaultKeyStatus::HeadlessFallback(_)
+        )
+    }
+
     /// Returns a user-visible warning message whenever the OS keychain is not active.
     pub fn warning_message() -> Option<String> {
         match Self::load_or_init_master_key().status {
             VaultKeyStatus::KeychainBacked => None,
-            VaultKeyStatus::HeadlessFallback(reason) => Some(format!(
-                "OS keychain backend unavailable ({}). New vault writes are disabled until a keychain is available.",
-                reason
-            )),
+            VaultKeyStatus::HeadlessFallback(reason) => {
+                if Self::legacy_key_writes_allowed() {
+                    Some(format!(
+                        "Headless vault fallback active ({}): no OS keychain detected. Tokens and .udeler files use a weaker machine-derived key (obfuscation only, not protected against local attackers).",
+                        reason
+                    ))
+                } else {
+                    Some(format!(
+                        "No OS keychain backend detected ({}). Saving logins and Vault files is disabled by default. Install gnome-keyring/KWallet, or opt in via Settings → Vault or UDELER_ALLOW_INSECURE_VAULT=1 (uses a weaker machine-derived fallback key — obfuscation only).",
+                        reason
+                    ))
+                }
+            }
             VaultKeyStatus::KeychainError(reason) => Some(format!(
-                "OS keychain error ({}). Unlock or repair your keychain before saving tokens or vault files.",
+                "OS keychain error ({}). Unlock or repair your keychain and restart Udeler Reborn before saving tokens or vault files.",
                 reason
             )),
         }
@@ -357,11 +387,11 @@ impl Vault {
         match &self.status {
             VaultKeyStatus::KeychainBacked => Ok(()),
             VaultKeyStatus::HeadlessFallback(reason) => {
-                if ALLOW_LEGACY_KEY_WRITES.load(Ordering::Relaxed) {
+                if Self::legacy_key_writes_allowed() {
                     Ok(())
                 } else {
                     Err(format!(
-                        "OS keychain backend is unavailable ({}). Refusing to encrypt new data with the weak legacy fallback key.",
+                        "OS keychain backend is unavailable ({}). Refusing to encrypt new data with the weak legacy fallback key. Install an OS keychain (e.g. gnome-keyring/KWallet) or opt in via Settings → Vault / UDELER_ALLOW_INSECURE_VAULT=1.",
                         reason
                     ))
                 }
@@ -423,16 +453,18 @@ impl Vault {
                     c
                 }
                 Err(KeychainInitError::TransientOrCorrupt(reason)) => {
-                    // Do NOT cache transient/locked errors permanently so unlocking the keychain
-                    // allows subsequent attempts to recover without restarting.
+                    // Cache the failure for the current session so a locked keychain does not
+                    // spam repeated OS unlock dialogs on every Vault::new() call.
                     tracing::error!(
                         error = %reason,
-                        "OS keychain access failed; refusing to downgrade writes to legacy key"
+                        "OS keychain access failed; unlock or repair the keychain and restart Udeler Reborn"
                     );
-                    CachedMasterKey {
+                    let c = CachedMasterKey {
                         raw_key: Self::derive_legacy_machine_key(),
                         status: VaultKeyStatus::KeychainError(reason),
-                    }
+                    };
+                    *guard = Some(c.clone());
+                    c
                 }
             }
         }

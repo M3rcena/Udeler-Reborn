@@ -19,7 +19,7 @@ pub enum LoginError {
     EmptyToken,
     #[error("Invalid Udemy Business subdomain (only letters, digits, and hyphens allowed)")]
     InvalidSubdomain,
-    #[error("No Chromium-based browser (Chrome, Chromium, Brave, Edge, Vivaldi, Opera) found. Please use 'How to find your token' for Manual Login.")]
+    #[error("No supported browser (Chrome, Firefox, Edge, Brave, Arc, Chromium, Vivaldi, Opera) found. Please use 'How to find your token' for Manual Login.")]
     NoBrowserFound,
     #[error("Failed to initialize login window: {0}")]
     WindowError(String),
@@ -27,6 +27,12 @@ pub enum LoginError {
     Canceled,
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+#[derive(Debug, Clone)]
+pub enum DetectedBrowser {
+    Chromium(PathBuf),
+    Firefox(PathBuf),
 }
 
 pub struct AuthService;
@@ -247,39 +253,165 @@ impl AuthService {
 
         #[cfg(target_os = "macos")]
         {
-            let mac_paths = [
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                "/Applications/Chromium.app/Contents/MacOS/Chromium",
-                "/Applications/Arc.app/Contents/MacOS/Arc",
-                "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi",
-                "/Applications/Opera.app/Contents/MacOS/Opera",
+            let mac_apps = [
+                "Google Chrome.app/Contents/MacOS/Google Chrome",
+                "Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta",
+                "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+                "Brave Browser.app/Contents/MacOS/Brave Browser",
+                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "Chromium.app/Contents/MacOS/Chromium",
+                "Arc.app/Contents/MacOS/Arc",
+                "Vivaldi.app/Contents/MacOS/Vivaldi",
+                "Opera.app/Contents/MacOS/Opera",
+                "Opera GX.app/Contents/MacOS/Opera",
+                "Dia.app/Contents/MacOS/Dia",
+                "Comet.app/Contents/MacOS/Comet",
+                "Helium.app/Contents/MacOS/Helium",
             ];
-            for path in mac_paths {
-                let p = PathBuf::from(path);
+            for rel in mac_apps {
+                let p = PathBuf::from("/Applications").join(rel);
                 if p.is_file() {
                     return Some(p);
                 }
             }
             if let Some(home) = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()) {
-                let user_apps = [
-                    home.join("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-                    home.join("Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
-                    home.join("Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
-                    home.join("Applications/Chromium.app/Contents/MacOS/Chromium"),
-                    home.join("Applications/Arc.app/Contents/MacOS/Arc"),
-                    home.join("Applications/Vivaldi.app/Contents/MacOS/Vivaldi"),
-                    home.join("Applications/Opera.app/Contents/MacOS/Opera"),
-                ];
-                for ua in user_apps {
+                for rel in mac_apps {
+                    let ua = home.join("Applications").join(rel);
                     if ua.is_file() {
                         return Some(ua);
                     }
                 }
             }
+            for brew_bin in [
+                "/opt/homebrew/bin/chromium",
+                "/usr/local/bin/chromium",
+                "/opt/homebrew/bin/google-chrome",
+            ] {
+                let p = PathBuf::from(brew_bin);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+            Self::find_in_path("chromium")
+        }
+    }
+
+    /// Detects a Firefox / Gecko browser supporting W3C WebDriver BiDi (`--remote-debugging-port`)
+    /// across macOS, Linux, and Windows so users without a Chromium browser still get 1-click login.
+    pub fn find_firefox_binary() -> Option<PathBuf> {
+        #[cfg(target_os = "macos")]
+        {
+            let mac_apps = [
+                "Firefox.app/Contents/MacOS/firefox",
+                "Firefox Developer Edition.app/Contents/MacOS/firefox",
+                "Firefox Nightly.app/Contents/MacOS/firefox",
+                "Zen Browser.app/Contents/MacOS/zen",
+                "Zen.app/Contents/MacOS/zen",
+                "LibreWolf.app/Contents/MacOS/librewolf",
+                "Floorp.app/Contents/MacOS/floorp",
+                "Waterfox.app/Contents/MacOS/waterfox",
+            ];
+            for rel in mac_apps {
+                let p = PathBuf::from("/Applications").join(rel);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+            if let Some(home) = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()) {
+                for rel in mac_apps {
+                    let ua = home.join("Applications").join(rel);
+                    if ua.is_file() {
+                        return Some(ua);
+                    }
+                }
+            }
+            for brew_bin in ["/opt/homebrew/bin/firefox", "/usr/local/bin/firefox"] {
+                let p = PathBuf::from(brew_bin);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+            Self::find_in_path("firefox")
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            for bin in ["firefox.exe", "zen.exe", "librewolf.exe", "waterfox.exe"] {
+                if let Some(p) = Self::find_in_path(bin) {
+                    return Some(p);
+                }
+            }
+            let pf = std::env::var("PROGRAMFILES").unwrap_or_else(|_| "C:\\Program Files".into());
+            let pf86 = std::env::var("PROGRAMFILES(X86)")
+                .unwrap_or_else(|_| "C:\\Program Files (x86)".into());
+            let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
+            let paths = [
+                format!("{}\\Mozilla Firefox\\firefox.exe", pf),
+                format!("{}\\Mozilla Firefox\\firefox.exe", pf86),
+                format!("{}\\Firefox Developer Edition\\firefox.exe", pf),
+                format!("{}\\Firefox Nightly\\firefox.exe", pf),
+                format!("{}\\Zen Browser\\zen.exe", pf),
+                format!("{}\\LibreWolf\\librewolf.exe", pf),
+                format!("{}\\Waterfox\\waterfox.exe", pf),
+                format!("{}\\Mozilla Firefox\\firefox.exe", local_app),
+            ];
+            paths.into_iter().map(PathBuf::from).find(|p| p.is_file())
+        }
+
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            for bin in [
+                "firefox",
+                "firefox-esr",
+                "zen-browser",
+                "librewolf",
+                "floorp",
+                "waterfox",
+            ] {
+                if let Some(p) = Self::find_in_path(bin) {
+                    return Some(p);
+                }
+            }
+            let system_paths = [
+                "/usr/bin/firefox",
+                "/usr/bin/firefox-esr",
+                "/snap/bin/firefox",
+                "/var/lib/flatpak/exports/bin/org.mozilla.firefox",
+                "/var/lib/flatpak/exports/bin/io.gitlab.librewolf-community",
+                "/var/lib/flatpak/exports/bin/app.zen_browser.zen",
+            ];
+            for path_str in system_paths {
+                let p = PathBuf::from(path_str);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+            if let Some(home) = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()) {
+                for rel in [
+                    ".local/share/flatpak/exports/bin/org.mozilla.firefox",
+                    ".local/share/flatpak/exports/bin/io.gitlab.librewolf-community",
+                    ".local/share/flatpak/exports/bin/app.zen_browser.zen",
+                ] {
+                    let fp = home.join(rel);
+                    if fp.is_file() {
+                        return Some(fp);
+                    }
+                }
+            }
             None
         }
+    }
+
+    /// Finds any supported login browser: prefers Chromium (CDP `--app` popup) and falls back
+    /// seamlessly to Firefox / Gecko (W3C WebDriver BiDi).
+    pub fn find_login_browser() -> Option<DetectedBrowser> {
+        if let Some(c) = Self::find_chromium_binary() {
+            return Some(DetectedBrowser::Chromium(c));
+        }
+        if let Some(f) = Self::find_firefox_binary() {
+            return Some(DetectedBrowser::Firefox(f));
+        }
+        None
     }
 
     #[cfg(target_os = "linux")]
@@ -351,13 +483,25 @@ impl AuthService {
         clean == "udemy.com" || clean.ends_with(".udemy.com")
     }
 
-    /// Launches a temporary one-shot browser window for login, captures `access_token` and
-    /// accompanying Udemy session cookies via Chrome DevTools Protocol (`Storage.getCookies`),
+    /// Extracts the string value of a cookie from either Chromium CDP (`"value": "..."`)
+    /// or W3C WebDriver BiDi (`"value": { "type": "string", "value": "..." }`).
+    fn extract_cookie_value(cookie: &serde_json::Value) -> &str {
+        cookie
+            .get("value")
+            .and_then(|v| {
+                v.as_str()
+                    .or_else(|| v.get("value").and_then(|inner| inner.as_str()))
+            })
+            .unwrap_or("")
+    }
+
+    /// Launches a temporary one-shot browser window for login, captures `access_token` via
+    /// Chromium CDP (`Storage.getCookies`) or Firefox WebDriver BiDi (`storage.getCookies`),
     /// validates the session live, and closes/deletes the temporary browser profile.
     pub async fn spawn_login_popup(
         subdomain: Option<String>,
     ) -> Result<(String, UserProfile), LoginError> {
-        let browser_bin = Self::find_chromium_binary().ok_or(LoginError::NoBrowserFound)?;
+        let detected = Self::find_login_browser().ok_or(LoginError::NoBrowserFound)?;
         let port = Self::find_free_port()?;
 
         let validated_sub = match subdomain {
@@ -377,63 +521,129 @@ impl AuthService {
         // Cryptographically random, owner-only (0700 on Unix) temporary browser profile
         let temp_profile = tempfile::Builder::new().prefix("udeler-auth-").tempdir()?;
 
-        info!(
-            "Launching one-shot login browser {:?} on 127.0.0.1:{} targeting {}",
-            browser_bin, port, target_url
-        );
+        let (mut child, ws_endpoint, is_bidi) = match detected {
+            DetectedBrowser::Chromium(browser_bin) => {
+                info!(
+                    "Launching one-shot Chromium login browser {:?} on 127.0.0.1:{} targeting {}",
+                    browser_bin, port, target_url
+                );
 
-        let mut child = Command::new(&browser_bin)
-            .arg("--remote-debugging-address=127.0.0.1")
-            .arg(format!("--remote-debugging-port={}", port))
-            .arg(format!("--user-data-dir={}", temp_profile.path().display()))
-            .arg(format!("--app={}", target_url))
-            .arg("--window-size=560,780")
-            .arg("--no-first-run")
-            .arg("--no-default-browser-check")
-            .arg("--disable-sync")
-            .arg("--disable-extensions")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| LoginError::WindowError(e.to_string()))?;
+                let mut child = Command::new(&browser_bin)
+                    .arg("--remote-debugging-address=127.0.0.1")
+                    .arg(format!("--remote-debugging-port={}", port))
+                    .arg(format!("--user-data-dir={}", temp_profile.path().display()))
+                    .arg(format!("--app={}", target_url))
+                    .arg("--window-size=560,780")
+                    .arg("--no-first-run")
+                    .arg("--no-default-browser-check")
+                    .arg("--disable-sync")
+                    .arg("--disable-extensions")
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| LoginError::WindowError(e.to_string()))?;
 
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(2))
-            .build()
-            .unwrap_or_default();
+                let http = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(2))
+                    .build()
+                    .unwrap_or_default();
 
-        let version_url = format!("http://127.0.0.1:{}/json/version", port);
-        let expected_ws_prefix = format!("ws://127.0.0.1:{}/", port);
-        let mut ws_url: Option<String> = None;
+                let version_url = format!("http://127.0.0.1:{}/json/version", port);
+                let expected_ws_prefix = format!("ws://127.0.0.1:{}/", port);
+                let mut ws_url: Option<String> = None;
 
-        for _ in 0..48 {
-            if let Ok(Some(_)) = child.try_wait() {
-                drop(temp_profile);
-                return Err(LoginError::Canceled);
-            }
-            if let Ok(resp) = http.get(&version_url).send().await {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    if let Some(u) = json.get("webSocketDebuggerUrl").and_then(|v| v.as_str()) {
-                        if u.starts_with(&expected_ws_prefix) {
-                            ws_url = Some(u.to_string());
-                            break;
+                for _ in 0..48 {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        drop(temp_profile);
+                        return Err(LoginError::Canceled);
+                    }
+                    if let Ok(resp) = http.get(&version_url).send().await {
+                        if let Ok(json) = resp.json::<serde_json::Value>().await {
+                            if let Some(u) =
+                                json.get("webSocketDebuggerUrl").and_then(|v| v.as_str())
+                            {
+                                if u.starts_with(&expected_ws_prefix) {
+                                    ws_url = Some(u.to_string());
+                                    break;
+                                }
+                            }
                         }
                     }
+                    tokio::time::sleep(Duration::from_millis(250)).await;
                 }
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
 
-        let Some(ws_endpoint) = ws_url else {
-            let _ = child.kill().await;
-            drop(temp_profile);
-            return Err(LoginError::WindowError(
-                "Timed out waiting for login browser to start remote debugging.".into(),
-            ));
+                let Some(ws_endpoint) = ws_url else {
+                    let _ = child.kill().await;
+                    drop(temp_profile);
+                    return Err(LoginError::WindowError(
+                        "Timed out waiting for Chromium login browser to start remote debugging."
+                            .into(),
+                    ));
+                };
+                (child, ws_endpoint, false)
+            }
+            DetectedBrowser::Firefox(browser_bin) => {
+                info!(
+                    "Launching one-shot Firefox login browser {:?} (WebDriver BiDi) on 127.0.0.1:{} targeting {}",
+                    browser_bin, port, target_url
+                );
+
+                // Suppress first-run welcome pages and default-browser prompts in the temp profile
+                let _ = std::fs::write(
+                    temp_profile.path().join("user.js"),
+                    "user_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");\n\
+                     user_pref(\"datareporting.policy.firstRunURL\", \"\");\n\
+                     user_pref(\"browser.shell.checkDefaultBrowser\", false);\n",
+                );
+
+                let mut child = Command::new(&browser_bin)
+                    .arg("--no-remote")
+                    .arg("--new-instance")
+                    .arg("--profile")
+                    .arg(temp_profile.path())
+                    .arg("--remote-debugging-port")
+                    .arg(port.to_string())
+                    .arg(&target_url)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| LoginError::WindowError(e.to_string()))?;
+
+                // Wait for Firefox WebDriver BiDi loopback TCP listener to accept connections
+                let addr = format!("127.0.0.1:{}", port);
+                let mut ready = false;
+                for _ in 0..60 {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        drop(temp_profile);
+                        return Err(LoginError::Canceled);
+                    }
+                    if tokio::net::TcpStream::connect(&addr).await.is_ok() {
+                        ready = true;
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+
+                if !ready {
+                    let _ = child.kill().await;
+                    drop(temp_profile);
+                    return Err(LoginError::WindowError(
+                        "Timed out waiting for Firefox WebDriver BiDi to start.".into(),
+                    ));
+                }
+
+                (child, format!("ws://127.0.0.1:{}/session", port), true)
+            }
         };
 
-        info!("Connected to browser CDP WebSocket on 127.0.0.1:{}", port);
-        let result = Self::poll_cdp_for_token(&ws_endpoint, &mut child, validated_sub).await;
+        info!(
+            "Connected to browser {} WebSocket on 127.0.0.1:{}",
+            if is_bidi { "WebDriver BiDi" } else { "CDP" },
+            port
+        );
+        let result =
+            Self::poll_browser_cookies_for_token(&ws_endpoint, &mut child, validated_sub, is_bidi)
+                .await;
 
         let _ = child.kill().await;
         let _ = child.wait().await;
@@ -443,17 +653,73 @@ impl AuthService {
         result
     }
 
-    /// Polls Chrome DevTools Protocol via WebSocket for `access_token` and all `.udemy.com` cookies
-    async fn poll_cdp_for_token(
+    /// Polls either Chromium CDP (`Storage.getCookies`) or Firefox WebDriver BiDi
+    /// (`session.new` + `storage.getCookies`) over loopback WebSocket for Udemy `access_token`.
+    async fn poll_browser_cookies_for_token(
         ws_endpoint: &str,
         child: &mut tokio::process::Child,
         subdomain: Option<String>,
+        is_bidi: bool,
     ) -> Result<(String, UserProfile), LoginError> {
         let (mut ws_stream, _) = connect_async(ws_endpoint).await.map_err(|e| {
-            LoginError::WindowError(format!("CDP WebSocket connection error: {}", e))
+            LoginError::WindowError(format!("Browser debugging WebSocket error: {}", e))
         })?;
 
         let mut req_id = 1u64;
+
+        // WebDriver BiDi requires `session.new` before calling `storage.getCookies`
+        if is_bidi {
+            let init_cmd = serde_json::json!({
+                "id": req_id,
+                "method": "session.new",
+                "params": { "capabilities": {} }
+            });
+            let init_id = req_id;
+            req_id += 1;
+
+            ws_stream
+                .send(Message::Text(init_cmd.to_string().into()))
+                .await
+                .map_err(|_| LoginError::Canceled)?;
+
+            let init_deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            let mut session_ready = false;
+            while tokio::time::Instant::now() < init_deadline {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return Err(LoginError::Canceled);
+                }
+                let rem = init_deadline.saturating_duration_since(tokio::time::Instant::now());
+                match tokio::time::timeout(rem.min(Duration::from_millis(500)), ws_stream.next())
+                    .await
+                {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                            if val.get("id").and_then(|id| id.as_u64()) == Some(init_id) {
+                                if val.get("type").and_then(|t| t.as_str()) == Some("error") {
+                                    return Err(LoginError::WindowError(
+                                        "Firefox WebDriver BiDi session initialization failed."
+                                            .into(),
+                                    ));
+                                }
+                                session_ready = true;
+                                break;
+                            }
+                        }
+                    }
+                    Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) => {
+                        return Err(LoginError::Canceled);
+                    }
+                    Err(_) => {}
+                    _ => {}
+                }
+            }
+            if !session_ready {
+                return Err(LoginError::WindowError(
+                    "Timed out initializing Firefox WebDriver BiDi session.".into(),
+                ));
+            }
+        }
+
         let mut seen_invalid_tokens = std::collections::HashSet::new();
 
         loop {
@@ -461,10 +727,18 @@ impl AuthService {
                 return Err(LoginError::Canceled);
             }
 
-            let cmd = serde_json::json!({
-                "id": req_id,
-                "method": "Storage.getCookies"
-            });
+            let cmd = if is_bidi {
+                serde_json::json!({
+                    "id": req_id,
+                    "method": "storage.getCookies",
+                    "params": {}
+                })
+            } else {
+                serde_json::json!({
+                    "id": req_id,
+                    "method": "Storage.getCookies"
+                })
+            };
 
             if ws_stream
                 .send(Message::Text(cmd.to_string().into()))
@@ -502,10 +776,7 @@ impl AuthService {
                                             .get("domain")
                                             .and_then(|d| d.as_str())
                                             .unwrap_or("");
-                                        let raw_val = cookie
-                                            .get("value")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("");
+                                        let raw_val = Self::extract_cookie_value(cookie);
                                         let clean_val = udeler_core::auth::sanitize_token(raw_val);
 
                                         if (name == "access_token" || name == "bearer_token")
@@ -587,16 +858,41 @@ mod tests {
     }
 
     #[test]
-    fn test_find_chromium_binary() {
-        let browser = AuthService::find_chromium_binary();
+    fn test_find_login_browser() {
+        let browser = AuthService::find_login_browser();
         assert!(
             browser.is_some(),
-            "Expected to discover at least one installed browser"
+            "Expected to discover at least one Chromium or Firefox browser"
         );
-        let path = browser.unwrap();
+        let path = match browser.unwrap() {
+            DetectedBrowser::Chromium(p) | DetectedBrowser::Firefox(p) => p,
+        };
         assert!(
             path.is_file(),
             "Discovered browser path should exist as a file"
+        );
+    }
+
+    #[test]
+    fn test_extract_cookie_value_cdp_and_firefox_bidi() {
+        let cdp_cookie = serde_json::json!({
+            "name": "access_token",
+            "domain": ".udemy.com",
+            "value": "cdp_token_12345"
+        });
+        assert_eq!(
+            AuthService::extract_cookie_value(&cdp_cookie),
+            "cdp_token_12345"
+        );
+
+        let bidi_cookie = serde_json::json!({
+            "name": "access_token",
+            "domain": ".udemy.com",
+            "value": { "type": "string", "value": "bidi_token_67890" }
+        });
+        assert_eq!(
+            AuthService::extract_cookie_value(&bidi_cookie),
+            "bidi_token_67890"
         );
     }
 

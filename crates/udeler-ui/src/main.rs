@@ -1469,11 +1469,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tools::cleanup_playback_cache();
     let _playback_cache_guard = PlaybackCacheGuard;
 
+    let mut settings = AppSettings::load();
+    if settings.allow_insecure_headless_vault {
+        Vault::set_allow_legacy_key_writes(true);
+    }
+
     let vault = Arc::new(Vault::new());
     if let Some(vault_warn) = Vault::warning_message() {
         tracing::warn!("{}", vault_warn);
     }
-    let mut settings = AppSettings::load();
 
     if settings.download_path.as_os_str().is_empty() {
         settings.download_path = AppSettings::resolve_default_download_path();
@@ -1719,6 +1723,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app_window.set_setting_discord_rpc_enabled(settings.discord_rpc_enabled);
     app_window.set_setting_discord_rpc_privacy(settings.discord_rpc_privacy);
     app_window.set_setting_vault_mode(settings.vault_mode);
+    app_window.set_vault_headless_fallback(Vault::is_headless_fallback());
+    app_window.set_setting_allow_insecure_vault(
+        settings.allow_insecure_headless_vault || Vault::env_allows_insecure_vault(),
+    );
     app_window.set_is_dark_mode(settings.dark_mode);
     app_window.set_theme_preset(settings.theme_preset as i32);
     app_window.set_storage_volumes(ModelRc::new(VecModel::from(to_volume_items(
@@ -4169,6 +4177,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let discord_en = ui.get_setting_discord_rpc_enabled();
                 let discord_priv = ui.get_setting_discord_rpc_privacy();
                 let vault_mode = ui.get_setting_vault_mode();
+                let allow_insecure_vault = ui.get_setting_allow_insecure_vault();
 
                 tokio::spawn(async move {
                     let mut s = state.lock().await;
@@ -4188,6 +4197,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     s.settings.discord_rpc_enabled = discord_en;
                     s.settings.discord_rpc_privacy = discord_priv;
                     s.settings.vault_mode = vault_mode;
+                    s.settings.allow_insecure_headless_vault = allow_insecure_vault;
+                    Vault::set_allow_legacy_key_writes(allow_insecure_vault);
                     s.discord_rpc.set_config(discord_en, discord_priv);
                     s.limiter.set_limit_kb(speed_limit_kb);
                     if let Some(qm) = &s.queue_manager {
@@ -4235,6 +4246,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ui.set_setting_discord_rpc_privacy(saved.discord_rpc_privacy);
                         ui.set_setting_close_to_tray(saved.close_to_tray);
                         ui.set_setting_vault_mode(saved.vault_mode);
+                        ui.set_setting_allow_insecure_vault(
+                            saved.allow_insecure_headless_vault
+                                || Vault::env_allows_insecure_vault(),
+                        );
                         ui.set_show_unsaved_dialog(false);
                         ui.set_has_unsaved_settings(false);
                         let target = ui.get_pending_tab_switch();

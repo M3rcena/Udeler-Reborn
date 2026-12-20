@@ -55,8 +55,55 @@ pub fn validate_github_release_asset_url(raw_url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Extracts the cryptographically signed release version from the first non-empty line
+/// of `SHA256SUMS.txt` (`# version=4.1.0` or `version=4.1.0`), preventing replay attacks
+/// where an older validly signed release is served under a forged newer `tag_name`.
+pub fn parse_signed_version(sums_text: &str) -> Option<String> {
+    let first_line = sums_text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let rest = first_line
+        .strip_prefix('#')
+        .map(str::trim)
+        .unwrap_or(first_line);
+    let ver = rest.strip_prefix("version=")?.trim();
+    if parse_semver_version(ver).is_some() {
+        Some(ver.to_string())
+    } else {
+        None
+    }
+}
+
+/// Verifies that the Ed25519-signed `SHA256SUMS.txt` binds a version header matching the
+/// claimed release `tag_name` AND strictly newer than `current_version` (blocking rollback/replay).
+pub fn verify_signed_manifest_version(
+    current_version: &str,
+    claimed_tag: &str,
+    sums_text: &str,
+) -> Result<String, String> {
+    let signed_ver = parse_signed_version(sums_text).ok_or_else(|| {
+        "Signed SHA256SUMS.txt is missing required `# version=<semver>` header — refusing update"
+            .to_string()
+    })?;
+    let signed_parsed = parse_semver_version(&signed_ver)
+        .ok_or_else(|| format!("Invalid signed version '{}'", signed_ver))?;
+    let claimed_parsed = parse_semver_version(claimed_tag)
+        .ok_or_else(|| format!("Invalid release tag '{}'", claimed_tag))?;
+    if signed_parsed != claimed_parsed {
+        return Err(format!(
+            "Signed manifest version '{}' does not match release tag '{}' — possible replay attack",
+            signed_ver, claimed_tag
+        ));
+    }
+    if !is_newer_release_version(current_version, &signed_ver) {
+        return Err(format!(
+            "Signed manifest version '{}' is not newer than current v{} — refusing rollback",
+            signed_ver, current_version
+        ));
+    }
+    Ok(signed_ver)
+}
+
 /// Parses a standard `sha256sum` manifest (`<64-hex>  <filename>`) and returns the lowercase
-/// expected SHA-256 hex digest for `asset_name`.
+/// expected SHA-256 hex digest for `asset_name`. Skips comments and malformed lines cleanly.
 pub fn parse_sha256sum_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
     for line in sums_text.lines() {
         let trimmed = line.trim();
@@ -64,11 +111,11 @@ pub fn parse_sha256sum_for_asset(sums_text: &str, asset_name: &str) -> Option<St
             continue;
         }
         let mut parts = trimmed.split_whitespace();
-        let hash = parts.next()?.to_ascii_lowercase();
-        let file_part = parts
-            .next()?
-            .trim_start_matches('*')
-            .trim_start_matches("./");
+        let (Some(raw_hash), Some(raw_file)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let hash = raw_hash.to_ascii_lowercase();
+        let file_part = raw_file.trim_start_matches('*').trim_start_matches("./");
         let base_name = std::path::Path::new(file_part)
             .file_name()
             .and_then(|n| n.to_str())
@@ -200,6 +247,9 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
         }
     }
 
+    // In-app binary self-updates apply to Windows portable `.exe` and Linux `.AppImage`.
+    // macOS releases ship as signed `.dmg`/`.pkg`/`.zip`/`.tar.gz` bundles, and Windows setup /
+    // Store APPX / Linux DEB, RPM & Snap packages update via their installers or GitHub Releases.
     #[cfg(target_os = "windows")]
     {
         if let Some(found) = candidates.iter().find(|(n, _)| {
@@ -208,23 +258,6 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
                 && l.ends_with(".exe")
                 && !l.contains("setup")
                 && !l.contains("installer")
-        }) {
-            return Some(found.clone());
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(found) = candidates.iter().find(|(n, _)| {
-            let l = n.to_lowercase();
-            asset_matches_current_arch(&l)
-                && (l.contains("macos") || l.contains("darwin"))
-                && !l.ends_with(".dmg")
-                && !l.ends_with(".pkg")
-                && !l.ends_with(".zip")
-                && !l.ends_with(".tar.gz")
-                && !l.ends_with(".blockmap")
-                && !l.ends_with(".sha256")
         }) {
             return Some(found.clone());
         }
@@ -419,6 +452,9 @@ where
     udeler_core::vault::verify_ed25519_signature(pubkey_hex, &sums_bytes, &sig_b64)?;
 
     let sums_text = String::from_utf8_lossy(&sums_bytes);
+    // Verify the signed `# version=<semver>` line matches `rel.tag_name` and is newer than current
+    verify_signed_manifest_version(env!("CARGO_PKG_VERSION"), &rel.tag_name, &sums_text)?;
+
     let expected_sha256 = parse_sha256sum_for_asset(&sums_text, asset_name).ok_or_else(|| {
         format!(
             "SHA256SUMS.txt did not contain a checksum for '{}' — refusing unverified update",
@@ -534,7 +570,7 @@ mod tests {
         assert!(validate_github_release_asset_url("https://evil.com/app.exe").is_err());
 
         let sums = format!(
-            "{}  Udeler-Reborn-linux-x86_64.AppImage\n{} *./Udeler-Reborn-windows-x86_64.exe\n",
+            "# version=4.1.0\nstray_single_token_line\n{}  Udeler-Reborn-linux-x86_64.AppImage\n{} *./Udeler-Reborn-windows-x86_64-portable.exe\n",
             "a".repeat(64),
             "B".repeat(64)
         );
@@ -543,7 +579,7 @@ mod tests {
             Some("a".repeat(64))
         );
         assert_eq!(
-            parse_sha256sum_for_asset(&sums, "Udeler-Reborn-windows-x86_64.exe"),
+            parse_sha256sum_for_asset(&sums, "Udeler-Reborn-windows-x86_64-portable.exe"),
             Some("b".repeat(64))
         );
         assert_eq!(parse_sha256sum_for_asset(&sums, "missing.exe"), None);
@@ -556,5 +592,43 @@ mod tests {
         assert!(!is_newer_release_version("4.1.0", "v4.1.0-rc.1"));
         assert!(is_newer_release_version("4.1.0-rc.1", "v4.1.0"));
         assert!(!is_newer_release_version("4.1.0", "v4.0.9"));
+
+        // Signed version binding anti-replay checks
+        let valid_manifest = format!(
+            "# version=4.1.0\n{}  Udeler-Reborn-linux-x86_64.AppImage\n",
+            "a".repeat(64)
+        );
+        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &valid_manifest).is_ok());
+
+        // Replay attack: old validly signed v4.0.0 manifest served under forged tag v4.1.0
+        let replayed_manifest = format!(
+            "# version=4.0.0\n{}  Udeler-Reborn-linux-x86_64.AppImage\n",
+            "a".repeat(64)
+        );
+        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &replayed_manifest).is_err());
+
+        // Missing signed version header MUST be rejected
+        let unsigned_ver_manifest =
+            format!("{}  Udeler-Reborn-linux-x86_64.AppImage\n", "a".repeat(64));
+        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &unsigned_ver_manifest).is_err());
+
+        // Signed version binding anti-replay checks
+        let valid_manifest = format!(
+            "# version=4.1.0\n{}  Udeler-Reborn-linux-x86_64.AppImage\n",
+            "a".repeat(64)
+        );
+        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &valid_manifest).is_ok());
+
+        // Replay attack: old validly signed v4.0.0 manifest served under forged tag v4.1.0
+        let replayed_manifest = format!(
+            "# version=4.0.0\n{}  Udeler-Reborn-linux-x86_64.AppImage\n",
+            "a".repeat(64)
+        );
+        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &replayed_manifest).is_err());
+
+        // Missing signed version header MUST be rejected
+        let unsigned_ver_manifest =
+            format!("{}  Udeler-Reborn-linux-x86_64.AppImage\n", "a".repeat(64));
+        assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &unsigned_ver_manifest).is_err());
     }
 }
