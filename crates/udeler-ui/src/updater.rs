@@ -196,6 +196,7 @@ pub fn cleanup_old_binary() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn asset_matches_current_arch(lower_name: &str) -> bool {
     let is_arm64_name = lower_name.contains("aarch64") || lower_name.contains("arm64");
     let is_x64_name = lower_name.contains("x86_64")
@@ -210,6 +211,7 @@ fn asset_matches_current_arch(lower_name: &str) -> bool {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String)> {
     let mut candidates: Vec<(String, String)> = Vec::new();
     for asset in assets {
@@ -255,7 +257,7 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
     }
 
     // In-app binary self-updates apply to Windows portable `.exe` and Linux `.AppImage`.
-    // macOS releases ship as signed `.dmg`/`.pkg`/`.zip`/`.tar.gz` bundles, and Windows setup /
+    // macOS releases ship as `.dmg`/`.pkg`/`.zip`/`.tar.gz` bundles, and Windows setup /
     // Store APPX / Linux DEB, RPM & Snap packages update via their installers or GitHub Releases.
     #[cfg(target_os = "windows")]
     {
@@ -270,6 +272,12 @@ fn select_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String
         }
     }
 
+    None
+}
+
+// macOS releases ship as `.dmg`/`.pkg`/`.zip`/`.tar.gz` bundles updated via GitHub Releases.
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn select_platform_asset(_assets: &[serde_json::Value]) -> Option<(String, String)> {
     None
 }
 
