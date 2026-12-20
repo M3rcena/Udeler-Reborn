@@ -1,15 +1,18 @@
 use futures_util::{SinkExt, StreamExt};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::process::Command;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
-use tracing::info;
+use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
+use tracing::{info, warn};
 use udeler_core::api::{ApiError, UdemyClient};
 use udeler_core::auth::AuthCredentials;
 use udeler_core::models::UserProfile;
+
+/// Maximum time to wait for the user to finish signing in inside the login browser window.
+const LOGIN_POLL_TIMEOUT: Duration = Duration::from_secs(8 * 60);
 
 #[derive(Error, Debug)]
 pub enum LoginError {
@@ -29,7 +32,7 @@ pub enum LoginError {
     Io(#[from] std::io::Error),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetectedBrowser {
     Chromium(PathBuf),
     Firefox(PathBuf),
@@ -94,19 +97,57 @@ impl AuthService {
         None
     }
 
-    /// Discovers an installed Chromium-based browser on the system.
-    pub fn find_chromium_binary() -> Option<PathBuf> {
-        // Check environment variable overrides for custom browser executable path
-        for env_var in ["CHROME_BIN", "UDELER_BROWSER", "BROWSER"] {
+    /// Classifies a browser executable path into Firefox/Gecko vs Chromium based on its filename.
+    pub fn classify_browser_binary(path: &Path) -> DetectedBrowser {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let stem = name.strip_suffix(".exe").unwrap_or(&name);
+        if stem.contains("firefox")
+            || stem.contains("librewolf")
+            || stem.contains("waterfox")
+            || stem.contains("floorp")
+            || stem == "zen"
+            || stem.starts_with("zen-")
+            || stem.starts_with("zen_")
+            || stem.contains("zen_browser")
+            || stem.ends_with(".zen")
+        {
+            DetectedBrowser::Firefox(path.to_path_buf())
+        } else {
+            DetectedBrowser::Chromium(path.to_path_buf())
+        }
+    }
+
+    /// Resolves an explicit browser override from `UDELER_BROWSER` or `CHROME_BIN` and classifies
+    /// it by binary name so Firefox overrides use the WebDriver BiDi path instead of Chromium flags.
+    /// Deliberately does NOT inspect `BROWSER`, which is commonly `xdg-open`, `wslview`, or `firefox`.
+    fn resolve_env_browser_override() -> Option<DetectedBrowser> {
+        for env_var in ["UDELER_BROWSER", "CHROME_BIN"] {
             if let Ok(val) = std::env::var(env_var) {
-                let p = PathBuf::from(val.trim());
-                if p.is_file() {
-                    return Some(p);
+                let trimmed = val.trim();
+                if trimmed.is_empty() {
+                    continue;
                 }
-                if let Some(in_path) = Self::find_in_path(val.trim()) {
-                    return Some(in_path);
+                let p = PathBuf::from(trimmed);
+                if p.is_file() {
+                    return Some(Self::classify_browser_binary(&p));
+                }
+                if let Some(in_path) = Self::find_in_path(trimmed) {
+                    return Some(Self::classify_browser_binary(&in_path));
                 }
             }
+        }
+        None
+    }
+
+    /// Discovers an installed Chromium-based browser on the system.
+    pub fn find_chromium_binary() -> Option<PathBuf> {
+        // Honor explicit browser overrides only when they resolve to a Chromium-compatible binary
+        if let Some(DetectedBrowser::Chromium(p)) = Self::resolve_env_browser_override() {
+            return Some(p);
         }
 
         // Probe standard platform-specific installation paths and default associations
@@ -195,6 +236,56 @@ impl AuthService {
 
         #[cfg(target_os = "windows")]
         {
+            // Check fixed installation directories first before PATH to avoid launching a
+            // planted binary from a user-writable PATH entry.
+            let program_files =
+                std::env::var("PROGRAMFILES").unwrap_or_else(|_| "C:\\Program Files".into());
+            let program_files_x86 = std::env::var("PROGRAMFILES(X86)")
+                .unwrap_or_else(|_| "C:\\Program Files (x86)".into());
+            let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
+
+            let mut paths = vec![
+                format!("{}\\Google\\Chrome\\Application\\chrome.exe", program_files),
+                format!(
+                    "{}\\Google\\Chrome\\Application\\chrome.exe",
+                    program_files_x86
+                ),
+                format!(
+                    "{}\\Microsoft\\Edge\\Application\\msedge.exe",
+                    program_files_x86
+                ),
+                format!(
+                    "{}\\Microsoft\\Edge\\Application\\msedge.exe",
+                    program_files
+                ),
+                format!(
+                    "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+                    program_files
+                ),
+                format!(
+                    "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+                    program_files_x86
+                ),
+                format!("{}\\Vivaldi\\Application\\vivaldi.exe", program_files),
+            ];
+            if !local_app_data.is_empty() {
+                paths.extend([
+                    format!(
+                        "{}\\Google\\Chrome\\Application\\chrome.exe",
+                        local_app_data
+                    ),
+                    format!(
+                        "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+                        local_app_data
+                    ),
+                    format!("{}\\Vivaldi\\Application\\vivaldi.exe", local_app_data),
+                    format!("{}\\Programs\\Opera\\opera.exe", local_app_data),
+                ]);
+            }
+            if let Some(found) = paths.into_iter().map(PathBuf::from).find(|p| p.is_file()) {
+                return Some(found);
+            }
+
             let candidates = [
                 "chrome.exe",
                 "msedge.exe",
@@ -207,48 +298,7 @@ impl AuthService {
                     return Some(p);
                 }
             }
-
-            let program_files =
-                std::env::var("PROGRAMFILES").unwrap_or_else(|_| "C:\\Program Files".into());
-            let program_files_x86 = std::env::var("PROGRAMFILES(X86)")
-                .unwrap_or_else(|_| "C:\\Program Files (x86)".into());
-            let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_default();
-
-            let paths = [
-                format!("{}\\Google\\Chrome\\Application\\chrome.exe", program_files),
-                format!(
-                    "{}\\Google\\Chrome\\Application\\chrome.exe",
-                    program_files_x86
-                ),
-                format!(
-                    "{}\\Google\\Chrome\\Application\\chrome.exe",
-                    local_app_data
-                ),
-                format!(
-                    "{}\\Microsoft\\Edge\\Application\\msedge.exe",
-                    program_files_x86
-                ),
-                format!(
-                    "{}\\Microsoft\\Edge\\Application\\msedge.exe",
-                    program_files
-                ),
-                format!(
-                    "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-                    program_files
-                ),
-                format!(
-                    "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-                    program_files_x86
-                ),
-                format!(
-                    "{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-                    local_app_data
-                ),
-                format!("{}\\Vivaldi\\Application\\vivaldi.exe", program_files),
-                format!("{}\\Vivaldi\\Application\\vivaldi.exe", local_app_data),
-                format!("{}\\Programs\\Opera\\opera.exe", local_app_data),
-            ];
-            paths.into_iter().map(PathBuf::from).find(|p| p.is_file())
+            None
         }
 
         #[cfg(target_os = "macos")]
@@ -299,6 +349,10 @@ impl AuthService {
     /// Detects a Firefox / Gecko browser supporting W3C WebDriver BiDi (`--remote-debugging-port`)
     /// across macOS, Linux, and Windows so users without a Chromium browser still get 1-click login.
     pub fn find_firefox_binary() -> Option<PathBuf> {
+        if let Some(DetectedBrowser::Firefox(p)) = Self::resolve_env_browser_override() {
+            return Some(p);
+        }
+
         #[cfg(target_os = "macos")]
         {
             let mac_apps = [
@@ -336,16 +390,13 @@ impl AuthService {
 
         #[cfg(target_os = "windows")]
         {
-            for bin in ["firefox.exe", "zen.exe", "librewolf.exe", "waterfox.exe"] {
-                if let Some(p) = Self::find_in_path(bin) {
-                    return Some(p);
-                }
-            }
+            // Check fixed installation directories first before PATH to avoid launching a
+            // planted binary from a user-writable PATH entry.
             let pf = std::env::var("PROGRAMFILES").unwrap_or_else(|_| "C:\\Program Files".into());
             let pf86 = std::env::var("PROGRAMFILES(X86)")
                 .unwrap_or_else(|_| "C:\\Program Files (x86)".into());
             let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
-            let paths = [
+            let mut paths = vec![
                 format!("{}\\Mozilla Firefox\\firefox.exe", pf),
                 format!("{}\\Mozilla Firefox\\firefox.exe", pf86),
                 format!("{}\\Firefox Developer Edition\\firefox.exe", pf),
@@ -353,9 +404,20 @@ impl AuthService {
                 format!("{}\\Zen Browser\\zen.exe", pf),
                 format!("{}\\LibreWolf\\librewolf.exe", pf),
                 format!("{}\\Waterfox\\waterfox.exe", pf),
-                format!("{}\\Mozilla Firefox\\firefox.exe", local_app),
             ];
-            paths.into_iter().map(PathBuf::from).find(|p| p.is_file())
+            if !local_app.is_empty() {
+                paths.push(format!("{}\\Mozilla Firefox\\firefox.exe", local_app));
+            }
+            if let Some(found) = paths.into_iter().map(PathBuf::from).find(|p| p.is_file()) {
+                return Some(found);
+            }
+
+            for bin in ["firefox.exe", "zen.exe", "librewolf.exe", "waterfox.exe"] {
+                if let Some(p) = Self::find_in_path(bin) {
+                    return Some(p);
+                }
+            }
+            None
         }
 
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -402,9 +464,13 @@ impl AuthService {
         }
     }
 
-    /// Finds any supported login browser: prefers Chromium (CDP `--app` popup) and falls back
-    /// seamlessly to Firefox / Gecko (W3C WebDriver BiDi).
+    /// Finds any supported login browser: honors explicit `UDELER_BROWSER` / `CHROME_BIN`
+    /// overrides classified by binary name, otherwise prefers Chromium (CDP `--app` popup)
+    /// and falls back seamlessly to Firefox / Gecko (W3C WebDriver BiDi).
     pub fn find_login_browser() -> Option<DetectedBrowser> {
+        if let Some(overridden) = Self::resolve_env_browser_override() {
+            return Some(overridden);
+        }
         if let Some(c) = Self::find_chromium_binary() {
             return Some(DetectedBrowser::Chromium(c));
         }
@@ -495,13 +561,142 @@ impl AuthService {
             .unwrap_or("")
     }
 
+    /// Clears session cookies and asks the browser to shut down gracefully over the active
+    /// CDP or WebDriver BiDi WebSocket so credentials are wiped from the temp profile before exit.
+    async fn cleanup_browser_session(
+        ws_stream: &mut WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+        req_id: &mut u64,
+        is_bidi: bool,
+    ) {
+        let clear_id = *req_id;
+        *req_id += 1;
+        let clear_cmd = if is_bidi {
+            serde_json::json!({
+                "id": clear_id,
+                "method": "storage.deleteCookies",
+                "params": {}
+            })
+        } else {
+            serde_json::json!({
+                "id": clear_id,
+                "method": "Storage.clearCookies"
+            })
+        };
+
+        if ws_stream
+            .send(Message::Text(clear_cmd.to_string().into()))
+            .await
+            .is_ok()
+        {
+            let clear_deadline = tokio::time::Instant::now() + Duration::from_millis(600);
+            while tokio::time::Instant::now() < clear_deadline {
+                let rem = clear_deadline.saturating_duration_since(tokio::time::Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                match tokio::time::timeout(rem, ws_stream.next()).await {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                            if val.get("id").and_then(|id| id.as_u64()) == Some(clear_id) {
+                                break;
+                            }
+                        }
+                    }
+                    Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) | Err(_) => {
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let close_id = *req_id;
+        *req_id += 1;
+        let close_cmd = if is_bidi {
+            serde_json::json!({
+                "id": close_id,
+                "method": "browser.close",
+                "params": {}
+            })
+        } else {
+            serde_json::json!({
+                "id": close_id,
+                "method": "Browser.close"
+            })
+        };
+
+        if ws_stream
+            .send(Message::Text(close_cmd.to_string().into()))
+            .await
+            .is_ok()
+        {
+            let close_deadline = tokio::time::Instant::now() + Duration::from_millis(600);
+            while tokio::time::Instant::now() < close_deadline {
+                let rem = close_deadline.saturating_duration_since(tokio::time::Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                match tokio::time::timeout(rem, ws_stream.next()).await {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                            if val.get("id").and_then(|id| id.as_u64()) == Some(close_id) {
+                                break;
+                            }
+                        }
+                    }
+                    Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) | Err(_) => {
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let _ = ws_stream.close(None).await;
+    }
+
+    /// Removes the temporary browser profile directory with retries and backoff so Windows
+    /// background helper processes have time to release file handles. Logs a warning if removal fails.
+    async fn remove_temp_profile_with_retries(temp_profile: tempfile::TempDir) {
+        let profile_path = temp_profile.keep();
+        let retry_delays_ms = [250u64, 350, 500, 750, 1000, 1500];
+        let mut last_err: Option<std::io::Error> = None;
+
+        for (attempt, delay_ms) in retry_delays_ms.iter().enumerate() {
+            match tokio::fs::remove_dir_all(&profile_path).await {
+                Ok(()) => return,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt + 1 < retry_delays_ms.len() {
+                        tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+                    }
+                }
+            }
+        }
+
+        if let Some(err) = last_err {
+            warn!(
+                "Failed to remove temporary login browser profile ({:?}) after {} attempts: {}",
+                profile_path.file_name().unwrap_or_default(),
+                retry_delays_ms.len(),
+                err
+            );
+        }
+    }
+
     /// Launches a temporary one-shot browser window for login, captures `access_token` via
     /// Chromium CDP (`Storage.getCookies`) or Firefox WebDriver BiDi (`storage.getCookies`),
-    /// validates the session live, and closes/deletes the temporary browser profile.
+    /// validates the session live, clears cookies, and closes/deletes the temporary browser profile.
     pub async fn spawn_login_popup(
         subdomain: Option<String>,
     ) -> Result<(String, UserProfile), LoginError> {
-        let detected = Self::find_login_browser().ok_or(LoginError::NoBrowserFound)?;
+        // Offload browser discovery (which may invoke `xdg-settings`/`xdg-mime` on Linux)
+        // so it never blocks a Tokio async worker thread.
+        let detected = tokio::task::spawn_blocking(Self::find_login_browser)
+            .await
+            .map_err(|e| LoginError::WindowError(format!("Browser detection task failed: {}", e)))?
+            .ok_or(LoginError::NoBrowserFound)?;
         let port = Self::find_free_port()?;
 
         let validated_sub = match subdomain {
@@ -554,7 +749,7 @@ impl AuthService {
 
                 for _ in 0..48 {
                     if let Ok(Some(_)) = child.try_wait() {
-                        drop(temp_profile);
+                        Self::remove_temp_profile_with_retries(temp_profile).await;
                         return Err(LoginError::Canceled);
                     }
                     if let Ok(resp) = http.get(&version_url).send().await {
@@ -574,7 +769,8 @@ impl AuthService {
 
                 let Some(ws_endpoint) = ws_url else {
                     let _ = child.kill().await;
-                    drop(temp_profile);
+                    let _ = child.wait().await;
+                    Self::remove_temp_profile_with_retries(temp_profile).await;
                     return Err(LoginError::WindowError(
                         "Timed out waiting for Chromium login browser to start remote debugging."
                             .into(),
@@ -609,13 +805,17 @@ impl AuthService {
                     .spawn()
                     .map_err(|e| LoginError::WindowError(e.to_string()))?;
 
-                // Wait for Firefox WebDriver BiDi loopback TCP listener to accept connections
+                // Wait for Firefox WebDriver BiDi loopback TCP listener to accept connections.
+                // On Windows and macOS Firefox's launcher process can re-exec and exit 0 while the
+                // real browser window continues starting up, so only abort early on non-zero exit.
                 let addr = format!("127.0.0.1:{}", port);
                 let mut ready = false;
                 for _ in 0..60 {
-                    if let Ok(Some(_)) = child.try_wait() {
-                        drop(temp_profile);
-                        return Err(LoginError::Canceled);
+                    if let Ok(Some(status)) = child.try_wait() {
+                        if !status.success() {
+                            Self::remove_temp_profile_with_retries(temp_profile).await;
+                            return Err(LoginError::Canceled);
+                        }
                     }
                     if tokio::net::TcpStream::connect(&addr).await.is_ok() {
                         ready = true;
@@ -626,7 +826,8 @@ impl AuthService {
 
                 if !ready {
                     let _ = child.kill().await;
-                    drop(temp_profile);
+                    let _ = child.wait().await;
+                    Self::remove_temp_profile_with_retries(temp_profile).await;
                     return Err(LoginError::WindowError(
                         "Timed out waiting for Firefox WebDriver BiDi to start.".into(),
                     ));
@@ -645,10 +846,15 @@ impl AuthService {
             Self::poll_browser_cookies_for_token(&ws_endpoint, &mut child, validated_sub, is_bidi)
                 .await;
 
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        drop(temp_profile);
+        // Allow graceful Browser.close / browser.close shutdown before force-killing
+        if tokio::time::timeout(Duration::from_millis(800), child.wait())
+            .await
+            .is_err()
+        {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+        Self::remove_temp_profile_with_retries(temp_profile).await;
 
         result
     }
@@ -685,9 +891,9 @@ impl AuthService {
             let init_deadline = tokio::time::Instant::now() + Duration::from_secs(20);
             let mut session_ready = false;
             while tokio::time::Instant::now() < init_deadline {
-                if let Ok(Some(_)) = child.try_wait() {
-                    return Err(LoginError::Canceled);
-                }
+                // Note: for Firefox BiDi do NOT abort on `child.try_wait()` because the
+                // launcher process on Windows/macOS may have re-execed and exited 0; rely on
+                // the BiDi WebSocket closing or timing out instead.
                 let rem = init_deadline.saturating_duration_since(tokio::time::Instant::now());
                 match tokio::time::timeout(rem.min(Duration::from_millis(500)), ws_stream.next())
                     .await
@@ -720,11 +926,25 @@ impl AuthService {
             }
         }
 
+        let overall_deadline = tokio::time::Instant::now() + LOGIN_POLL_TIMEOUT;
         let mut seen_invalid_tokens = std::collections::HashSet::new();
 
         loop {
-            if let Ok(Some(_)) = child.try_wait() {
+            if tokio::time::Instant::now() >= overall_deadline {
+                info!(
+                    "Login browser session timed out after {} seconds; closing window.",
+                    LOGIN_POLL_TIMEOUT.as_secs()
+                );
+                Self::cleanup_browser_session(&mut ws_stream, &mut req_id, is_bidi).await;
                 return Err(LoginError::Canceled);
+            }
+
+            // For Chromium we can check child exit directly; for Firefox BiDi, rely on
+            // WebSocket closure / deadline because the launcher PID can re-exec and exit 0.
+            if !is_bidi {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return Err(LoginError::Canceled);
+                }
             }
 
             let cmd = if is_bidi {
@@ -751,7 +971,8 @@ impl AuthService {
             let expected_id = req_id;
             req_id += 1;
 
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+            let deadline =
+                (tokio::time::Instant::now() + Duration::from_millis(1500)).min(overall_deadline);
             while tokio::time::Instant::now() < deadline {
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remaining.is_zero() {
@@ -800,16 +1021,22 @@ impl AuthService {
                                             {
                                                 Ok((creds, profile)) => {
                                                     info!(
-                                                            "Token verified successfully for user: {:?}",
-                                                            profile.title
-                                                        );
+                                                        "Token verified successfully (profile id: {})",
+                                                        profile.id
+                                                    );
+                                                    Self::cleanup_browser_session(
+                                                        &mut ws_stream,
+                                                        &mut req_id,
+                                                        is_bidi,
+                                                    )
+                                                    .await;
                                                     return Ok((creds.token.clone(), profile));
                                                 }
                                                 Err(e) => {
                                                     info!(
-                                                            "Candidate token not yet valid ({}). User may still be completing login. Continuing...",
-                                                            e
-                                                        );
+                                                        "Candidate token not yet valid ({}). User may still be completing login. Continuing...",
+                                                        e
+                                                    );
                                                     seen_invalid_tokens.insert(clean_val);
                                                 }
                                             }
@@ -820,10 +1047,7 @@ impl AuthService {
                             }
                         }
                     }
-                    Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
-                        return Err(LoginError::Canceled);
-                    }
-                    Ok(Some(Err(_))) => {
+                    Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) => {
                         return Err(LoginError::Canceled);
                     }
                     Err(_) => {
@@ -833,7 +1057,12 @@ impl AuthService {
                 }
             }
 
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            let sleep_dur = overall_deadline
+                .saturating_duration_since(tokio::time::Instant::now())
+                .min(Duration::from_millis(500));
+            if !sleep_dur.is_zero() {
+                tokio::time::sleep(sleep_dur).await;
+            }
         }
     }
 }
@@ -859,18 +1088,58 @@ mod tests {
 
     #[test]
     fn test_find_login_browser() {
-        let browser = AuthService::find_login_browser();
-        assert!(
-            browser.is_some(),
-            "Expected to discover at least one Chromium or Firefox browser"
-        );
-        let path = match browser.unwrap() {
+        // Gracefully skip on headless/container environments where no browser is installed
+        let Some(browser) = AuthService::find_login_browser() else {
+            return;
+        };
+        let path = match browser {
             DetectedBrowser::Chromium(p) | DetectedBrowser::Firefox(p) => p,
         };
         assert!(
             path.is_file(),
             "Discovered browser path should exist as a file"
         );
+    }
+
+    #[test]
+    fn test_classify_browser_binary() {
+        for firefox_path in [
+            "/usr/bin/firefox",
+            "/usr/bin/firefox-esr",
+            "/Applications/Firefox.app/Contents/MacOS/firefox",
+            "/Applications/Zen Browser.app/Contents/MacOS/zen",
+            "/var/lib/flatpak/exports/bin/app.zen_browser.zen",
+            "/var/lib/flatpak/exports/bin/io.gitlab.librewolf-community",
+            "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+            "C:\\Program Files\\LibreWolf\\librewolf.exe",
+            "C:\\Program Files\\Waterfox\\waterfox.exe",
+            "/usr/bin/floorp",
+        ] {
+            let p = PathBuf::from(firefox_path);
+            assert_eq!(
+                AuthService::classify_browser_binary(&p),
+                DetectedBrowser::Firefox(p.clone()),
+                "Expected {:?} to classify as Firefox",
+                firefox_path
+            );
+        }
+
+        for chromium_path in [
+            "/usr/bin/google-chrome",
+            "/usr/bin/chromium",
+            "/Applications/Arc.app/Contents/MacOS/Arc",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        ] {
+            let p = PathBuf::from(chromium_path);
+            assert_eq!(
+                AuthService::classify_browser_binary(&p),
+                DetectedBrowser::Chromium(p.clone()),
+                "Expected {:?} to classify as Chromium",
+                chromium_path
+            );
+        }
     }
 
     #[test]
