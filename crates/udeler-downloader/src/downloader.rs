@@ -113,6 +113,30 @@ pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
     resolve_ffmpeg_binary_with_override(None)
 }
 
+/// Normalizes a caption locale label (stripping `.vtt`, sanitizing) and deduplicates collisions
+/// (e.g. manual + auto-generated tracks for the same locale) by appending `_2`, `_3`, etc.
+fn dedupe_caption_locale(
+    raw_locale: &str,
+    used_lower: &mut std::collections::HashSet<String>,
+) -> String {
+    let trimmed = raw_locale.trim();
+    let without_ext =
+        if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".vtt") {
+            &trimmed[..trimmed.len() - 4]
+        } else {
+            trimmed
+        };
+    let base = sanitize_filename(without_ext);
+    let mut candidate = base.clone();
+    let mut n = 2usize;
+    while used_lower.contains(&candidate.to_ascii_lowercase()) {
+        candidate = format!("{}_{}", base, n);
+        n += 1;
+    }
+    used_lower.insert(candidate.to_ascii_lowercase());
+    candidate
+}
+
 /// Formats a lecture filename stem using an optional Experimental filename template
 /// (supporting `{index}`, `{title}`, `{chapter}`, `{course}`) while ALWAYS sanitizing
 /// every segment and appending ` [ID_{lecture_id}]` so offline tracking and path safety hold.
@@ -2162,18 +2186,13 @@ impl Downloader {
         // Retrieve and store WebVTT closed captions (bounded streaming + atomic .part + manifest)
         if !req.skip_subtitles {
             if let Some(captions) = &asset.captions {
+                let mut used_locales = std::collections::HashSet::new();
                 for (cap_idx, cap) in captions.iter().enumerate() {
                     if let Some(url) = cap.get_url() {
-                        let locale = cap
-                            .locale
-                            .as_deref()
-                            .or(cap.title.as_deref())
-                            .unwrap_or("unknown");
-                        let sub_path = target_dir.join(format!(
-                            "{}_{}.vtt",
-                            clean_lecture,
-                            sanitize_filename(locale)
-                        ));
+                        let locale_suffix =
+                            dedupe_caption_locale(cap.preferred_locale_label(), &mut used_locales);
+                        let sub_path =
+                            target_dir.join(format!("{}_{}.vtt", clean_lecture, locale_suffix));
                         let part_path =
                             blobs_dir.join(format!("sub_{}_{}.vtt.part", req.lecture_id, cap_idx));
                         self.download_bounded_resource_to_disk(
@@ -2779,5 +2798,25 @@ seg001.ts
         let safe = format_lecture_stem(Some("../../.."), "C", "Ch", 1, "Intro", 77);
         assert!(safe.ends_with(" [ID_77]"));
         assert!(!safe.contains(".."));
+    }
+
+    #[test]
+    fn test_dedupe_caption_locale_preserves_all_tracks() {
+        let mut used = std::collections::HashSet::new();
+        assert_eq!(dedupe_caption_locale("en_US.vtt", &mut used), "en_US");
+        // Second track with same locale (e.g. auto-generated) gets _2 instead of overwriting
+        assert_eq!(dedupe_caption_locale("en_us", &mut used), "en_us_2");
+        assert_eq!(dedupe_caption_locale("en_US", &mut used), "en_US_3");
+        assert_eq!(dedupe_caption_locale("el_GR", &mut used), "el_GR");
+
+        let cap = udeler_core::models::Caption {
+            file: None,
+            url: Some("https://cdn.example/sub.vtt".into()),
+            locale: Some("English".into()),
+            locale_id: Some("en_US".into()),
+            video_label: Some("English [Auto]".into()),
+            title: Some("English".into()),
+        };
+        assert_eq!(cap.preferred_locale_label(), "en_US");
     }
 }

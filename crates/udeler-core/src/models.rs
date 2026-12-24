@@ -149,12 +149,30 @@ pub struct Caption {
     pub file: Option<String>,
     pub url: Option<String>,
     pub locale: Option<String>,
+    #[serde(default)]
+    pub locale_id: Option<String>,
+    #[serde(default)]
+    pub video_label: Option<String>,
     pub title: Option<String>,
 }
 
 impl Caption {
     pub fn get_url(&self) -> Option<&str> {
         self.url.as_deref().or(self.file.as_deref())
+    }
+
+    /// Returns the best non-empty locale identifier (`locale_id` -> `locale` -> `title` -> `"unknown"`).
+    pub fn preferred_locale_label(&self) -> &str {
+        [
+            self.locale_id.as_deref(),
+            self.locale.as_deref(),
+            self.title.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("unknown")
     }
 }
 
