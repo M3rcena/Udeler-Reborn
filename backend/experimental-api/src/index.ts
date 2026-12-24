@@ -121,8 +121,16 @@ function getRequiredTermsVersion(env: Env): number {
   return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47 /* '/' */) {
+    end--;
+  }
+  return value.slice(0, end);
+}
+
 function getPublicBaseUrl(env: Env, reqUrl: URL): string {
-  const configured = (env.PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+  const configured = stripTrailingSlashes((env.PUBLIC_BASE_URL || "").trim());
   if (configured) return configured;
   return `${reqUrl.protocol}//${reqUrl.host}`;
 }
@@ -717,7 +725,7 @@ async function handleAuthLogout(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const path = stripTrailingSlashes(url.pathname) || "/";
 
     // Opportunistic cleanup of expired ephemeral rows without adding response latency
     ctx.waitUntil(cleanupExpiredEphemeralRows(env).catch(() => {}));
