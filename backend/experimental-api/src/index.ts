@@ -239,7 +239,12 @@ async function exchangeDiscordOAuth(
   code: string,
   redirectUri: string,
   env: Env
-): Promise<{ providerUserId: string; username: string; displayName: string; avatarUrl: string | null }> {
+): Promise<{
+  providerUserId: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+}> {
   if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET) {
     throw new Error("Discord OAuth is not configured on this server.");
   }
@@ -298,7 +303,12 @@ async function exchangeGitHubOAuth(
   code: string,
   redirectUri: string,
   env: Env
-): Promise<{ providerUserId: string; username: string; displayName: string; avatarUrl: string | null }> {
+): Promise<{
+  providerUserId: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+}> {
   if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
     throw new Error("GitHub OAuth is not configured on this server.");
   }
@@ -383,7 +393,11 @@ async function handleAuthStart(url: URL, env: Env): Promise<Response> {
 
   if (provider === "discord") {
     if (!env.DISCORD_CLIENT_ID) {
-      return htmlResponse("Discord Not Configured", "DISCORD_CLIENT_ID is not set on this backend.", 503);
+      return htmlResponse(
+        "Discord Not Configured",
+        "DISCORD_CLIENT_ID is not set on this backend.",
+        503
+      );
     }
     const authUrl = new URL("https://discord.com/oauth2/authorize");
     authUrl.searchParams.set("client_id", env.DISCORD_CLIENT_ID);
@@ -396,7 +410,11 @@ async function handleAuthStart(url: URL, env: Env): Promise<Response> {
   }
 
   if (!env.GITHUB_CLIENT_ID) {
-    return htmlResponse("GitHub Not Configured", "GITHUB_CLIENT_ID is not set on this backend.", 503);
+    return htmlResponse(
+      "GitHub Not Configured",
+      "GITHUB_CLIENT_ID is not set on this backend.",
+      503
+    );
   }
   const authUrl = new URL("https://github.com/login/oauth/authorize");
   authUrl.searchParams.set("client_id", env.GITHUB_CLIENT_ID);

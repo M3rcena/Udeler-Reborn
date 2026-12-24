@@ -10,14 +10,14 @@ Udeler Reborn is a community-driven, open-source **Pure Rust + Slint** desktop a
 
 Udeler Reborn v4 is organized as a Cargo workspace with 4 modular crates:
 
-| Path | Responsibility |
-| --- | --- |
-| `crates/udeler-core` | Udemy API client (`reqwest` + `rustls`), auth credentials, settings, multi-account profiles, AES-256-GCM Vault (`ring`), SHA-256 manifests, and compile-time embedded i18n (`build.rs`) |
-| `crates/udeler-downloader` | Concurrent Tokio download queue, Range resume, non-DRM HLS (`.m3u8`) fetcher, bandwidth throttling, schedule windows, quiz/coding-exercise offline export, and parallel Vault V2 encryption |
-| `crates/udeler-auth-webview` | One-shot Chromium CDP browser login helper for Personal Udemy and Udemy Business accounts |
-| `crates/udeler-ui` | Native Slint GPU/software GUI (`ui/*.slint`), authenticated loopback video player, in-app Article Reader & interactive Quiz/Coding Exercise runner, cross-platform system tray, single-instance lock, and Discord Rich Presence |
-| `locales/` | JSON translation files (`EnglishUS.json` is the source locale; all files in `locales/` are auto-embedded at compile time) |
-| `scripts/` | Zero-dependency Node TypeScript helpers (`crowdin-upload-source.ts`, `crowdin-pull.ts`) for translation sync |
+| Path                         | Responsibility                                                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/udeler-core`         | Udemy API client (`reqwest` + `rustls`), auth credentials, settings, multi-account profiles, AES-256-GCM Vault (`ring`), SHA-256 manifests, and compile-time embedded i18n (`build.rs`)                                         |
+| `crates/udeler-downloader`   | Concurrent Tokio download queue, Range resume, non-DRM HLS (`.m3u8`) fetcher, bandwidth throttling, schedule windows, quiz/coding-exercise offline export, and parallel Vault V2 encryption                                     |
+| `crates/udeler-auth-webview` | One-shot Chromium CDP browser login helper for Personal Udemy and Udemy Business accounts                                                                                                                                       |
+| `crates/udeler-ui`           | Native Slint GPU/software GUI (`ui/*.slint`), authenticated loopback video player, in-app Article Reader & interactive Quiz/Coding Exercise runner, cross-platform system tray, single-instance lock, and Discord Rich Presence |
+| `locales/`                   | JSON translation files (`EnglishUS.json` is the source locale; all files in `locales/` are auto-embedded at compile time)                                                                                                       |
+| `scripts/`                   | Zero-dependency Node TypeScript helpers (`crowdin-upload-source.ts`, `crowdin-pull.ts`) for translation sync                                                                                                                    |
 
 ---
 
@@ -69,6 +69,7 @@ cargo test --workspace
 ```
 
 If you modified any `.slint` files:
+
 - Format them with `slint-lsp format -i crates/udeler-ui/ui/*.slint` and verify **0 Slint LSP diagnostics**.
 - Wire all new user-facing UI strings through `I18n.t("section.key", "English Fallback")` and add the matching keys to `locales/EnglishUS.json`.
 - Keep the dependency tree free of `openssl-sys`, `gtk-sys`, and `aws-lc-sys` so Windows, macOS, and Linux builds stay portable and self-contained.

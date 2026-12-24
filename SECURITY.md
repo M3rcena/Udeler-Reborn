@@ -4,11 +4,11 @@
 
 Only the active **Udeler Reborn v4 (Pure Rust + Slint)** release stream receives full security patches, dependency updates, and audits.
 
-| Version | Status | Notes |
-| --- | --- | --- |
-| **4.x.x** | ✅ Supported | Active Pure Rust + Slint codebase — full security patches and dependency updates. |
-| **3.x.x** | ⚠️ Legacy | Legacy Electron/TypeScript codebase — upgrade to v4 for ongoing security maintenance. |
-| **2.x.x / 1.x.x** | ❌ Unsupported | End of Life (EOL). |
+| Version           | Status         | Notes                                                                                 |
+| ----------------- | -------------- | ------------------------------------------------------------------------------------- |
+| **4.x.x**         | ✅ Supported   | Active Pure Rust + Slint codebase — full security patches and dependency updates.     |
+| **3.x.x**         | ⚠️ Legacy      | Legacy Electron/TypeScript codebase — upgrade to v4 for ongoing security maintenance. |
+| **2.x.x / 1.x.x** | ❌ Unsupported | End of Life (EOL).                                                                    |
 
 ---
 
@@ -24,7 +24,7 @@ Udeler Reborn is designed around local-first privacy and minimal attack surface:
 - **Path Traversal Protection:** All instructor-supplied course, chapter, lecture, subtitle, and attachment names are sanitized (blocking `..`, control/bidi characters, Windows reserved device names, and overly long UTF-8 paths) and validated against a canonicalized download-root containment check before writing.
 - **Automatic Log Redaction:** Exported diagnostic logs automatically redact user home directory paths (`~`), strip URL query strings/signed tokens, and scrub access tokens before saving.
 - **DRM & Content Integrity:** Udeler never attempts to bypass or strip DRM (Widevine/FairPlay); DRM-protected streams are detected and skipped cleanly. Downloaded files are verified via per-drive SHA-256 integrity manifests (`.udeler-manifest.json`), and hash/size mismatches are quarantined to `.udeler-quarantine` instead of silently deleted.
-- **Verified Self-Updates & Release Signing:** The in-app updater enforces HTTPS + GitHub release host allowlists across all redirects, a 250 MB size cap, fail-closed Ed25519 signature verification (`SHA256SUMS.txt.sig`) against a pinned release public key, signed `# version=<semver>` anti-rollback binding inside `SHA256SUMS.txt`, and constant-time SHA-256 verification before replacing the executable. *(Accepted trade-offs: (1) because `SHA256SUMS.txt` binds the release version without a signed expiry/timestamp, an attacker controlling release metadata cannot forge a tag or downgrade a client, but could still serve an older validly signed release that is newer than what the client currently runs — e.g. signed `4.1.0` to a `4.0.0` user when `4.3.0` is current — closing that freeze window would require signed timestamp/expiry metadata; (2) as a free open-source project without paid commercial OS signing certificates, Windows SmartScreen and macOS Gatekeeper may prompt on unsigned builds — always verify downloads against the official GitHub Release `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`.)*
+- **Verified Self-Updates & Release Signing:** The in-app updater enforces HTTPS + GitHub release host allowlists across all redirects, a 250 MB size cap, fail-closed Ed25519 signature verification (`SHA256SUMS.txt.sig`) against a pinned release public key, signed `# version=<semver>` anti-rollback binding inside `SHA256SUMS.txt`, and constant-time SHA-256 verification before replacing the executable. _(Accepted trade-offs: (1) because `SHA256SUMS.txt` binds the release version without a signed expiry/timestamp, an attacker controlling release metadata cannot forge a tag or downgrade a client, but could still serve an older validly signed release that is newer than what the client currently runs — e.g. signed `4.1.0` to a `4.0.0` user when `4.3.0` is current — closing that freeze window would require signed timestamp/expiry metadata; (2) as a free open-source project without paid commercial OS signing certificates, Windows SmartScreen and macOS Gatekeeper may prompt on unsigned builds — always verify downloads against the official GitHub Release `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`.)_
 
 ---
 
