@@ -3,6 +3,7 @@ old/
 .DS_Store
 *.log*
 .env.crowdin
+.crowdin-upload-cache.json
 crowdin-export/
 crowdin-pulled/
 backend/experimental-api/node_modules/

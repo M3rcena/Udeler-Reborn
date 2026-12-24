@@ -17,12 +17,14 @@
  *   CROWDIN_TOKEN=your_personal_access_token
  */
 
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const SOURCE_PATH = path.join(REPO_ROOT, "locales", "EnglishUS.json");
 const ENV_FILE = path.join(REPO_ROOT, ".env.crowdin");
+const CACHE_FILE = path.join(REPO_ROOT, ".crowdin-upload-cache.json");
 const CROWDIN_SOURCE_NAME = "EnglishUS.json";
 
 const STEM_TO_CROWDIN_LANG: Record<string, string> = {
@@ -118,6 +120,60 @@ function countLeafStrings(obj: Record<string, unknown>): number {
   return count;
 }
 
+function sha256(content: string): string {
+  return crypto.createHash("sha256").update(content, "utf-8").digest("hex");
+}
+
+function flattenLeaves(obj: Record<string, unknown>, prefix = ""): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === "_meta") continue;
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (typeof v === "string") {
+      out[key] = v;
+    } else if (v && typeof v === "object" && !Array.isArray(v)) {
+      Object.assign(out, flattenLeaves(v as Record<string, unknown>, key));
+    }
+  }
+  return out;
+}
+
+function unflattenLeaves(flat: Record<string, string>): Record<string, unknown> {
+  const root: Record<string, unknown> = {};
+  for (const [dotKey, value] of Object.entries(flat)) {
+    const parts = dotKey.split(".");
+    let cur = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const part = parts[i];
+      if (!cur[part] || typeof cur[part] !== "object") {
+        cur[part] = {};
+      }
+      cur = cur[part] as Record<string, unknown>;
+    }
+    cur[parts[parts.length - 1]] = value;
+  }
+  return root;
+}
+
+interface UploadCache {
+  sourceSha256?: string;
+  sourceFileId?: number;
+  translations?: Record<string, { approved?: boolean; strings: Record<string, string> }>;
+}
+
+function loadCache(): UploadCache {
+  if (!fs.existsSync(CACHE_FILE)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(CACHE_FILE, "utf-8")) as UploadCache;
+  } catch {
+    return {};
+  }
+}
+
+function saveCache(cache: UploadCache): void {
+  fs.writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 2) + "\n", "utf-8");
+}
+
 async function crowdinJson<T>(
   method: string,
   url: string,
@@ -164,12 +220,14 @@ function parseArgs(): {
   translationsDir: string | null;
   autoApprove: boolean;
   onlyLang: string | null;
+  force: boolean;
 } {
   const args = process.argv.slice(2);
   let dryRun = false;
   let translationsDir: string | null = null;
   let autoApprove = false;
   let onlyLang: string | null = null;
+  let force = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--dry-run") {
@@ -180,18 +238,21 @@ function parseArgs(): {
       onlyLang = args[++i].trim().toLowerCase();
     } else if (args[i] === "--auto-approve") {
       autoApprove = true;
+    } else if (args[i] === "--force") {
+      force = true;
     } else if (args[i] === "--help" || args[i] === "-h") {
       console.log(
-        "Usage: node scripts/crowdin-upload-source.ts [--dry-run] [--with-translations <dir>] [--lang <stem|code>] [--auto-approve]\n\n" +
+        "Usage: node scripts/crowdin-upload-source.ts [--dry-run] [--with-translations <dir>] [--lang <stem|code>] [--auto-approve] [--force]\n\n" +
           "  --dry-run                   Validate & strip _meta locally without calling Crowdin\n" +
-          "  --with-translations <dir>   Also upload translated JSONs from <dir> (automatically strips _meta)\n" +
+          "  --with-translations <dir>   Also upload new/changed translated strings from <dir> in parallel\n" +
           "  --lang <stem|code>          Limit --with-translations to a single language (e.g. Greek or el)\n" +
-          "  --auto-approve              Mark uploaded translations as approved on Crowdin"
+          "  --auto-approve              Mark uploaded translations as approved on Crowdin\n" +
+          "  --force                     Ignore local incremental cache and upload all strings"
       );
       process.exit(0);
     }
   }
-  return { dryRun, translationsDir, autoApprove, onlyLang };
+  return { dryRun, translationsDir, autoApprove, onlyLang, force };
 }
 
 function matchesOnlyLang(file: string, onlyLang: string | null): boolean {
@@ -202,7 +263,7 @@ function matchesOnlyLang(file: string, onlyLang: string | null): boolean {
 }
 
 async function main(): Promise<void> {
-  const { dryRun, translationsDir, autoApprove, onlyLang } = parseArgs();
+  const { dryRun, translationsDir, autoApprove, onlyLang, force } = parseArgs();
 
   if (!fs.existsSync(SOURCE_PATH)) {
     throw new Error(`Source locale not found: ${SOURCE_PATH}`);
@@ -212,28 +273,39 @@ async function main(): Promise<void> {
   const cleanSource = stripMeta(rawSource);
   const keyCount = countLeafStrings(cleanSource);
   const payload = JSON.stringify(cleanSource, null, 2) + "\n";
+  const sourceHash = sha256(payload);
+  const cache = loadCache();
+  cache.translations = cache.translations || {};
 
   if (dryRun) {
+    const srcStatus =
+      !force && cache.sourceSha256 === sourceHash ? "unchanged (cached)" : "would upload";
     console.log(
-      `\x1b[32m✔ Dry run OK: ${CROWDIN_SOURCE_NAME} ready (${keyCount} strings, _meta stripped).\x1b[0m`
+      `\x1b[32m✔ Dry run OK: ${CROWDIN_SOURCE_NAME} ready (${keyCount} strings, _meta stripped, ${srcStatus}).\x1b[0m`
     );
     if (translationsDir && fs.existsSync(translationsDir)) {
       const files = fs
         .readdirSync(translationsDir)
         .filter(
           (f) => f.endsWith(".json") && f !== CROWDIN_SOURCE_NAME && matchesOnlyLang(f, onlyLang)
-        );
+        )
+        .sort();
       for (const file of files) {
         const stem = path.basename(file, ".json");
         const langId = STEM_TO_CROWDIN_LANG[stem.toLowerCase()] || stem;
-        const doc = stripMeta(
+        const flat = flattenLeaves(
           JSON.parse(fs.readFileSync(path.join(translationsDir, file), "utf-8")) as Record<
             string,
             unknown
           >
         );
+        const prev = cache.translations[langId];
+        const needFull = force || !prev || (autoApprove && !prev.approved);
+        const deltaCount = needFull
+          ? Object.keys(flat).length
+          : Object.entries(flat).filter(([k, v]) => prev.strings[k] !== v).length;
         console.log(
-          `  • ${file} -> Crowdin language '${langId}' (${countLeafStrings(doc)} strings, _meta stripped)`
+          `  • ${file} -> Crowdin '${langId}' (${deltaCount}/${Object.keys(flat).length} string(s) to upload)`
         );
       }
     }
@@ -243,38 +315,50 @@ async function main(): Promise<void> {
   const { projectId, token } = loadCredentials();
   const filesUrl = `https://api.crowdin.com/api/v2/projects/${projectId}/files`;
 
-  console.log(
-    `\x1b[36mℹ Uploading ${CROWDIN_SOURCE_NAME} (${keyCount} strings, _meta stripped)...\x1b[0m`
-  );
-  const storageId = await uploadToStorage(token, CROWDIN_SOURCE_NAME, payload);
-
-  const listRes = await crowdinJson<{ data: Array<{ data: { id: number; name: string } }> }>(
-    "GET",
-    `${filesUrl}?limit=100`,
-    token
-  );
-  const existing = listRes.data.find((f) => f.data.name === CROWDIN_SOURCE_NAME);
-
   let sourceFileId: number;
-  if (existing) {
-    sourceFileId = existing.data.id;
-    await crowdinJson("PUT", `${filesUrl}/${sourceFileId}`, token, {
-      storageId,
-      updateOption: "keep_translations_and_approvals",
-    });
+  if (!force && cache.sourceSha256 === sourceHash && typeof cache.sourceFileId === "number") {
+    sourceFileId = cache.sourceFileId;
     console.log(
-      `\x1b[32m✔ Updated existing Crowdin source file ${CROWDIN_SOURCE_NAME} (fileId=${sourceFileId}).\x1b[0m`
+      `\x1b[90m↷ Skipped ${CROWDIN_SOURCE_NAME} (unchanged since last upload, fileId=${sourceFileId}). Use --force to re-upload.\x1b[0m`
     );
   } else {
-    const created = await crowdinJson<{ data: { id: number } }>("POST", filesUrl, token, {
-      storageId,
-      name: CROWDIN_SOURCE_NAME,
-      type: "json",
-    });
-    sourceFileId = created.data.id;
     console.log(
-      `\x1b[32m✔ Created Crowdin source file ${CROWDIN_SOURCE_NAME} (fileId=${sourceFileId}).\x1b[0m`
+      `\x1b[36mℹ Uploading ${CROWDIN_SOURCE_NAME} (${keyCount} strings, _meta stripped)...\x1b[0m`
     );
+    const [storageId, listRes] = await Promise.all([
+      uploadToStorage(token, CROWDIN_SOURCE_NAME, payload),
+      crowdinJson<{ data: Array<{ data: { id: number; name: string } }> }>(
+        "GET",
+        `${filesUrl}?limit=100`,
+        token
+      ),
+    ]);
+    const existing = listRes.data.find((f) => f.data.name === CROWDIN_SOURCE_NAME);
+
+    if (existing) {
+      sourceFileId = existing.data.id;
+      await crowdinJson("PUT", `${filesUrl}/${sourceFileId}`, token, {
+        storageId,
+        updateOption: "keep_translations_and_approvals",
+      });
+      console.log(
+        `\x1b[32m✔ Updated existing Crowdin source file ${CROWDIN_SOURCE_NAME} (fileId=${sourceFileId}).\x1b[0m`
+      );
+    } else {
+      const created = await crowdinJson<{ data: { id: number } }>("POST", filesUrl, token, {
+        storageId,
+        name: CROWDIN_SOURCE_NAME,
+        type: "json",
+      });
+      sourceFileId = created.data.id;
+      console.log(
+        `\x1b[32m✔ Created Crowdin source file ${CROWDIN_SOURCE_NAME} (fileId=${sourceFileId}).\x1b[0m`
+      );
+    }
+
+    cache.sourceSha256 = sourceHash;
+    cache.sourceFileId = sourceFileId;
+    saveCache(cache);
   }
 
   if (translationsDir) {
@@ -288,33 +372,72 @@ async function main(): Promise<void> {
       )
       .sort();
 
-    for (const file of files) {
-      const stem = path.basename(file, ".json");
-      const langId = STEM_TO_CROWDIN_LANG[stem.toLowerCase()] || stem;
-      const raw = JSON.parse(fs.readFileSync(path.join(translationsDir, file), "utf-8")) as Record<
-        string,
-        unknown
-      >;
-      const clean = stripMeta(raw);
-      const count = countLeafStrings(clean);
-      if (count === 0) continue;
+    // Upload all changed languages in parallel (sending only new/changed strings unless --force or --auto-approve upgrade)
+    await Promise.all(
+      files.map(async (file) => {
+        const stem = path.basename(file, ".json");
+        const langId = STEM_TO_CROWDIN_LANG[stem.toLowerCase()] || stem;
+        const raw = JSON.parse(
+          fs.readFileSync(path.join(translationsDir, file), "utf-8")
+        ) as Record<string, unknown>;
+        const flat = flattenLeaves(raw);
+        const totalCount = Object.keys(flat).length;
+        if (totalCount === 0) return;
 
-      const trStorageId = await uploadToStorage(token, file, JSON.stringify(clean, null, 2) + "\n");
-      await crowdinJson(
-        "POST",
-        `https://api.crowdin.com/api/v2/projects/${projectId}/translations/${encodeURIComponent(langId)}`,
-        token,
-        {
-          storageId: trStorageId,
-          fileId: sourceFileId,
-          importEqSuggestions: false,
-          autoApproveImported: autoApprove,
+        const prev = cache.translations?.[langId];
+        const needFull = force || !prev || (autoApprove && !prev.approved);
+        const deltaFlat: Record<string, string> = {};
+        if (needFull) {
+          Object.assign(deltaFlat, flat);
+        } else {
+          for (const [k, v] of Object.entries(flat)) {
+            if (prev.strings[k] !== v) {
+              deltaFlat[k] = v;
+            }
+          }
         }
-      );
-      console.log(
-        `\x1b[32m✔ Uploaded ${file} (${count} strings, _meta stripped) -> Crowdin '${langId}'\x1b[0m`
-      );
-    }
+
+        const deltaCount = Object.keys(deltaFlat).length;
+        if (deltaCount === 0) {
+          console.log(
+            `\x1b[90m↷ Skipped ${file} -> Crowdin '${langId}' (all ${totalCount} strings unchanged).\x1b[0m`
+          );
+          return;
+        }
+
+        const uploadDoc = unflattenLeaves(deltaFlat);
+        const trStorageId = await uploadToStorage(
+          token,
+          file,
+          JSON.stringify(uploadDoc, null, 2) + "\n"
+        );
+        await crowdinJson(
+          "POST",
+          `https://api.crowdin.com/api/v2/projects/${projectId}/translations/${encodeURIComponent(langId)}`,
+          token,
+          {
+            storageId: trStorageId,
+            fileId: sourceFileId,
+            // Include identical brand/technical strings ("PRO", "Discord Rich Presence", "VTT → SRT", etc.)
+            // so Crowdin reaches 100% instead of stopping at 99%.
+            importEqSuggestions: true,
+            autoApproveImported: autoApprove,
+          }
+        );
+
+        cache.translations![langId] = {
+          approved: autoApprove || Boolean(prev?.approved),
+          strings: flat,
+        };
+        const modeLabel = deltaCount === totalCount ? "full" : "delta";
+        const approveLabel = autoApprove ? ", auto-approved" : "";
+        console.log(
+          `\x1b[32m✔ Uploaded ${file} (${deltaCount}/${totalCount} strings, ${modeLabel}${approveLabel}) -> Crowdin '${langId}'\x1b[0m`
+        );
+      })
+    );
+
+    saveCache(cache);
   }
 }
 
