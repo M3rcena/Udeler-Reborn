@@ -34,6 +34,7 @@ import {
     ArticleReaderModal,
     QuizModal,
     SplashWindow,
+    ExperimentalTermsModal,
 } from "./modals_system.slint";
 
 export {
@@ -181,6 +182,20 @@ export component MainWindow inherits Window {
     in-out property <bool> setting_vault_mode: false;
     in-out property <bool> setting_allow_insecure_vault: false;
     in-out property <bool> vault_headless_fallback: false;
+    in-out property <bool> setting_experimental_enabled: false;
+    in-out property <bool> experimental_linked: false;
+    in-out property <string> experimental_provider: "";
+    in-out property <string> experimental_username: "";
+    in-out property <bool> experimental_verified_online: false;
+    in-out property <bool> experimental_terms_accepted: false;
+    in-out property <int> experimental_terms_version: 1;
+    in-out property <string> experimental_terms_title: "Experimental Zone Terms & Liability Waiver (v1)";
+    in-out property <string> experimental_terms_text: "";
+    in-out property <bool> experimental_is_linking: false;
+    in-out property <bool> experimental_is_verifying: false;
+    in-out property <string> experimental_status_text: "";
+    in-out property <bool> experimental_is_error: false;
+    in-out property <bool> show_experimental_terms_modal: false;
     in-out property <string> settings_save_status: "";
     in-out property <bool> has_unsaved_settings: false;
     in-out property <bool> show_unsaved_dialog: false;
@@ -295,6 +310,13 @@ export component MainWindow inherits Window {
     callback run_garbage_collector();
     callback move_downloads_folder();
     callback export_debug_logs();
+    callback experimental_link_account(string);
+    callback experimental_cancel_link();
+    callback experimental_verify_online();
+    callback experimental_open_terms();
+    callback experimental_accept_terms();
+    callback experimental_unlink_account();
+    callback experimental_toggle_enabled(bool);
     callback active_tab_changed(int);
 
     // Global Keyboard Shortcut Handler (Ctrl+K to open search, Esc to close)
@@ -315,6 +337,10 @@ export component MainWindow inherits Window {
             }
             if (event.text == Key.Escape && root.show_drive_picker_modal) {
                 root.cancel_drive_picker();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_experimental_terms_modal && !root.experimental_is_verifying) {
+                root.show_experimental_terms_modal = false;
                 return accept;
             }
             if (event.text == Key.Escape && root.show_health_modal) {
@@ -1223,6 +1249,17 @@ export component MainWindow inherits Window {
                 setting_vault_mode <=> root.setting_vault_mode;
                 setting_allow_insecure_vault <=> root.setting_allow_insecure_vault;
                 vault_headless_fallback: root.vault_headless_fallback;
+                setting_experimental_enabled <=> root.setting_experimental_enabled;
+                experimental_linked: root.experimental_linked;
+                experimental_provider: root.experimental_provider;
+                experimental_username: root.experimental_username;
+                experimental_verified_online: root.experimental_verified_online;
+                experimental_terms_accepted: root.experimental_terms_accepted;
+                experimental_terms_version: root.experimental_terms_version;
+                experimental_is_linking: root.experimental_is_linking;
+                experimental_is_verifying: root.experimental_is_verifying;
+                experimental_status_text: root.experimental_status_text;
+                experimental_is_error: root.experimental_is_error;
                 settings_save_status <=> root.settings_save_status;
                 has_unsaved_settings <=> root.has_unsaved_settings;
                 storage_volumes <=> root.storage_volumes;
@@ -1242,6 +1279,12 @@ export component MainWindow inherits Window {
                 select_language(code) => { root.select_language(code); }
                 run_health_scan => { root.run_health_scan(); }
                 export_debug_logs => { root.export_debug_logs(); }
+                experimental_link_account(p) => { root.experimental_link_account(p); }
+                experimental_cancel_link => { root.experimental_cancel_link(); }
+                experimental_verify_online => { root.experimental_verify_online(); }
+                experimental_open_terms => { root.experimental_open_terms(); }
+                experimental_unlink_account => { root.experimental_unlink_account(); }
+                experimental_toggle_enabled(v) => { root.experimental_toggle_enabled(v); }
             }
 
             // Tab 3: About & Credits
@@ -1405,5 +1448,20 @@ export component MainWindow inherits Window {
         quiz_review => { root.quiz_review(); }
         quiz_copy_text(target, txt) => { root.quiz_copy_text(target, txt); }
         open_external_url(url) => { root.open_external_url(url); }
+    }
+
+    if root.show_experimental_terms_modal: ExperimentalTermsModal {
+        show_experimental_terms_modal <=> root.show_experimental_terms_modal;
+        provider_label: root.experimental_provider;
+        username: root.experimental_username;
+        terms_version: root.experimental_terms_version;
+        terms_title: root.experimental_terms_title;
+        terms_text: root.experimental_terms_text;
+        is_linked: root.experimental_linked;
+        already_accepted: root.experimental_terms_accepted;
+        is_submitting: root.experimental_is_verifying;
+        error_text: root.experimental_is_error ? root.experimental_status_text : "";
+
+        accept_terms => { root.experimental_accept_terms(); }
     }
 }

@@ -5,4 +5,8 @@ old/
 .env.crowdin
 crowdin-export/
 crowdin-pulled/
+backend/experimental-api/node_modules/
+backend/experimental-api/.wrangler/
+backend/experimental-api/.dev.vars
+backend/experimental-api/wrangler.toml
 

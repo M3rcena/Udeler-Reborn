@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod experimental;
 pub mod i18n;
 pub mod manifest;
 pub mod models;

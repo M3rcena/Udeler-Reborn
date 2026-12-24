@@ -11,7 +11,7 @@ export component SettingsTab {
     width: 100%;
     height: 100%;
 
-    in-out property <int> settings_category: 0; // 0: Downloads & Network, 1: Storage & Drives, 2: Appearance, 3: Privacy & Integrations, 4: Diagnostics
+    in-out property <int> settings_category: 0; // 0: Downloads & Network, 1: Storage & Drives, 2: Appearance, 3: Privacy & Integrations, 4: Diagnostics, 5: Experimental Zone
     in-out property <string> user_name: "Guest";
     in-out property <bool> is_dark_mode <=> Theme.is_dark;
     in-out property <int> theme_preset <=> Theme.preset;
@@ -34,6 +34,17 @@ export component SettingsTab {
     in-out property <bool> setting_vault_mode: false;
     in-out property <bool> setting_allow_insecure_vault: false;
     in property <bool> vault_headless_fallback: false;
+    in-out property <bool> setting_experimental_enabled: false;
+    in property <bool> experimental_linked: false;
+    in property <string> experimental_provider: "";
+    in property <string> experimental_username: "";
+    in property <bool> experimental_verified_online: false;
+    in property <bool> experimental_terms_accepted: false;
+    in property <int> experimental_terms_version: 1;
+    in property <bool> experimental_is_linking: false;
+    in property <bool> experimental_is_verifying: false;
+    in property <string> experimental_status_text: "";
+    in property <bool> experimental_is_error: false;
     in-out property <string> settings_save_status: "";
     in-out property <bool> has_unsaved_settings: false;
     in-out property <[VolumeItem]> storage_volumes: [];
@@ -54,6 +65,12 @@ export component SettingsTab {
     callback select_language(string);
     callback run_health_scan();
     callback export_debug_logs();
+    callback experimental_link_account(string);
+    callback experimental_cancel_link();
+    callback experimental_verify_online();
+    callback experimental_open_terms();
+    callback experimental_unlink_account();
+    callback experimental_toggle_enabled(bool);
 
     VerticalLayout {
         width: 100%;
@@ -87,7 +104,9 @@ export component SettingsTab {
                         ? "Light or dark appearance, accent color theme, and interface language."
                         : (root.settings_category == 3
                         ? "AES-256 Vault encryption, Discord Rich Presence, and tray behavior."
-                        : "Library integrity scanner and clean diagnostic log exports.")));
+                        : (root.settings_category == 4
+                        ? "Library integrity scanner and clean diagnostic log exports."
+                        : "Online-verified opt-in zone for unstable and beta features."))));
                     font-size: 12px;
                     color: Theme.text_muted;
                 }
@@ -2183,6 +2202,726 @@ export component SettingsTab {
                         }
                     }
                 }
+
+                // CATEGORY 5: EXPERIMENTAL ZONE (Online-Verified & Terms-Gated)
+                if root.settings_category == 5: VerticalLayout {
+                    spacing: 18px;
+
+                    // Warning Banner Card
+                    Rectangle {
+                        background: #f59e0b14;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: #f59e0b55;
+
+                        HorizontalLayout {
+                            padding: 18px;
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                alignment: start;
+
+                                Rectangle {
+                                    width: 40px;
+                                    height: 40px;
+                                    border-radius: 12px;
+                                    background: #f59e0b26;
+                                    border-width: 1px;
+                                    border-color: #f59e0b55;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z";
+                                                stroke_color: #fbbf24;
+                                                size: 20px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+
+                                Text {
+                                    text: I18n.t("views.settings.experimental.warningTitle", "Experimental Zone — Use at Your Own Risk");
+                                    color: #fbbf24;
+                                    font-size: 14.5px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: I18n.t("views.settings.experimental.warningDesc", "Experimental features are unfinished and may cause errors, rate limits, or third-party account restrictions/bans. To unlock them, you must link a Discord or GitHub account, accept the Terms & Liability Waiver recorded on the Udeler Reborn backend, and remain online — experimental features are strictly locked without an internet connection.");
+                                    color: Theme.text_secondary;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    // Card 1: Account Link & Online Verification
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 16px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.experimental.accountTitle", "Account Verification & Consent");
+                                        color: Theme.text_primary;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                    }
+
+                                    Text {
+                                        text: I18n.t("views.settings.experimental.accountSub", "Link Discord or GitHub so your Terms agreement can be verified online.");
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: 9px;
+                                        background: root.experimental_is_verifying
+                                            ? #f59e0b22
+                                            : (root.experimental_verified_online
+                                            ? #10b98122
+                                            : (!root.experimental_linked
+                                            ? Theme.bg_card_secondary
+                                            : (!root.experimental_terms_accepted && !root.experimental_is_error
+                                            ? #f59e0b22
+                                            : #ef444422)));
+                                        border-width: 1px;
+                                        border-color: root.experimental_is_verifying
+                                            ? #f59e0b55
+                                            : (root.experimental_verified_online
+                                            ? #10b98155
+                                            : (!root.experimental_linked
+                                            ? Theme.border_subtle
+                                            : (!root.experimental_terms_accepted && !root.experimental_is_error
+                                            ? #f59e0b55
+                                            : #ef444455)));
+
+                                        HorizontalLayout {
+                                            padding-left: 11px;
+                                            padding-right: 11px;
+                                            spacing: 6px;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                Rectangle {
+                                                    width: 7px;
+                                                    height: 7px;
+                                                    border-radius: 3.5px;
+                                                    background: root.experimental_is_verifying
+                                                        ? #fbbf24
+                                                        : (root.experimental_verified_online
+                                                        ? #34d399
+                                                        : (!root.experimental_linked
+                                                        ? Theme.text_muted
+                                                        : (!root.experimental_terms_accepted && !root.experimental_is_error
+                                                        ? #fbbf24
+                                                        : #f87171)));
+                                                }
+                                            }
+
+                                            Text {
+                                                text: root.experimental_is_verifying
+                                                    ? I18n.t("views.settings.experimental.badgeVerifying", "Verifying Online...")
+                                                    : (root.experimental_verified_online
+                                                    ? I18n.t("views.settings.experimental.badgeVerified", "Verified Online")
+                                                    : (!root.experimental_linked
+                                                    ? I18n.t("views.settings.experimental.badgeUnlinked", "Not Linked")
+                                                    : (!root.experimental_terms_accepted && !root.experimental_is_error
+                                                    ? I18n.t("views.settings.experimental.badgeTermsPending", "Terms Required")
+                                                    : I18n.t("views.settings.experimental.badgeOffline", "Offline / Locked"))));
+                                                color: root.experimental_is_verifying
+                                                    ? #fbbf24
+                                                    : (root.experimental_verified_online
+                                                    ? #34d399
+                                                    : (!root.experimental_linked
+                                                    ? Theme.text_muted
+                                                    : (!root.experimental_terms_accepted && !root.experimental_is_error
+                                                    ? #fbbf24
+                                                    : #f87171)));
+                                                font-size: 11.5px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Unlinked State: Link Discord or GitHub
+                            if !root.experimental_linked: VerticalLayout {
+                                spacing: 12px;
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 44px;
+                                        border-radius: 12px;
+                                        background: root.experimental_is_linking
+                                            ? #5865F266
+                                            : (touch_link_discord.has-hover ? #4752C4 : #5865F2);
+                                        border-width: 1px;
+                                        border-color: #7289da66;
+
+                                        touch_link_discord := TouchArea {
+                                            mouse-cursor: root.experimental_is_linking ? default : pointer;
+                                            clicked => {
+                                                if !root.experimental_is_linking {
+                                                    root.experimental_link_account("discord");
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 8px;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M13.545 2.907a13.2 13.2 0 0 0-3.257-1.011.05.05 0 0 0-.052.025c-.141.25-.297.577-.406.833a12.2 12.2 0 0 0-3.658 0 8 8 0 0 0-.412-.833.05.05 0 0 0-.052-.025c-1.125.194-2.22.534-3.257 1.011a.04.04 0 0 0-.021.018C.356 6.024-.213 9.047.066 12.032q.003.022.021.037a13.3 13.3 0 0 0 3.995 2.02.05.05 0 0 0 .056-.019q.463-.63.818-1.329a.05.05 0 0 0-.01-.059l-.018-.011a9 9 0 0 1-1.248-.595.05.05 0 0 1-.02-.066l.015-.019q.127-.095.248-.195a.05.05 0 0 1 .051-.007c2.619 1.196 5.454 1.196 8.041 0a.05.05 0 0 1 .053.007q.121.1.248.195a.05.05 0 0 1-.004.085 8 8 0 0 1-1.249.594.05.05 0 0 0-.03.03.05.05 0 0 0 .003.041c.24.465.515.909.817 1.329a.05.05 0 0 0 .056.019 13.2 13.2 0 0 0 4.001-2.02.05.05 0 0 0 .021-.037c.334-3.451-.559-6.449-2.366-9.106a.03.03 0 0 0-.02-.019m-8.198 7.307c-.789 0-1.438-.724-1.438-1.612s.637-1.613 1.438-1.613c.807 0 1.45.73 1.438 1.613 0 .888-.637 1.612-1.438 1.612m5.316 0c-.788 0-1.438-.724-1.438-1.612s.637-1.613 1.438-1.613c.807 0 1.451.73 1.438 1.613 0 .888-.631 1.612-1.438 1.612";
+                                                    fill_color: #ffffff;
+                                                    stroke_width: 0px;
+                                                    viewbox_width: 16;
+                                                    viewbox_height: 16;
+                                                    size: 17px;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: I18n.t("views.settings.experimental.linkDiscord", "Link with Discord");
+                                                color: #ffffff;
+                                                font-size: 13px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 44px;
+                                        border-radius: 12px;
+                                        background: root.experimental_is_linking
+                                            ? Theme.bg_card_secondary
+                                            : (touch_link_github.has-hover ? #30363d : #24292f);
+                                        border-width: 1px;
+                                        border-color: Theme.border_input;
+
+                                        touch_link_github := TouchArea {
+                                            mouse-cursor: root.experimental_is_linking ? default : pointer;
+                                            clicked => {
+                                                if !root.experimental_is_linking {
+                                                    root.experimental_link_account("github");
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 8px;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z";
+                                                    fill_color: #ffffff;
+                                                    stroke_width: 0px;
+                                                    size: 17px;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: I18n.t("views.settings.experimental.linkGitHub", "Link with GitHub");
+                                                color: #ffffff;
+                                                font-size: 13px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: start;
+
+                                    Rectangle {
+                                        height: 32px;
+                                        border-radius: 9px;
+                                        background: touch_preview_terms.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        touch_preview_terms := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.experimental_open_terms(); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            spacing: 6px;
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z";
+                                                    stroke_color: Theme.text_secondary;
+                                                    size: 14px;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: I18n.t("views.settings.experimental.previewTermsBtn", "Preview Terms & Liability Waiver");
+                                                color: Theme.text_secondary;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.experimental_is_linking: Rectangle {
+                                    border-radius: 12px;
+                                    background: #f59e0b16;
+                                    border-width: 1px;
+                                    border-color: #f59e0b44;
+
+                                    HorizontalLayout {
+                                        padding: 12px;
+                                        alignment: space-between;
+                                        spacing: 12px;
+
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: I18n.t("views.settings.experimental.waitingBrowser", "Waiting for you to finish signing in in your browser...");
+                                            color: #fbbf24;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            wrap: word-wrap;
+                                            vertical-alignment: center;
+                                        }
+
+                                        Rectangle {
+                                            height: 30px;
+                                            border-radius: 8px;
+                                            background: touch_cancel_link.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+                                            border-width: 1px;
+                                            border-color: Theme.border_subtle;
+
+                                            touch_cancel_link := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.experimental_cancel_link(); }
+                                            }
+
+                                            HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+
+                                                Text {
+                                                    text: I18n.t("views.settings.experimental.cancelBtn", "Cancel");
+                                                    color: Theme.text_primary;
+                                                    font-size: 11.5px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Linked State: Show Account + Verify / Review Terms / Unlink
+                            if root.experimental_linked: VerticalLayout {
+                                spacing: 12px;
+
+                                Rectangle {
+                                    border-radius: 12px;
+                                    background: Theme.bg_card_secondary;
+                                    border-width: 1px;
+                                    border-color: Theme.border_subtle;
+
+                                    HorizontalLayout {
+                                        padding: 14px;
+                                        alignment: space-between;
+                                        spacing: 12px;
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 3px;
+
+                                            Text {
+                                                text: root.experimental_provider + "  •  @" + root.experimental_username;
+                                                color: Theme.text_primary;
+                                                font-size: 13.5px;
+                                                font-weight: 800;
+                                            }
+
+                                            Text {
+                                                text: root.experimental_terms_accepted
+                                                    ? ("Terms v" + root.experimental_terms_version + " — " + I18n.t("views.settings.experimental.termsRecorded", "Agreement recorded on backend"))
+                                                    : I18n.t("views.settings.experimental.termsRequiredHint", "You must read and accept the Experimental Zone Terms before unlocking.");
+                                                color: root.experimental_terms_accepted ? #34d399 : #fbbf24;
+                                                font-size: 11.5px;
+                                                font-weight: 600;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: end;
+
+                                            if !root.experimental_terms_accepted: VerticalLayout {
+                                                alignment: center;
+
+                                                Rectangle {
+                                                    height: 34px;
+                                                    border-radius: 9px;
+                                                    background: touch_open_terms_cta.has-hover ? #d97706 : #f59e0b;
+
+                                                    touch_open_terms_cta := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.experimental_open_terms(); }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 14px;
+                                                        padding-right: 14px;
+
+                                                        Text {
+                                                            text: I18n.t("views.settings.experimental.readAcceptTermsBtn", "Read & Accept Terms");
+                                                            color: #111827;
+                                                            font-size: 12px;
+                                                            font-weight: 800;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                Rectangle {
+                                                    height: 34px;
+                                                    border-radius: 9px;
+                                                    background: touch_reverify.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+                                                    border-width: 1px;
+                                                    border-color: Theme.border_subtle;
+
+                                                    touch_reverify := TouchArea {
+                                                        mouse-cursor: root.experimental_is_verifying ? default : pointer;
+                                                        clicked => {
+                                                            if !root.experimental_is_verifying {
+                                                                root.experimental_verify_online();
+                                                            }
+                                                        }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 12px;
+                                                        padding-right: 12px;
+
+                                                        Text {
+                                                            text: root.experimental_is_verifying
+                                                                ? I18n.t("views.settings.experimental.checkingBtn", "Checking...")
+                                                                : I18n.t("views.settings.experimental.verifyNowBtn", "Verify Online");
+                                                            color: Theme.text_primary;
+                                                            font-size: 12px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if root.experimental_terms_accepted: VerticalLayout {
+                                                alignment: center;
+
+                                                Rectangle {
+                                                    height: 34px;
+                                                    border-radius: 9px;
+                                                    background: touch_view_terms.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+                                                    border-width: 1px;
+                                                    border-color: Theme.border_subtle;
+
+                                                    touch_view_terms := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.experimental_open_terms(); }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 12px;
+                                                        padding-right: 12px;
+
+                                                        Text {
+                                                            text: I18n.t("views.settings.experimental.viewTermsBtn", "View Terms");
+                                                            color: Theme.text_secondary;
+                                                            font-size: 12px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                Rectangle {
+                                                    height: 34px;
+                                                    border-radius: 9px;
+                                                    background: touch_unlink.has-hover ? #ef444433 : #ef44441a;
+                                                    border-width: 1px;
+                                                    border-color: #ef444455;
+
+                                                    touch_unlink := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.experimental_unlink_account(); }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 12px;
+                                                        padding-right: 12px;
+
+                                                        Text {
+                                                            text: I18n.t("views.settings.experimental.unlinkBtn", "Unlink");
+                                                            color: #f87171;
+                                                            font-size: 12px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.experimental_status_text != "": Rectangle {
+                                border-radius: 10px;
+                                background: root.experimental_is_error ? #ef44441a : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: root.experimental_is_error ? #ef444455 : Theme.border_subtle;
+
+                                HorizontalLayout {
+                                    padding: 11px;
+
+                                    Text {
+                                        text: root.experimental_status_text;
+                                        color: root.experimental_is_error ? #f87171 : Theme.text_secondary;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Card 2: Master Toggle & Experimental Features Slot
+                    Rectangle {
+                        background: Theme.bg_card;
+                        border-radius: 18px;
+                        border-width: 1px;
+                        border-color: (root.setting_experimental_enabled && root.experimental_verified_online)
+                            ? #10b98155
+                            : Theme.border_subtle;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 16px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 16px;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: I18n.t("views.settings.experimental.enableTitle", "Enable Experimental Zone");
+                                        color: Theme.text_primary;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                    }
+
+                                    Text {
+                                        text: I18n.t("views.settings.experimental.enableDesc", "Activates experimental feature toggles while your account and Terms consent are verified online. Automatically locks offline.");
+                                        color: Theme.text_muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 46px;
+                                        height: 26px;
+                                        border-radius: 13px;
+                                        background: (root.setting_experimental_enabled && root.experimental_verified_online)
+                                            ? #10b981
+                                            : (Theme.is_dark ? #272a40 : #cbd5e1);
+                                        drop-shadow-blur: (root.setting_experimental_enabled && root.experimental_verified_online) ? 10px : 0px;
+                                        drop-shadow-color: #10b98166;
+                                        animate background { duration: 160ms; }
+
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.experimental_toggle_enabled(!(root.setting_experimental_enabled && root.experimental_verified_online));
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            x: (root.setting_experimental_enabled && root.experimental_verified_online) ? 23px : 3px;
+                                            y: 3px;
+                                            width: 20px;
+                                            height: 20px;
+                                            border-radius: 10px;
+                                            background: #ffffff;
+                                            drop-shadow-blur: 4px;
+                                            drop-shadow-color: #00000040;
+                                            animate x {
+                                                duration: 160ms;
+                                                easing: ease-in-out;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border_subtle;
+                            }
+
+                            if root.setting_experimental_enabled && root.experimental_verified_online: Rectangle {
+                                border-radius: 14px;
+                                background: #10b98114;
+                                border-width: 1px;
+                                border-color: #10b98144;
+
+                                HorizontalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z";
+                                            stroke_color: #34d399;
+                                            size: 20px;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: I18n.t("views.settings.experimental.unlockedTitle", "Experimental Zone Active (Verified Online)");
+                                            color: #34d399;
+                                            font-size: 13px;
+                                            font-weight: 800;
+                                        }
+
+                                        Text {
+                                            text: I18n.t("views.settings.experimental.unlockedEmpty", "Your account and Terms waiver are verified. No experimental toggles are shipping in this build yet — upcoming beta features will appear here and require an active internet connection.");
+                                            color: Theme.text_secondary;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !(root.setting_experimental_enabled && root.experimental_verified_online): Rectangle {
+                                border-radius: 14px;
+                                background: Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                HorizontalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+
+                                        SvgIcon {
+                                            commands: "M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z";
+                                            stroke_color: Theme.text_muted;
+                                            size: 18px;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: I18n.t("views.settings.experimental.lockedTitle", "Experimental Features Locked");
+                                            color: Theme.text_primary;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                        }
+
+                                        Text {
+                                            text: I18n.t("views.settings.experimental.lockedDesc", "Link your Discord or GitHub account, accept the Experimental Zone Terms, stay connected to the internet, and turn on the toggle above to unlock.");
+                                            color: Theme.text_muted;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2230,6 +2969,10 @@ export component SettingsTab {
                     {
                         title: I18n.t("views.settings.tabs.diagnostics", "Diagnostics"),
                         icon: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                    },
+                    {
+                        title: I18n.t("views.settings.tabs.experimental", "Experimental"),
+                        icon: "M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"
                     }
                 ]: Rectangle {
                     height: 42px;
@@ -2245,7 +2988,12 @@ export component SettingsTab {
 
                     touch_dock := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.settings_category = idx; }
+                        clicked => {
+                            root.settings_category = idx;
+                            if idx == 5 && root.experimental_linked {
+                                root.experimental_verify_online();
+                            }
+                        }
                     }
 
                     HorizontalLayout {

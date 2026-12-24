@@ -114,6 +114,15 @@ pub struct AppSettings {
     pub discord_rpc_privacy: bool,
     pub vault_mode: bool,
     pub allow_insecure_headless_vault: bool,
+    /// User preference for enabling Experimental Zone features. NEVER unlocks experimental
+    /// features on its own — live online backend verification is always required at runtime.
+    pub experimental_zone_enabled: bool,
+    /// Vault-encrypted opaque session token for the Experimental Zone backend.
+    pub experimental_session_encrypted: Option<String>,
+    /// Linked OAuth provider name (`"discord"` or `"github"`) for UI display only.
+    pub experimental_provider: Option<String>,
+    /// Linked OAuth username for UI display only.
+    pub experimental_username: Option<String>,
     pub subdomain: Option<String>,
     pub language: String,
     pub dark_mode: bool,
@@ -160,6 +169,10 @@ impl Default for AppSettings {
             discord_rpc_privacy: true,
             vault_mode: false,
             allow_insecure_headless_vault: false,
+            experimental_zone_enabled: false,
+            experimental_session_encrypted: None,
+            experimental_provider: None,
+            experimental_username: None,
             subdomain: None,
             language: default_language(),
             dark_mode: true,
@@ -588,6 +601,37 @@ impl AppSettings {
         }
         let encrypted = vault.encrypt(token.trim()).map_err(std::io::Error::other)?;
         crate::vault::write_file_atomic_private(&token_path, encrypted.as_bytes())
+    }
+
+    /// Encrypts and stores an Experimental Zone backend session token using the OS-keychain Vault.
+    pub fn set_experimental_session(
+        &mut self,
+        vault: &Vault,
+        session_token: &str,
+        provider: &str,
+        username: &str,
+    ) -> Result<(), String> {
+        let encrypted = vault
+            .encrypt(session_token.trim())
+            .map_err(|e| e.to_string())?;
+        self.experimental_session_encrypted = Some(encrypted);
+        self.experimental_provider = Some(provider.trim().to_ascii_lowercase());
+        self.experimental_username = Some(username.trim().to_string());
+        Ok(())
+    }
+
+    /// Decrypts the stored Experimental Zone backend session token if present.
+    pub fn decrypt_experimental_session(&self, vault: &Vault) -> Option<String> {
+        let enc = self.experimental_session_encrypted.as_deref()?;
+        vault.decrypt(enc).ok().filter(|tok| !tok.trim().is_empty())
+    }
+
+    /// Clears the linked Experimental Zone account and disables the experimental master switch.
+    pub fn clear_experimental_session(&mut self) {
+        self.experimental_zone_enabled = false;
+        self.experimental_session_encrypted = None;
+        self.experimental_provider = None;
+        self.experimental_username = None;
     }
 }
 

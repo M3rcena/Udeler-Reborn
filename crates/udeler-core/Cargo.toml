@@ -11,7 +11,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "system-proxy", "json", "cookies", "stream", "gzip", "brotli"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tokio = { version = "1", features = ["sync", "time", "fs", "io-util", "rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["sync", "time", "fs", "io-util", "net", "rt-multi-thread", "macros"] }
 thiserror = "2.0"
 url = "2.5"
 directories = "6.0"

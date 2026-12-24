@@ -2853,3 +2853,424 @@ export component SplashWindow inherits Window {
         }
     }
 }
+
+export component ExperimentalTermsModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> show_experimental_terms_modal: false;
+    in property <string> provider_label: "";
+    in property <string> username: "";
+    in property <int> terms_version: 1;
+    in property <string> terms_title: "Experimental Zone Terms & Liability Waiver";
+    in property <string> terms_text: "";
+    in property <bool> is_linked: false;
+    in property <bool> already_accepted: false;
+    in property <bool> is_submitting: false;
+    in property <string> error_text: "";
+    private property <bool> agreed_checkbox: false;
+
+    callback accept_terms();
+
+    Rectangle {
+        background: #000000b8;
+
+        TouchArea {
+            clicked => {
+                if !root.is_submitting {
+                    root.agreed_checkbox = false;
+                    root.show_experimental_terms_modal = false;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Math.min(640px, root.width - 48px);
+                    height: Math.min(610px, root.height - 56px);
+                    background: Theme.bg_card;
+                    border-radius: 24px;
+                    border-width: 1px;
+                    border-color: #f59e0b55;
+                    drop-shadow-blur: 40px;
+                    drop-shadow-color: #000000cc;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+
+                        // Header
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 42px;
+                                        height: 42px;
+                                        border-radius: 13px;
+                                        background: #f59e0b24;
+                                        border-width: 1px;
+                                        border-color: #f59e0b55;
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z";
+                                                    stroke_color: #fbbf24;
+                                                    size: 20px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 3px;
+
+                                    Text {
+                                        text: root.terms_title;
+                                        color: Theme.text_primary;
+                                        font-size: 16px;
+                                        font-weight: 800;
+                                        wrap: word-wrap;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+
+                                        if root.provider_label != "" && root.username != "": Rectangle {
+                                            height: 22px;
+                                            border-radius: 7px;
+                                            background: Theme.bg_card_secondary;
+                                            border-width: 1px;
+                                            border-color: Theme.border_subtle;
+
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+
+                                                Text {
+                                                    text: root.provider_label + " • @" + root.username;
+                                                    color: Theme.text_secondary;
+                                                    font-size: 11px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            height: 22px;
+                                            border-radius: 7px;
+                                            background: #f59e0b1f;
+                                            border-width: 1px;
+                                            border-color: #f59e0b44;
+
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+
+                                                Text {
+                                                    text: "Terms v" + root.terms_version;
+                                                    color: #fbbf24;
+                                                    font-size: 11px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        if root.already_accepted: Rectangle {
+                                            height: 22px;
+                                            border-radius: 7px;
+                                            background: #10b98122;
+                                            border-width: 1px;
+                                            border-color: #10b98155;
+
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+
+                                                Text {
+                                                    text: I18n.t("views.settings.experimental.termsAcceptedBadge", "Accepted");
+                                                    color: #34d399;
+                                                    font-size: 11px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: start;
+
+                                Rectangle {
+                                    width: 32px;
+                                    height: 32px;
+                                    border-radius: 10px;
+                                    background: touch_close_terms.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+
+                                    touch_close_terms := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            if !root.is_submitting {
+                                                root.agreed_checkbox = false;
+                                                root.show_experimental_terms_modal = false;
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M6 18L18 6M6 6l12 12";
+                                                stroke_color: Theme.text_secondary;
+                                                size: 15px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Scrollable Terms Body
+                        Rectangle {
+                            vertical-stretch: 1;
+                            border-radius: 14px;
+                            background: Theme.bg_card_secondary;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            clip: true;
+
+                            Flickable {
+                                width: 100%;
+                                height: 100%;
+                                content-width: self.width;
+                                content-height: terms_body_box.preferred-height + 24px;
+
+                                terms_body_box := VerticalLayout {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    padding: 16px;
+
+                                    Text {
+                                        text: root.terms_text;
+                                        color: Theme.text_secondary;
+                                        font-size: 12.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.error_text != "": Rectangle {
+                            border-radius: 10px;
+                            background: #ef44441f;
+                            border-width: 1px;
+                            border-color: #ef444455;
+
+                            HorizontalLayout {
+                                padding: 10px;
+
+                                Text {
+                                    text: root.error_text;
+                                    color: #f87171;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        // Preview Notice (when opened before linking Discord/GitHub)
+                        if !root.is_linked: Rectangle {
+                            border-radius: 12px;
+                            background: #f59e0b16;
+                            border-width: 1px;
+                            border-color: #f59e0b44;
+
+                            HorizontalLayout {
+                                padding: 12px;
+
+                                Text {
+                                    text: I18n.t("views.settings.experimental.previewNotice", "Preview mode — link your Discord or GitHub account first to accept and record these Terms online.");
+                                    color: #fbbf24;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        // Mandatory Checkbox (shown when linked and user has not accepted yet)
+                        if root.is_linked && !root.already_accepted: Rectangle {
+                            border-radius: 12px;
+                            background: root.agreed_checkbox ? #f59e0b1a : Theme.bg_card_secondary;
+                            border-width: 1px;
+                            border-color: root.agreed_checkbox ? #f59e0b77 : Theme.border_subtle;
+
+                            touch_agree_box := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if !root.is_submitting {
+                                        root.agreed_checkbox = !root.agreed_checkbox;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 12px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 20px;
+                                        height: 20px;
+                                        border-radius: 6px;
+                                        background: root.agreed_checkbox ? #f59e0b : transparent;
+                                        border-width: 1.5px;
+                                        border-color: root.agreed_checkbox ? #fbbf24 : Theme.border_input;
+
+                                        if root.agreed_checkbox: HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M5 13l4 4L19 7";
+                                                    stroke_color: #111827;
+                                                    size: 13px;
+                                                    stroke_width: 2.8px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: I18n.t("views.settings.experimental.termsCheckbox", "I have read and agree to these Terms. I accept sole responsibility for any consequences, including account warnings, restrictions, or bans, and consent to recording this agreement on the Udeler Reborn backend.");
+                                    color: Theme.text_primary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Footer Actions
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+
+                            Rectangle {
+                                height: 40px;
+                                border-radius: 11px;
+                                background: touch_cancel_terms.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_cancel_terms := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if !root.is_submitting {
+                                            root.agreed_checkbox = false;
+                                            root.show_experimental_terms_modal = false;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 18px;
+                                    padding-right: 18px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: (!root.is_linked || root.already_accepted)
+                                            ? I18n.t("views.settings.experimental.closeBtn", "Close")
+                                            : I18n.t("views.settings.experimental.cancelBtn", "Cancel");
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if root.is_linked && !root.already_accepted: Rectangle {
+                                height: 40px;
+                                border-radius: 11px;
+                                background: (root.agreed_checkbox && !root.is_submitting)
+                                    ? (touch_accept_terms.has-hover ? #d97706 : #f59e0b)
+                                    : Theme.bg_card_secondary;
+                                border-width: 1px;
+                                border-color: (root.agreed_checkbox && !root.is_submitting)
+                                    ? #fbbf24
+                                    : Theme.border_subtle;
+
+                                touch_accept_terms := TouchArea {
+                                    mouse-cursor: (root.agreed_checkbox && !root.is_submitting) ? pointer : default;
+                                    clicked => {
+                                        if root.agreed_checkbox && !root.is_submitting {
+                                            root.accept_terms();
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 20px;
+                                    padding-right: 20px;
+                                    spacing: 8px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: root.is_submitting
+                                            ? I18n.t("views.settings.experimental.recordingBtn", "Recording Agreement...")
+                                            : I18n.t("views.settings.experimental.agreeBtn", "I Agree & Enable Experimental Zone");
+                                        color: (root.agreed_checkbox && !root.is_submitting) ? #111827 : Theme.text_muted;
+                                        font-size: 13px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

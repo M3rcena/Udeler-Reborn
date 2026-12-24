@@ -21,6 +21,10 @@ use tracing_subscriber::prelude::*;
 use udeler_auth_webview::login::{AuthService, LoginError};
 use udeler_core::api::UdemyClient;
 use udeler_core::auth::AuthCredentials;
+use udeler_core::experimental::{
+    ExperimentalClient, ExperimentalError, ExperimentalGate, ExperimentalProvider,
+    ExperimentalStatus, FALLBACK_TERMS_TEXT, FALLBACK_TERMS_TITLE,
+};
 use udeler_core::i18n::I18nManager;
 use udeler_core::models::UdemyCourse;
 use udeler_core::settings::{
@@ -1228,6 +1232,194 @@ struct AppState {
     discord_rpc: discord::DiscordPresenceHandle,
     pending_drive_action: Option<PendingDriveAction>,
     active_quiz: Option<ActiveQuizSession>,
+    experimental_gate: ExperimentalGate,
+    experimental_link_cancel: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+fn format_experimental_provider_label(raw: &str) -> &'static str {
+    ExperimentalProvider::parse(raw)
+        .map(ExperimentalProvider::display_name)
+        .unwrap_or("")
+}
+
+fn apply_experimental_status_to_ui(
+    ui: &MainWindow,
+    status: &ExperimentalStatus,
+    open_terms_if_needed: bool,
+) {
+    let is_verified = status.authorized && !status.revoked && status.terms_accepted;
+    ui.set_experimental_linked(true);
+    ui.set_experimental_provider(format_experimental_provider_label(&status.provider).into());
+    ui.set_experimental_username(status.username.clone().into());
+    ui.set_experimental_verified_online(is_verified);
+    ui.set_experimental_terms_accepted(status.terms_accepted);
+    ui.set_experimental_terms_version(status.required_terms_version as i32);
+    ui.set_experimental_terms_title(status.terms_title.clone().into());
+    ui.set_experimental_terms_text(status.terms_text.clone().into());
+    ui.set_experimental_is_verifying(false);
+    ui.set_experimental_is_linking(false);
+
+    if !status.terms_accepted {
+        ui.set_experimental_is_error(false);
+        ui.set_experimental_status_text(
+            "Please read and accept the Experimental Zone Terms to unlock.".into(),
+        );
+        if open_terms_if_needed {
+            ui.set_show_experimental_terms_modal(true);
+        }
+    } else {
+        ui.set_experimental_is_error(false);
+        ui.set_experimental_status_text("".into());
+    }
+}
+
+fn spawn_experimental_verify(
+    state: Arc<TokioMutex<AppState>>,
+    weak_window: slint::Weak<MainWindow>,
+    open_terms_if_needed: bool,
+    enable_on_verified: bool,
+) {
+    tokio::spawn(async move {
+        let token_opt = {
+            let s = state.lock().await;
+            s.settings.decrypt_experimental_session(Vault::shared())
+        };
+
+        let Some(session_token) = token_opt else {
+            {
+                let mut s = state.lock().await;
+                s.experimental_gate.clear();
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak_window.upgrade() {
+                    ui.set_experimental_linked(false);
+                    ui.set_experimental_verified_online(false);
+                    ui.set_experimental_terms_accepted(false);
+                    ui.set_experimental_is_verifying(false);
+                    if enable_on_verified {
+                        ui.set_setting_experimental_enabled(false);
+                        ui.set_experimental_is_error(true);
+                        ui.set_experimental_status_text(
+                            "Link a Discord or GitHub account first to enable the Experimental Zone."
+                                .into(),
+                        );
+                    }
+                }
+            });
+            return;
+        };
+
+        let weak_spin = weak_window.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak_spin.upgrade() {
+                ui.set_experimental_is_verifying(true);
+                ui.set_experimental_is_error(false);
+            }
+        });
+
+        let verify_res = match ExperimentalClient::new() {
+            Ok(client) => {
+                client
+                    .verify_status(&session_token, env!("CARGO_PKG_VERSION"))
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+
+        match verify_res {
+            Ok(status) => {
+                let is_verified = status.authorized && !status.revoked && status.terms_accepted;
+                let setting_enabled = {
+                    let mut s = state.lock().await;
+                    s.experimental_gate.record_verified(status.clone());
+                    let mut dirty = false;
+                    if s.settings.experimental_provider.as_deref() != Some(status.provider.as_str())
+                    {
+                        s.settings.experimental_provider = Some(status.provider.clone());
+                        dirty = true;
+                    }
+                    if s.settings.experimental_username.as_deref() != Some(status.username.as_str())
+                    {
+                        s.settings.experimental_username = Some(status.username.clone());
+                        dirty = true;
+                    }
+                    if enable_on_verified && is_verified && !s.settings.experimental_zone_enabled {
+                        s.settings.experimental_zone_enabled = true;
+                        dirty = true;
+                    }
+                    if dirty {
+                        let _ = s.settings.save();
+                    }
+                    s.settings.experimental_zone_enabled
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        apply_experimental_status_to_ui(&ui, &status, open_terms_if_needed);
+                        ui.set_setting_experimental_enabled(setting_enabled);
+                    }
+                });
+            }
+            Err(ExperimentalError::SessionExpired) => {
+                {
+                    let mut s = state.lock().await;
+                    s.experimental_gate.clear();
+                    s.settings.clear_experimental_session();
+                    let _ = s.settings.save();
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_experimental_linked(false);
+                        ui.set_experimental_provider("".into());
+                        ui.set_experimental_username("".into());
+                        ui.set_experimental_verified_online(false);
+                        ui.set_experimental_terms_accepted(false);
+                        ui.set_setting_experimental_enabled(false);
+                        ui.set_experimental_is_verifying(false);
+                        ui.set_experimental_is_error(true);
+                        ui.set_experimental_status_text(
+                            "Your linked session expired. Please link your Discord or GitHub account again."
+                                .into(),
+                        );
+                    }
+                });
+            }
+            Err(ExperimentalError::Revoked(reason)) => {
+                let msg = format!("Experimental Zone access revoked: {}", reason);
+                {
+                    let mut s = state.lock().await;
+                    s.experimental_gate.record_failure(msg.clone());
+                    s.settings.experimental_zone_enabled = false;
+                    let _ = s.settings.save();
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_experimental_verified_online(false);
+                        ui.set_experimental_terms_accepted(false);
+                        ui.set_setting_experimental_enabled(false);
+                        ui.set_experimental_is_verifying(false);
+                        ui.set_experimental_is_error(true);
+                        ui.set_experimental_status_text(msg.into());
+                    }
+                });
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                {
+                    let mut s = state.lock().await;
+                    s.experimental_gate.record_failure(msg.clone());
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        // Fail closed whenever offline or unreachable
+                        ui.set_experimental_verified_online(false);
+                        ui.set_experimental_is_verifying(false);
+                        ui.set_experimental_is_error(true);
+                        ui.set_experimental_status_text(msg.into());
+                    }
+                });
+            }
+        }
+    });
 }
 
 fn recompute_curriculum_saved_state(ui: &MainWindow) {
@@ -1727,6 +1919,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app_window.set_setting_allow_insecure_vault(
         settings.allow_insecure_headless_vault || Vault::env_allows_insecure_vault(),
     );
+    // Experimental Zone ALWAYS starts unverified offline until live backend check succeeds
+    app_window.set_setting_experimental_enabled(settings.experimental_zone_enabled);
+    app_window.set_experimental_linked(settings.experimental_session_encrypted.is_some());
+    app_window.set_experimental_provider(
+        settings
+            .experimental_provider
+            .as_deref()
+            .map(format_experimental_provider_label)
+            .unwrap_or("")
+            .into(),
+    );
+    app_window.set_experimental_username(
+        settings
+            .experimental_username
+            .clone()
+            .unwrap_or_default()
+            .into(),
+    );
+    app_window.set_experimental_verified_online(false);
+    app_window.set_experimental_terms_accepted(false);
+    app_window.set_experimental_terms_title(FALLBACK_TERMS_TITLE.into());
+    app_window.set_experimental_terms_text(FALLBACK_TERMS_TEXT.into());
     app_window.set_is_dark_mode(settings.dark_mode);
     app_window.set_theme_preset(settings.theme_preset as i32);
     app_window.set_storage_volumes(ModelRc::new(VecModel::from(to_volume_items(
@@ -1799,7 +2013,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         discord_rpc: discord_rpc.clone(),
         pending_drive_action: None,
         active_quiz: None,
+        experimental_gate: ExperimentalGate::default(),
+        experimental_link_cancel: None,
     }));
+
+    // Perform live background verification for Experimental Zone if a Discord/GitHub account is
+    // linked. If offline or unreachable, the gate stays strictly locked (`verified_online == false`).
+    if settings.experimental_session_encrypted.is_some() {
+        spawn_experimental_verify(state.clone(), app_window.as_weak(), false, false);
+    }
 
     // Start local authenticated media streaming server for zero-temp Vault playback & resume
     let media_server: Option<player::LocalMediaServer> = {
@@ -5287,6 +5509,423 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
             });
+        });
+    }
+
+    // Experimental Zone: Link Discord / GitHub Account via Browser OAuth
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_link_account(move |provider_str| {
+            let Some(provider) = ExperimentalProvider::parse(&provider_str) else {
+                return;
+            };
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+                {
+                    let mut s = state.lock().await;
+                    if let Some(prev) = s.experimental_link_cancel.take() {
+                        let _ = prev.send(());
+                    }
+                    s.experimental_link_cancel = Some(cancel_tx);
+                }
+
+                let client = match ExperimentalClient::new() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let msg = e.to_string();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_experimental_is_linking(false);
+                                ui.set_experimental_is_error(true);
+                                ui.set_experimental_status_text(msg.into());
+                            }
+                        });
+                        return;
+                    }
+                };
+
+                let pending = match client.prepare_oauth_link(provider).await {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let msg = e.to_string();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_experimental_is_linking(false);
+                                ui.set_experimental_is_error(true);
+                                ui.set_experimental_status_text(msg.into());
+                            }
+                        });
+                        return;
+                    }
+                };
+
+                if let Err(e) = open::that(&pending.auth_url) {
+                    let msg = format!("Failed to open browser for account linking: {}", e);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_experimental_is_linking(false);
+                            ui.set_experimental_is_error(true);
+                            ui.set_experimental_status_text(msg.into());
+                        }
+                    });
+                    return;
+                }
+
+                let weak_wait = weak_window.clone();
+                let provider_name = provider.display_name();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_wait.upgrade() {
+                        ui.set_experimental_is_linking(true);
+                        ui.set_experimental_is_error(false);
+                        ui.set_experimental_status_text(
+                            format!(
+                                "Opened {} sign-in in your browser. Waiting for authorization...",
+                                provider_name
+                            )
+                            .into(),
+                        );
+                    }
+                });
+
+                let res = client.complete_oauth_link(pending, cancel_rx).await;
+                {
+                    let mut s = state.lock().await;
+                    s.experimental_link_cancel = None;
+                }
+
+                match res {
+                    Ok(session) => {
+                        let save_res = {
+                            let mut s = state.lock().await;
+                            match s.settings.set_experimental_session(
+                                Vault::shared(),
+                                &session.session_token,
+                                &session.status.provider,
+                                &session.status.username,
+                            ) {
+                                Ok(()) => {
+                                    s.experimental_gate.record_verified(session.status.clone());
+                                    if let Err(e) = s.settings.save() {
+                                        Err(format!("Failed to persist settings: {}", e))
+                                    } else {
+                                        Ok(s.settings.experimental_zone_enabled)
+                                    }
+                                }
+                                Err(e) => Err(e),
+                            }
+                        };
+
+                        match save_res {
+                            Ok(setting_enabled) => {
+                                let status = session.status.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = weak_window.upgrade() {
+                                        apply_experimental_status_to_ui(&ui, &status, true);
+                                        ui.set_setting_experimental_enabled(setting_enabled);
+                                    }
+                                });
+                            }
+                            Err(err_msg) => {
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = weak_window.upgrade() {
+                                        ui.set_experimental_is_linking(false);
+                                        ui.set_experimental_is_error(true);
+                                        ui.set_experimental_status_text(err_msg.into());
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    Err(ExperimentalError::Canceled) => {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_experimental_is_linking(false);
+                                ui.set_experimental_is_error(false);
+                                ui.set_experimental_status_text("Account linking canceled.".into());
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_experimental_is_linking(false);
+                                ui.set_experimental_is_error(true);
+                                ui.set_experimental_status_text(msg.into());
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    // Experimental Zone: Cancel in-flight browser OAuth wait
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_cancel_link(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let mut s = state.lock().await;
+                if let Some(tx) = s.experimental_link_cancel.take() {
+                    let _ = tx.send(());
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_experimental_is_linking(false);
+                    }
+                });
+            });
+        });
+    }
+
+    // Experimental Zone: Manual or tab-switch online verification
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_verify_online(move || {
+            spawn_experimental_verify(state.clone(), weak_window.clone(), false, false);
+        });
+    }
+
+    // Experimental Zone: Open Terms & Liability Waiver modal (fetching live backend terms if needed)
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_open_terms(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let (is_linked, cached) = {
+                    let s = state.lock().await;
+                    (
+                        s.settings.experimental_session_encrypted.is_some(),
+                        s.experimental_gate.last_status().cloned(),
+                    )
+                };
+                if !is_linked {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_experimental_terms_version(1);
+                            ui.set_experimental_terms_title(FALLBACK_TERMS_TITLE.into());
+                            ui.set_experimental_terms_text(FALLBACK_TERMS_TEXT.into());
+                            ui.set_experimental_terms_accepted(false);
+                            ui.set_show_experimental_terms_modal(true);
+                        }
+                    });
+                } else if let Some(status) = cached {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_experimental_terms_version(status.required_terms_version as i32);
+                            ui.set_experimental_terms_title(status.terms_title.into());
+                            ui.set_experimental_terms_text(status.terms_text.into());
+                            ui.set_experimental_terms_accepted(status.terms_accepted);
+                            ui.set_show_experimental_terms_modal(true);
+                        }
+                    });
+                } else {
+                    spawn_experimental_verify(state, weak_window, true, false);
+                }
+            });
+        });
+    }
+
+    // Experimental Zone: Record explicit Terms agreement on the backend
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_accept_terms(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let (token_opt, cached_meta) = {
+                    let s = state.lock().await;
+                    let tok = s.settings.decrypt_experimental_session(Vault::shared());
+                    let meta = s
+                        .experimental_gate
+                        .last_status()
+                        .map(|st| (st.required_terms_version, st.terms_sha256.clone()));
+                    (tok, meta)
+                };
+
+                let Some(session_token) = token_opt else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_show_experimental_terms_modal(false);
+                            ui.set_experimental_is_error(true);
+                            ui.set_experimental_status_text(
+                                "Please link a Discord or GitHub account first.".into(),
+                            );
+                        }
+                    });
+                    return;
+                };
+
+                let weak_spin = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_spin.upgrade() {
+                        ui.set_experimental_is_verifying(true);
+                        ui.set_experimental_is_error(false);
+                    }
+                });
+
+                let client = match ExperimentalClient::new() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let msg = e.to_string();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_experimental_is_verifying(false);
+                                ui.set_experimental_is_error(true);
+                                ui.set_experimental_status_text(msg.into());
+                            }
+                        });
+                        return;
+                    }
+                };
+
+                // Ensure we have the exact live terms_version + terms_sha256 from the backend
+                let (terms_version, terms_sha256) = match cached_meta {
+                    Some((v, h)) if !h.is_empty() => (v, h),
+                    _ => match client
+                        .verify_status(&session_token, env!("CARGO_PKG_VERSION"))
+                        .await
+                    {
+                        Ok(st) => (st.required_terms_version, st.terms_sha256),
+                        Err(e) => {
+                            let msg = e.to_string();
+                            {
+                                let mut s = state.lock().await;
+                                s.experimental_gate.record_failure(msg.clone());
+                            }
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_window.upgrade() {
+                                    ui.set_experimental_verified_online(false);
+                                    ui.set_experimental_is_verifying(false);
+                                    ui.set_experimental_is_error(true);
+                                    ui.set_experimental_status_text(msg.into());
+                                }
+                            });
+                            return;
+                        }
+                    },
+                };
+
+                match client
+                    .accept_terms(
+                        &session_token,
+                        terms_version,
+                        &terms_sha256,
+                        env!("CARGO_PKG_VERSION"),
+                    )
+                    .await
+                {
+                    Ok(status) => {
+                        {
+                            let mut s = state.lock().await;
+                            s.experimental_gate.record_verified(status.clone());
+                            s.settings.experimental_zone_enabled = true;
+                            let _ = s.settings.save();
+                        }
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                apply_experimental_status_to_ui(&ui, &status, false);
+                                ui.set_setting_experimental_enabled(true);
+                                ui.set_show_experimental_terms_modal(false);
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        {
+                            let mut s = state.lock().await;
+                            s.experimental_gate.record_failure(msg.clone());
+                        }
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_experimental_verified_online(false);
+                                ui.set_experimental_is_verifying(false);
+                                ui.set_experimental_is_error(true);
+                                ui.set_experimental_status_text(msg.into());
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    // Experimental Zone: Unlink Discord / GitHub account & revoke session
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_unlink_account(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let prev_token = {
+                    let mut s = state.lock().await;
+                    let tok = s.settings.decrypt_experimental_session(Vault::shared());
+                    s.experimental_gate.clear();
+                    s.settings.clear_experimental_session();
+                    let _ = s.settings.save();
+                    tok
+                };
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_experimental_linked(false);
+                        ui.set_experimental_provider("".into());
+                        ui.set_experimental_username("".into());
+                        ui.set_experimental_verified_online(false);
+                        ui.set_experimental_terms_accepted(false);
+                        ui.set_setting_experimental_enabled(false);
+                        ui.set_show_experimental_terms_modal(false);
+                        ui.set_experimental_is_error(false);
+                        ui.set_experimental_status_text(
+                            "Account unlinked and Experimental Zone disabled.".into(),
+                        );
+                    }
+                });
+
+                if let Some(tok) = prev_token {
+                    if let Ok(client) = ExperimentalClient::new() {
+                        client.logout(&tok).await;
+                    }
+                }
+            });
+        });
+    }
+
+    // Experimental Zone: Master Enable/Disable Toggle (enforces live online verification)
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_toggle_enabled(move |want_enabled| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            if !want_enabled {
+                tokio::spawn(async move {
+                    {
+                        let mut s = state.lock().await;
+                        s.settings.experimental_zone_enabled = false;
+                        let _ = s.settings.save();
+                    }
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_setting_experimental_enabled(false);
+                        }
+                    });
+                });
+                return;
+            }
+            // Always verify online live before unlocking the Experimental Zone toggle
+            spawn_experimental_verify(state, weak_window, true, true);
         });
     }
 
