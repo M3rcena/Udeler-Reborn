@@ -1,7 +1,29 @@
 name: 💡 Feature Request
-description: Propose a new feature or UX enhancement.
+description: Propose a new feature or UX improvement for Udeler Reborn v4.
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Suggest a feature or UX improvement for **Udeler Reborn v4 (Rust + Slint)**.
+        *Please note: requests to bypass or strip DRM (Widevine/FairPlay) or access unowned paid courses will be closed.*
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area
+      options:
+        - Courses & Curriculum
+        - Downloads, Queue & Scheduling
+        - Offline Library, Video Player, Reader & Quizzes
+        - Vault Encryption & Storage Drives
+        - Settings, Themes & Integrations
+        - Experimental Zone
+        - Localization / Accessibility
+        - Other
+    validations:
+      required: true
+
   - type: textarea
     id: problem
     attributes:
@@ -14,7 +36,7 @@ body:
     id: solution
     attributes:
       label: Proposed Solution
-      description: How should this work? Describe the UX or technical implementation.
+      description: How should this work? Describe the UX or technical behavior you have in mind.
     validations:
       required: true
 
