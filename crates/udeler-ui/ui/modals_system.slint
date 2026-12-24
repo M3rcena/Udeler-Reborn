@@ -3,6 +3,7 @@ import {
     IntegrityIssueItem,
     QuizOptionItem,
     SearchResultItem,
+    CourseNoteItem,
     I18n,
     Theme,
 } from "./theme.slint";
@@ -3264,6 +3265,346 @@ export component ExperimentalTermsModal {
                                         font-size: 13px;
                                         font-weight: 800;
                                         vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component CourseNotesModal {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> show_course_notes_modal: false;
+    in property <string> course_title: "";
+    in property <[CourseNoteItem]> notes: [];
+    in property <string> status_text: "";
+    in-out property <string> draft_lecture: "";
+    in-out property <string> draft_timestamp: "";
+    in-out property <string> draft_body: "";
+
+    callback add_note(string, string, string);
+    callback delete_note(string);
+    callback export_notes_markdown();
+
+    Rectangle {
+        background: #000000b8;
+
+        TouchArea {
+            clicked => { root.show_course_notes_modal = false; }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: Math.min(680px, root.width - 48px);
+                    height: Math.min(620px, root.height - 56px);
+                    background: Theme.bg_card;
+                    border-radius: 24px;
+                    border-width: 1px;
+                    border-color: Theme.border_subtle;
+                    drop-shadow-blur: 40px;
+                    drop-shadow-color: #000000cc;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+
+                        // Header
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+
+                                Text {
+                                    text: I18n.t("views.notesModal.title", "Course Notes & Bookmarks");
+                                    color: Theme.text_primary;
+                                    font-size: 17px;
+                                    font-weight: 800;
+                                }
+
+                                Text {
+                                    text: root.course_title;
+                                    color: Theme.text_muted;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                Rectangle {
+                                    height: 34px;
+                                    border-radius: 10px;
+                                    background: touch_exp_md.has-hover ? Theme.btn_bg_hover : Theme.btn_bg;
+
+                                    touch_exp_md := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.export_notes_markdown(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        spacing: 6px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: I18n.t("views.notesModal.exportMd", "Export Markdown");
+                                            color: #ffffff;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 10px;
+                                    background: touch_close_notes.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+
+                                    touch_close_notes := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.show_course_notes_modal = false; }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M6 18L18 6M6 6l12 12";
+                                                stroke_color: Theme.text_secondary;
+                                                size: 15px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quick Add Note Form
+                        Rectangle {
+                            border-radius: 14px;
+                            background: Theme.bg_card_secondary;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    CustomStyledInput {
+                                        horizontal-stretch: 2;
+                                        placeholder: I18n.t("views.notesModal.lecturePlaceholder", "Lecture name (optional)...");
+                                        text <=> root.draft_lecture;
+                                    }
+
+                                    CustomStyledInput {
+                                        horizontal-stretch: 1;
+                                        placeholder: I18n.t("views.notesModal.tsPlaceholder", "Timestamp (e.g. 04:15)");
+                                        text <=> root.draft_timestamp;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    CustomStyledInput {
+                                        horizontal-stretch: 1;
+                                        placeholder: I18n.t("views.notesModal.bodyPlaceholder", "Write a study note or bookmark...");
+                                        text <=> root.draft_body;
+                                    }
+
+                                    Rectangle {
+                                        height: 44px;
+                                        border-radius: 12px;
+                                        background: root.draft_body != ""
+                                            ? (touch_add_note.has-hover ? Theme.btn_bg_hover : Theme.btn_bg)
+                                            : Theme.bg_card;
+                                        border-width: 1px;
+                                        border-color: root.draft_body != "" ? Theme.btn_top_light_border : Theme.border_subtle;
+
+                                        touch_add_note := TouchArea {
+                                            mouse-cursor: root.draft_body != "" ? pointer : default;
+                                            clicked => {
+                                                if root.draft_body != "" {
+                                                    root.add_note(root.draft_lecture, root.draft_timestamp, root.draft_body);
+                                                    root.draft_body = "";
+                                                    root.draft_timestamp = "";
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 16px;
+
+                                            Text {
+                                                text: I18n.t("views.notesModal.addBtn", "Add Note");
+                                                color: root.draft_body != "" ? #ffffff : Theme.text_muted;
+                                                font-size: 12.5px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.status_text != "": Text {
+                            text: root.status_text;
+                            color: #34d399;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+
+                        // Saved Notes List
+                        Rectangle {
+                            vertical-stretch: 1;
+                            border-radius: 14px;
+                            background: Theme.bg_card_secondary;
+                            border-width: 1px;
+                            border-color: Theme.border_subtle;
+                            clip: true;
+
+                            if root.notes.length == 0: VerticalLayout {
+                                alignment: center;
+                                padding: 24px;
+
+                                Text {
+                                    text: I18n.t("views.notesModal.empty", "No notes for this course yet. Add timestamped notes above and export them to Obsidian/Markdown anytime.");
+                                    color: Theme.text_muted;
+                                    font-size: 12.5px;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if root.notes.length > 0: Flickable {
+                                width: 100%;
+                                height: 100%;
+                                content-width: self.width;
+                                content-height: notes_list_col.preferred-height + 24px;
+
+                                notes_list_col := VerticalLayout {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    padding: 12px;
+                                    spacing: 8px;
+
+                                    for note in root.notes: Rectangle {
+                                        border-radius: 11px;
+                                        background: Theme.bg_card;
+                                        border-width: 1px;
+                                        border-color: Theme.border_subtle;
+
+                                        HorizontalLayout {
+                                            padding: 12px;
+                                            spacing: 10px;
+                                            alignment: space-between;
+
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 4px;
+
+                                                HorizontalLayout {
+                                                    spacing: 8px;
+                                                    alignment: start;
+
+                                                    if note.timestamp_label != "": Rectangle {
+                                                        height: 20px;
+                                                        border-radius: 6px;
+                                                        background: #f59e0b22;
+                                                        border-width: 1px;
+                                                        border-color: #f59e0b55;
+
+                                                        HorizontalLayout {
+                                                            padding-left: 7px;
+                                                            padding-right: 7px;
+
+                                                            Text {
+                                                                text: note.timestamp_label;
+                                                                color: #fbbf24;
+                                                                font-size: 10.5px;
+                                                                font-weight: 800;
+                                                                vertical-alignment: center;
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if note.lecture_title != "": Text {
+                                                        text: note.lecture_title;
+                                                        color: Theme.text_muted;
+                                                        font-size: 11.5px;
+                                                        font-weight: 700;
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: note.body;
+                                                    color: Theme.text_primary;
+                                                    font-size: 13px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: start;
+
+                                                Rectangle {
+                                                    width: 26px;
+                                                    height: 26px;
+                                                    border-radius: 7px;
+                                                    background: touch_del_note.has-hover ? #ef444430 : transparent;
+
+                                                    touch_del_note := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.delete_note(note.id); }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        alignment: center;
+
+                                                        VerticalLayout {
+                                                            alignment: center;
+
+                                                            SvgIcon {
+                                                                commands: "M6 18L18 6M6 6l12 12";
+                                                                stroke_color: touch_del_note.has-hover ? #f87171 : Theme.text_muted;
+                                                                size: 13px;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

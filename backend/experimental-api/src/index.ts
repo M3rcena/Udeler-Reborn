@@ -179,7 +179,14 @@ async function buildStatusPayload(user: UserRow, env: Env) {
     terms_text: TERMS_BODY,
     revoked: isRevoked,
     revoke_reason: user.revoke_reason,
-    features: [] as string[],
+    features: [
+      "audio_export",
+      "video_compress",
+      "subtitle_tools",
+      "course_notes",
+      "power_tweaks",
+      "beta_updates",
+    ],
   };
 }
 

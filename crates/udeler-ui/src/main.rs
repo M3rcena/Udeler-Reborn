@@ -3,6 +3,7 @@
 slint::include_modules!();
 
 mod discord;
+mod experimental_tools;
 mod instance;
 mod platform_progress;
 mod player;
@@ -28,7 +29,7 @@ use udeler_core::experimental::{
 use udeler_core::i18n::I18nManager;
 use udeler_core::models::UdemyCourse;
 use udeler_core::settings::{
-    AppSettings, DownloadStorageMode, SavedProfile, StorageVolume, WatchProgress,
+    AppSettings, CourseNote, DownloadStorageMode, SavedProfile, StorageVolume, WatchProgress,
 };
 use udeler_core::vault::Vault;
 use udeler_downloader::downloader::DownloadItemRequest;
@@ -1234,6 +1235,116 @@ struct AppState {
     active_quiz: Option<ActiveQuizSession>,
     experimental_gate: ExperimentalGate,
     experimental_link_cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    active_notes_course_title: String,
+    active_notes_course_path: PathBuf,
+}
+
+/// Process-wide live mirror of `ExperimentalGate::is_unlocked(experimental_zone_enabled)`.
+/// Starts `false` on every launch and is reset to `false` on any offline/revocation failure.
+static EXP_ZONE_ONLINE_UNLOCKED: AtomicBool = AtomicBool::new(false);
+
+fn sync_exp_unlocked_flag(gate: &ExperimentalGate, setting_enabled: bool) {
+    EXP_ZONE_ONLINE_UNLOCKED.store(gate.is_unlocked(setting_enabled), Ordering::Relaxed);
+}
+
+fn to_course_note_items(notes: &[CourseNote]) -> Vec<CourseNoteItem> {
+    notes
+        .iter()
+        .map(|n| CourseNoteItem {
+            id: n.id.clone().into(),
+            lecture_title: n.lecture_title.clone().into(),
+            timestamp_label: n.timestamp_label.clone().into(),
+            body: n.body.clone().into(),
+        })
+        .collect()
+}
+
+/// Performs a live online Experimental Zone authorization check before executing any
+/// experimental feature. Fails closed when offline, unlinked, revoked, or feature-disabled.
+async fn verify_experimental_feature_online(
+    state: &Arc<TokioMutex<AppState>>,
+    weak_window: &slint::Weak<MainWindow>,
+    feature_check: impl Fn(&AppSettings) -> bool,
+) -> Result<Option<PathBuf>, String> {
+    let (enabled_zone, enabled_feat, token_opt, needs_recheck, custom_ffmpeg) = {
+        let s = state.lock().await;
+        (
+            s.settings.experimental_zone_enabled,
+            feature_check(&s.settings),
+            s.settings.decrypt_experimental_session(Vault::shared()),
+            s.experimental_gate.needs_reverification(),
+            s.settings.exp_custom_ffmpeg_path.clone(),
+        )
+    };
+
+    if !enabled_zone || !enabled_feat {
+        return Err(
+            "This Experimental feature is currently disabled in Settings → Experimental.".into(),
+        );
+    }
+
+    let Some(token) = token_opt else {
+        EXP_ZONE_ONLINE_UNLOCKED.store(false, Ordering::Relaxed);
+        return Err(
+            "Link a Discord or GitHub account in Settings → Experimental to use experimental features."
+                .into(),
+        );
+    };
+
+    // Always re-verify online if cache expired or not verified yet; also fail closed on error
+    if needs_recheck {
+        let client = ExperimentalClient::new().map_err(|e| e.to_string())?;
+        match client
+            .verify_status(&token, env!("CARGO_PKG_VERSION"))
+            .await
+        {
+            Ok(status) => {
+                let unlocked = {
+                    let mut s = state.lock().await;
+                    s.experimental_gate.record_verified(status.clone());
+                    sync_exp_unlocked_flag(
+                        &s.experimental_gate,
+                        s.settings.experimental_zone_enabled,
+                    );
+                    s.experimental_gate
+                        .is_unlocked(s.settings.experimental_zone_enabled)
+                };
+                let weak_cb = weak_window.clone();
+                let st_clone = status.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_cb.upgrade() {
+                        apply_experimental_status_to_ui(&ui, &st_clone, false);
+                    }
+                });
+                if !unlocked {
+                    return Err(
+                        "Please review and accept the latest Experimental Zone Terms online."
+                            .into(),
+                    );
+                }
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                {
+                    let mut s = state.lock().await;
+                    s.experimental_gate.record_failure(msg.clone());
+                    sync_exp_unlocked_flag(&s.experimental_gate, false);
+                }
+                let weak_cb = weak_window.clone();
+                let msg_ui = msg.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_cb.upgrade() {
+                        ui.set_experimental_verified_online(false);
+                        ui.set_experimental_is_error(true);
+                        ui.set_experimental_status_text(msg_ui.into());
+                    }
+                });
+                return Err(msg);
+            }
+        }
+    }
+
+    Ok(custom_ffmpeg)
 }
 
 fn format_experimental_provider_label(raw: &str) -> &'static str {
@@ -1350,6 +1461,10 @@ fn spawn_experimental_verify(
                     if dirty {
                         let _ = s.settings.save();
                     }
+                    sync_exp_unlocked_flag(
+                        &s.experimental_gate,
+                        s.settings.experimental_zone_enabled,
+                    );
                     s.settings.experimental_zone_enabled
                 };
                 let _ = slint::invoke_from_event_loop(move || {
@@ -1364,6 +1479,7 @@ fn spawn_experimental_verify(
                     let mut s = state.lock().await;
                     s.experimental_gate.clear();
                     s.settings.clear_experimental_session();
+                    sync_exp_unlocked_flag(&s.experimental_gate, false);
                     let _ = s.settings.save();
                 }
                 let _ = slint::invoke_from_event_loop(move || {
@@ -1389,6 +1505,7 @@ fn spawn_experimental_verify(
                     let mut s = state.lock().await;
                     s.experimental_gate.record_failure(msg.clone());
                     s.settings.experimental_zone_enabled = false;
+                    sync_exp_unlocked_flag(&s.experimental_gate, false);
                     let _ = s.settings.save();
                 }
                 let _ = slint::invoke_from_event_loop(move || {
@@ -1407,6 +1524,7 @@ fn spawn_experimental_verify(
                 {
                     let mut s = state.lock().await;
                     s.experimental_gate.record_failure(msg.clone());
+                    sync_exp_unlocked_flag(&s.experimental_gate, false);
                 }
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak_window.upgrade() {
@@ -1724,7 +1842,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let upd_flag = startup_update_available.clone();
 
         tokio::spawn(async move {
-            if let Ok(rel) = updater::fetch_latest_github_release().await {
+            if let Ok(rel) = updater::fetch_latest_github_release(false).await {
                 let has_newer = updater::is_newer_release_version(current_version, &rel.tag_name);
 
                 *rel_slot.lock().await = Some(rel.clone());
@@ -1745,7 +1863,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         });
 
                         let splash_prog = splash_weak.clone();
-                        if updater::download_and_apply_self_update(&rel, move |pct| {
+                        if updater::download_and_apply_self_update(&rel, false, move |pct| {
                             let w = splash_prog.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(s) = w.upgrade() {
@@ -1941,6 +2059,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app_window.set_experimental_terms_accepted(false);
     app_window.set_experimental_terms_title(FALLBACK_TERMS_TITLE.into());
     app_window.set_experimental_terms_text(FALLBACK_TERMS_TEXT.into());
+    app_window.set_setting_exp_audio_export(settings.exp_audio_export);
+    app_window.set_setting_exp_video_compress(settings.exp_video_compress);
+    app_window.set_setting_exp_subtitle_tools(settings.exp_subtitle_tools);
+    app_window.set_setting_exp_course_notes(settings.exp_course_notes);
+    app_window.set_setting_exp_compact_grid(settings.exp_compact_grid);
+    app_window.set_setting_exp_beta_updates(settings.exp_beta_updates);
+    app_window.set_setting_exp_custom_ffmpeg_path(
+        settings
+            .exp_custom_ffmpeg_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+            .into(),
+    );
+    app_window.set_setting_exp_filename_template(settings.exp_filename_template.clone().into());
     app_window.set_is_dark_mode(settings.dark_mode);
     app_window.set_theme_preset(settings.theme_preset as i32);
     app_window.set_storage_volumes(ModelRc::new(VecModel::from(to_volume_items(
@@ -2015,6 +2148,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         active_quiz: None,
         experimental_gate: ExperimentalGate::default(),
         experimental_link_cancel: None,
+        active_notes_course_title: String::new(),
+        active_notes_course_path: PathBuf::new(),
     }));
 
     // Perform live background verification for Experimental Zone if a Discord/GitHub account is
@@ -4498,11 +4633,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Release update check handler
+    // Release update check handler (honors Experimental Beta Update Channel ONLY when online-verified)
     {
+        let state = state.clone();
         let weak_window = app_window.as_weak();
         let rel_cache = startup_release.clone();
         app_window.on_check_for_updates(move || {
+            let state = state.clone();
             let weak_window = weak_window.clone();
             let rel_cache = rel_cache.clone();
             if let Some(ui) = weak_window.upgrade() {
@@ -4511,9 +4648,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             tokio::spawn(async move {
+                let allow_prereleases =
+                    verify_experimental_feature_online(&state, &weak_window, |s| {
+                        s.exp_beta_updates
+                    })
+                    .await
+                    .is_ok();
                 let current_version = env!("CARGO_PKG_VERSION");
                 let (status_text, is_available, release_url) =
-                    match updater::fetch_latest_github_release().await {
+                    match updater::fetch_latest_github_release(allow_prereleases).await {
                         Ok(rel) => {
                             let cur_v = updater::parse_semver_version(current_version);
                             let fetched_v = updater::parse_semver_version(&rel.tag_name);
@@ -4521,9 +4664,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let html_url = rel.html_url.clone();
                             *rel_cache.lock().await = Some(rel);
 
-                            if updater::is_newer_release_version(current_version, &tag) {
+                            if updater::is_newer_release_version_with_channel(
+                                current_version,
+                                &tag,
+                                allow_prereleases,
+                            ) {
+                                let suffix = if allow_prereleases && tag.contains('-') {
+                                    " (Beta channel)"
+                                } else {
+                                    ""
+                                };
                                 (
-                                    format!("Udeler Reborn {} is available!", tag),
+                                    format!("Udeler Reborn {}{} is available!", tag, suffix),
                                     true,
                                     html_url,
                                 )
@@ -4564,16 +4716,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Install available update handler (self-updates binary and restarts, or opens release page)
     {
+        let state = state.clone();
         let weak_window = app_window.as_weak();
         let rel_cache = startup_release.clone();
         app_window.on_install_update(move || {
+            let state = state.clone();
             let weak_window = weak_window.clone();
             let rel_cache = rel_cache.clone();
 
             tokio::spawn(async move {
+                let allow_prereleases =
+                    verify_experimental_feature_online(&state, &weak_window, |s| {
+                        s.exp_beta_updates
+                    })
+                    .await
+                    .is_ok();
                 let rel_opt = match rel_cache.lock().await.clone() {
                     Some(r) => Some(r),
-                    None => updater::fetch_latest_github_release().await.ok(),
+                    None => updater::fetch_latest_github_release(allow_prereleases)
+                        .await
+                        .ok(),
                 };
 
                 let Some(rel) = rel_opt else {
@@ -4594,18 +4756,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                     let w_prog = weak_window.clone();
                     let tag_prog = rel.tag_name.clone();
-                    match updater::download_and_apply_self_update(&rel, move |pct| {
-                        let w = w_prog.clone();
-                        let t = tag_prog.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = w.upgrade() {
-                                ui.set_update_status_text(
-                                    format!("Downloading update {} ({:.0}%)...", t, pct * 100.0)
+                    match updater::download_and_apply_self_update(
+                        &rel,
+                        allow_prereleases,
+                        move |pct| {
+                            let w = w_prog.clone();
+                            let t = tag_prog.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = w.upgrade() {
+                                    ui.set_update_status_text(
+                                        format!(
+                                            "Downloading update {} ({:.0}%)...",
+                                            t,
+                                            pct * 100.0
+                                        )
                                         .into(),
-                                );
-                            }
-                        });
-                    })
+                                    );
+                                }
+                            });
+                        },
+                    )
                     .await
                     {
                         Ok(()) => {
@@ -5830,6 +6000,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let mut s = state.lock().await;
                             s.experimental_gate.record_verified(status.clone());
                             s.settings.experimental_zone_enabled = true;
+                            sync_exp_unlocked_flag(&s.experimental_gate, true);
                             let _ = s.settings.save();
                         }
                         let _ = slint::invoke_from_event_loop(move || {
@@ -5873,6 +6044,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let tok = s.settings.decrypt_experimental_session(Vault::shared());
                     s.experimental_gate.clear();
                     s.settings.clear_experimental_session();
+                    sync_exp_unlocked_flag(&s.experimental_gate, false);
                     let _ = s.settings.save();
                     tok
                 };
@@ -5914,6 +6086,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     {
                         let mut s = state.lock().await;
                         s.settings.experimental_zone_enabled = false;
+                        sync_exp_unlocked_flag(&s.experimental_gate, false);
                         let _ = s.settings.save();
                     }
                     let _ = slint::invoke_from_event_loop(move || {
@@ -5926,6 +6099,582 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Always verify online live before unlocking the Experimental Zone toggle
             spawn_experimental_verify(state, weak_window, true, true);
+        });
+    }
+
+    // Experimental Zone: Individual Feature Toggles
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_set_feature(move |key, enabled| {
+            let key_str = key.to_string();
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                {
+                    let mut s = state.lock().await;
+                    if !s
+                        .experimental_gate
+                        .is_unlocked(s.settings.experimental_zone_enabled)
+                    {
+                        return;
+                    }
+                    match key_str.as_str() {
+                        "audio_export" => s.settings.exp_audio_export = enabled,
+                        "video_compress" => s.settings.exp_video_compress = enabled,
+                        "subtitle_tools" => s.settings.exp_subtitle_tools = enabled,
+                        "course_notes" => s.settings.exp_course_notes = enabled,
+                        "compact_grid" => s.settings.exp_compact_grid = enabled,
+                        "beta_updates" => s.settings.exp_beta_updates = enabled,
+                        _ => return,
+                    }
+                    let _ = s.settings.save();
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        match key_str.as_str() {
+                            "audio_export" => ui.set_setting_exp_audio_export(enabled),
+                            "video_compress" => ui.set_setting_exp_video_compress(enabled),
+                            "subtitle_tools" => ui.set_setting_exp_subtitle_tools(enabled),
+                            "course_notes" => ui.set_setting_exp_course_notes(enabled),
+                            "compact_grid" => ui.set_setting_exp_compact_grid(enabled),
+                            "beta_updates" => ui.set_setting_exp_beta_updates(enabled),
+                            _ => {}
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // Experimental Zone: Browse / Clear Custom FFmpeg Binary
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_browse_ffmpeg(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                if let Some(file) = rfd::AsyncFileDialog::new()
+                    .set_title("Select FFmpeg Executable")
+                    .pick_file()
+                    .await
+                {
+                    let path = file.path().to_path_buf();
+                    if path.is_absolute() && path.is_file() {
+                        let display = path.to_string_lossy().to_string();
+                        {
+                            let mut s = state.lock().await;
+                            s.settings.exp_custom_ffmpeg_path = Some(path);
+                            let _ = s.settings.save();
+                        }
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_window.upgrade() {
+                                ui.set_setting_exp_custom_ffmpeg_path(display.into());
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_experimental_clear_ffmpeg(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                {
+                    let mut s = state.lock().await;
+                    s.settings.exp_custom_ffmpeg_path = None;
+                    let _ = s.settings.save();
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_setting_exp_custom_ffmpeg_path("".into());
+                    }
+                });
+            });
+        });
+    }
+
+    // Experimental Zone: Custom Filename Template
+    {
+        let state = state.clone();
+        app_window.on_experimental_set_filename_template(move |tpl| {
+            let tpl_str = tpl.to_string();
+            let state = state.clone();
+            tokio::spawn(async move {
+                let mut s = state.lock().await;
+                s.settings.exp_filename_template = tpl_str;
+                let _ = s.settings.save();
+            });
+        });
+    }
+
+    // Experimental Offline Toolkit: 1. Podcast Audio Export (.m4a)
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_export_course_audio(move |course_path_str| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let course_dir = PathBuf::from(course_path_str.as_str());
+            tokio::spawn(async move {
+                let custom_ffmpeg =
+                    match verify_experimental_feature_online(&state, &weak_window, |s| {
+                        s.exp_audio_export
+                    })
+                    .await
+                    {
+                        Ok(ff) => ff,
+                        Err(e) => {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_window.upgrade() {
+                                    ui.set_offline_player_status(e.into());
+                                }
+                            });
+                            return;
+                        }
+                    };
+
+                let roots = {
+                    let s = state.lock().await;
+                    tools::collect_all_storage_roots(&s.settings)
+                };
+                if tools::find_containing_root(&course_dir, &roots).is_none() {
+                    return;
+                }
+
+                let weak_busy = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_busy.upgrade() {
+                        ui.set_exp_tool_busy(true);
+                        ui.set_offline_player_status("Exporting Podcast Audio (.m4a)...".into());
+                    }
+                });
+
+                let msg = match experimental_tools::export_course_audio(
+                    &course_dir,
+                    custom_ffmpeg.as_deref(),
+                )
+                .await
+                {
+                    Ok(m) => m,
+                    Err(e) => format!("Audio export failed: {}", e),
+                };
+
+                let weak_done = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_done.upgrade() {
+                        ui.set_exp_tool_busy(false);
+                        ui.set_offline_player_status(msg.into());
+                    }
+                });
+                spawn_immediate_offline_library_sync(state, weak_window);
+            });
+        });
+    }
+
+    // Experimental Offline Toolkit: 2. Smart Video Re-encoding / Storage Saver (H.265 720p)
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_compress_course_videos(move |course_path_str| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let course_dir = PathBuf::from(course_path_str.as_str());
+            tokio::spawn(async move {
+                let custom_ffmpeg =
+                    match verify_experimental_feature_online(&state, &weak_window, |s| {
+                        s.exp_video_compress
+                    })
+                    .await
+                    {
+                        Ok(ff) => ff,
+                        Err(e) => {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_window.upgrade() {
+                                    ui.set_offline_player_status(e.into());
+                                }
+                            });
+                            return;
+                        }
+                    };
+
+                let roots = {
+                    let s = state.lock().await;
+                    tools::collect_all_storage_roots(&s.settings)
+                };
+                if tools::find_containing_root(&course_dir, &roots).is_none() {
+                    return;
+                }
+
+                let weak_busy = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_busy.upgrade() {
+                        ui.set_exp_tool_busy(true);
+                        ui.set_offline_player_status(
+                            "Compressing course videos with FFmpeg (H.265 720p)...".into(),
+                        );
+                    }
+                });
+
+                let msg = match experimental_tools::compress_course_videos(
+                    &course_dir,
+                    custom_ffmpeg.as_deref(),
+                )
+                .await
+                {
+                    Ok(m) => m,
+                    Err(e) => format!("Compression failed: {}", e),
+                };
+
+                let weak_done = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_done.upgrade() {
+                        ui.set_exp_tool_busy(false);
+                        ui.set_offline_player_status(msg.into());
+                    }
+                });
+                spawn_immediate_offline_library_sync(state, weak_window);
+            });
+        });
+    }
+
+    // Experimental Offline Toolkit: 3a. Convert .vtt -> .srt
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_convert_course_vtt_to_srt(move |course_path_str| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let course_dir = PathBuf::from(course_path_str.as_str());
+            tokio::spawn(async move {
+                if let Err(e) = verify_experimental_feature_online(&state, &weak_window, |s| {
+                    s.exp_subtitle_tools
+                })
+                .await
+                {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_offline_player_status(e.into());
+                        }
+                    });
+                    return;
+                }
+
+                let roots = {
+                    let s = state.lock().await;
+                    tools::collect_all_storage_roots(&s.settings)
+                };
+                if tools::find_containing_root(&course_dir, &roots).is_none() {
+                    return;
+                }
+
+                let msg =
+                    match experimental_tools::batch_convert_course_vtt_to_srt(&course_dir).await {
+                        Ok(m) => m,
+                        Err(e) => e,
+                    };
+                let weak_done = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_done.upgrade() {
+                        ui.set_offline_player_status(msg.into());
+                    }
+                });
+                spawn_immediate_offline_library_sync(state, weak_window);
+            });
+        });
+    }
+
+    // Experimental Offline Toolkit: 3b. Embed Soft-Subtitles into MP4/MKV
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_embed_course_subtitles(move |course_path_str| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let course_dir = PathBuf::from(course_path_str.as_str());
+            tokio::spawn(async move {
+                let custom_ffmpeg =
+                    match verify_experimental_feature_online(&state, &weak_window, |s| {
+                        s.exp_subtitle_tools
+                    })
+                    .await
+                    {
+                        Ok(ff) => ff,
+                        Err(e) => {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_window.upgrade() {
+                                    ui.set_offline_player_status(e.into());
+                                }
+                            });
+                            return;
+                        }
+                    };
+
+                let roots = {
+                    let s = state.lock().await;
+                    tools::collect_all_storage_roots(&s.settings)
+                };
+                if tools::find_containing_root(&course_dir, &roots).is_none() {
+                    return;
+                }
+
+                let weak_busy = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_busy.upgrade() {
+                        ui.set_exp_tool_busy(true);
+                        ui.set_offline_player_status(
+                            "Merging soft-subtitles into videos...".into(),
+                        );
+                    }
+                });
+
+                let msg = match experimental_tools::embed_subtitles_into_course_videos(
+                    &course_dir,
+                    custom_ffmpeg.as_deref(),
+                )
+                .await
+                {
+                    Ok(m) => m,
+                    Err(e) => e,
+                };
+
+                let weak_done = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_done.upgrade() {
+                        ui.set_exp_tool_busy(false);
+                        ui.set_offline_player_status(msg.into());
+                    }
+                });
+            });
+        });
+    }
+
+    // Experimental Offline Toolkit: 3c. Export Searchable Course Transcript (.md)
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_export_course_transcript(move |course_title, course_path_str| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let title = course_title.to_string();
+            let course_dir = PathBuf::from(course_path_str.as_str());
+            tokio::spawn(async move {
+                if let Err(e) = verify_experimental_feature_online(&state, &weak_window, |s| {
+                    s.exp_subtitle_tools
+                })
+                .await
+                {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_offline_player_status(e.into());
+                        }
+                    });
+                    return;
+                }
+
+                let roots = {
+                    let s = state.lock().await;
+                    tools::collect_all_storage_roots(&s.settings)
+                };
+                if tools::find_containing_root(&course_dir, &roots).is_none() {
+                    return;
+                }
+
+                let msg = match experimental_tools::export_course_transcript_markdown(
+                    &title,
+                    &course_dir,
+                )
+                .await
+                {
+                    Ok((out_path, count)) => format!(
+                        "Exported {} lecture transcript(s) to {}",
+                        count,
+                        out_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("Transcript.md")
+                    ),
+                    Err(e) => e,
+                };
+
+                let weak_done = weak_window.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_done.upgrade() {
+                        ui.set_offline_player_status(msg.into());
+                    }
+                });
+                spawn_immediate_offline_library_sync(state, weak_window);
+            });
+        });
+    }
+
+    // Experimental Offline Toolkit: 4. Course Notes & Bookmarks (Open, Add, Delete, Export Obsidian .md)
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_open_course_notes(move |course_title, course_path_str| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let title = course_title.to_string();
+            let path = PathBuf::from(course_path_str.as_str());
+            tokio::spawn(async move {
+                if let Err(e) =
+                    verify_experimental_feature_online(&state, &weak_window, |s| s.exp_course_notes)
+                        .await
+                {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_offline_player_status(e.into());
+                        }
+                    });
+                    return;
+                }
+
+                let notes_vec = {
+                    let mut s = state.lock().await;
+                    s.active_notes_course_title = title.clone();
+                    s.active_notes_course_path = path;
+                    s.settings
+                        .course_notes
+                        .get(&title)
+                        .cloned()
+                        .unwrap_or_default()
+                };
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_course_notes_title(title.into());
+                        ui.set_course_notes_items(ModelRc::new(VecModel::from(
+                            to_course_note_items(&notes_vec),
+                        )));
+                        ui.set_course_notes_status("".into());
+                        ui.set_show_course_notes_modal(true);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_add_course_note(move |lecture, ts, body| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let lec_str = lecture.trim().to_string();
+            let ts_str = ts.trim().to_string();
+            let body_str = body.trim().to_string();
+            if body_str.is_empty() {
+                return;
+            }
+            tokio::spawn(async move {
+                let notes_vec = {
+                    let mut s = state.lock().await;
+                    let title = s.active_notes_course_title.clone();
+                    if title.is_empty() {
+                        return;
+                    }
+                    let now_unix = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    let rand_id = u64::from_le_bytes(Vault::random_bytes::<8>());
+                    let note = CourseNote {
+                        id: format!("note_{}_{}", now_unix, rand_id),
+                        course_title: title.clone(),
+                        lecture_title: lec_str,
+                        timestamp_label: ts_str,
+                        body: body_str,
+                        created_at_unix: now_unix,
+                    };
+                    let entry = s.settings.course_notes.entry(title).or_default();
+                    entry.push(note);
+                    let list = entry.clone();
+                    let _ = s.settings.save();
+                    list
+                };
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_course_notes_items(ModelRc::new(VecModel::from(
+                            to_course_note_items(&notes_vec),
+                        )));
+                        ui.set_course_notes_status("Note saved.".into());
+                    }
+                });
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_delete_course_note(move |note_id| {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            let id_str = note_id.to_string();
+            tokio::spawn(async move {
+                let notes_vec = {
+                    let mut s = state.lock().await;
+                    let title = s.active_notes_course_title.clone();
+                    if let Some(list) = s.settings.course_notes.get_mut(&title) {
+                        list.retain(|n| n.id != id_str);
+                        let cloned = list.clone();
+                        let _ = s.settings.save();
+                        cloned
+                    } else {
+                        Vec::new()
+                    }
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_window.upgrade() {
+                        ui.set_course_notes_items(ModelRc::new(VecModel::from(
+                            to_course_note_items(&notes_vec),
+                        )));
+                    }
+                });
+            });
+        });
+    }
+    {
+        let state = state.clone();
+        let weak_window = app_window.as_weak();
+        app_window.on_exp_export_course_notes_markdown(move || {
+            let state = state.clone();
+            let weak_window = weak_window.clone();
+            tokio::spawn(async move {
+                let (title, notes_vec) = {
+                    let s = state.lock().await;
+                    let t = s.active_notes_course_title.clone();
+                    let n = s.settings.course_notes.get(&t).cloned().unwrap_or_default();
+                    (t, n)
+                };
+                let default_name = format!(
+                    "{} - Notes.md",
+                    udeler_downloader::downloader::sanitize_filename(&title)
+                );
+                if let Some(file_handle) = rfd::AsyncFileDialog::new()
+                    .set_title("Export Obsidian / Markdown Course Notes")
+                    .set_file_name(&default_name)
+                    .add_filter("Markdown", &["md"])
+                    .save_file()
+                    .await
+                {
+                    let md = experimental_tools::format_course_notes_markdown(&title, &notes_vec);
+                    let status = match tokio::fs::write(file_handle.path(), md).await {
+                        Ok(()) => format!("Exported notes to {}", file_handle.path().display()),
+                        Err(e) => format!("Failed to export notes: {}", e),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_window.upgrade() {
+                            ui.set_course_notes_status(status.into());
+                        }
+                    });
+                }
+            });
         });
     }
 
@@ -6715,6 +7464,16 @@ async fn queue_course_downloads(
                     skip_attachments: settings.skip_attachments,
                     vault_mode: settings.vault_mode,
                     auto_retry: settings.auto_retry,
+                    custom_ffmpeg_path: if EXP_ZONE_ONLINE_UNLOCKED.load(Ordering::Relaxed) {
+                        settings.exp_custom_ffmpeg_path.clone()
+                    } else {
+                        None
+                    },
+                    filename_template: if EXP_ZONE_ONLINE_UNLOCKED.load(Ordering::Relaxed) {
+                        Some(settings.exp_filename_template.clone())
+                    } else {
+                        None
+                    },
                 };
                 requests.push(req);
             }
@@ -6768,6 +7527,16 @@ async fn queue_single_lecture_download(
                     skip_attachments: settings.skip_attachments,
                     vault_mode: settings.vault_mode,
                     auto_retry: settings.auto_retry,
+                    custom_ffmpeg_path: if EXP_ZONE_ONLINE_UNLOCKED.load(Ordering::Relaxed) {
+                        settings.exp_custom_ffmpeg_path.clone()
+                    } else {
+                        None
+                    },
+                    filename_template: if EXP_ZONE_ONLINE_UNLOCKED.load(Ordering::Relaxed) {
+                        Some(settings.exp_filename_template.clone())
+                    } else {
+                        None
+                    },
                 };
                 qm.add_items(vec![req]).await;
                 break;

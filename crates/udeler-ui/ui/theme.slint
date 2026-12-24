@@ -119,6 +119,13 @@ export struct SearchResultItem {
     match_type: string, // "title" or "transcript"
 }
 
+export struct CourseNoteItem {
+    id: string,
+    lecture_title: string,
+    timestamp_label: string,
+    body: string,
+}
+
 export struct LocaleOption {
     code: string,
     name: string,

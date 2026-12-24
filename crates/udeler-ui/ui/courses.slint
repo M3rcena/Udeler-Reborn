@@ -17,6 +17,7 @@ export component CoursesTab {
     in-out property <string> search_query: "";
     in-out property <bool> is_loading_courses: false;
     in-out property <string> library_status: "";
+    in property <bool> compact_grid: false;
 
     callback refresh_courses();
     callback search_query_changed(string);
@@ -342,10 +343,12 @@ export component CoursesTab {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
-                property <length> gap: 20px;
-                property <int> cols: self.width > 1320px ? 4 : (self.width > 960px ? 3 : (self.width > 620px ? 2 : 1));
+                property <length> gap: root.compact_grid ? 14px : 20px;
+                property <int> cols: root.compact_grid
+                    ? (self.width > 1360px ? 5 : (self.width > 1040px ? 4 : (self.width > 720px ? 3 : (self.width > 480px ? 2 : 1))))
+                    : (self.width > 1320px ? 4 : (self.width > 960px ? 3 : (self.width > 620px ? 2 : 1)));
                 property <length> card_w: (self.width - (self.cols - 1) * self.gap) / self.cols;
-                property <length> card_h: 286px;
+                property <length> card_h: root.compact_grid ? 236px : 286px;
                 property <int> row_count: Math.floor((root.courses.length - 1) / self.cols) + 1;
                 property <length> total_height: self.row_count * (self.card_h + self.gap) + 16px;
                 height: self.total_height;

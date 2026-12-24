@@ -45,6 +45,14 @@ export component SettingsTab {
     in property <bool> experimental_is_verifying: false;
     in property <string> experimental_status_text: "";
     in property <bool> experimental_is_error: false;
+    in-out property <bool> setting_exp_audio_export: false;
+    in-out property <bool> setting_exp_video_compress: false;
+    in-out property <bool> setting_exp_subtitle_tools: false;
+    in-out property <bool> setting_exp_course_notes: false;
+    in-out property <bool> setting_exp_compact_grid: false;
+    in-out property <bool> setting_exp_beta_updates: false;
+    in-out property <string> setting_exp_custom_ffmpeg_path: "";
+    in-out property <string> setting_exp_filename_template: "{index} - {title}";
     in-out property <string> settings_save_status: "";
     in-out property <bool> has_unsaved_settings: false;
     in-out property <[VolumeItem]> storage_volumes: [];
@@ -71,6 +79,10 @@ export component SettingsTab {
     callback experimental_open_terms();
     callback experimental_unlink_account();
     callback experimental_toggle_enabled(bool);
+    callback experimental_set_feature(string, bool);
+    callback experimental_browse_ffmpeg();
+    callback experimental_clear_ffmpeg();
+    callback experimental_set_filename_template(string);
 
     VerticalLayout {
         width: 100%;
@@ -2838,42 +2850,285 @@ export component SettingsTab {
                                 background: Theme.border_subtle;
                             }
 
-                            if root.setting_experimental_enabled && root.experimental_verified_online: Rectangle {
-                                border-radius: 14px;
-                                background: #10b98114;
-                                border-width: 1px;
-                                border-color: #10b98144;
+                            if root.setting_experimental_enabled && root.experimental_verified_online: VerticalLayout {
+                                spacing: 12px;
 
-                                HorizontalLayout {
-                                    padding: 16px;
-                                    spacing: 12px;
+                                for feat in [
+                                    {
+                                        key: "audio_export",
+                                        title: I18n.t("views.settings.experimental.featAudioTitle", "Local Audio-Only / Podcast Export (FFmpeg)"),
+                                        desc: I18n.t("views.settings.experimental.featAudioDesc", "Extract .m4a audio tracks from downloaded non-DRM courses in Offline Library."),
+                                        enabled: root.setting_exp_audio_export,
+                                    },
+                                    {
+                                        key: "video_compress",
+                                        title: I18n.t("views.settings.experimental.featCompressTitle", "Smart Video Storage Saver (H.265 / 720p)"),
+                                        desc: I18n.t("views.settings.experimental.featCompressDesc", "Re-encode archived videos locally with FFmpeg to cut disk usage by 40–60% (replaces only when smaller)."),
+                                        enabled: root.setting_exp_video_compress,
+                                    },
+                                    {
+                                        key: "subtitle_tools",
+                                        title: I18n.t("views.settings.experimental.featSubtitlesTitle", "Offline Subtitle Tools & Markdown Transcripts"),
+                                        desc: I18n.t("views.settings.experimental.featSubtitlesDesc", "Batch convert .vtt → .srt, embed soft-subs into MP4/MKV, or export a searchable Markdown transcript."),
+                                        enabled: root.setting_exp_subtitle_tools,
+                                    },
+                                    {
+                                        key: "course_notes",
+                                        title: I18n.t("views.settings.experimental.featNotesTitle", "Course Notes & Bookmarks (Obsidian Export)"),
+                                        desc: I18n.t("views.settings.experimental.featNotesDesc", "Save timestamped study notes per course inside Offline Library and export Obsidian-ready Markdown."),
+                                        enabled: root.setting_exp_course_notes,
+                                    },
+                                    {
+                                        key: "compact_grid",
+                                        title: I18n.t("views.settings.experimental.featCompactTitle", "Compact Course Grid"),
+                                        desc: I18n.t("views.settings.experimental.featCompactDesc", "Show a denser multi-column layout in My Courses (up to 5 columns on wide displays)."),
+                                        enabled: root.setting_exp_compact_grid,
+                                    },
+                                    {
+                                        key: "beta_updates",
+                                        title: I18n.t("views.settings.experimental.featBetaUpdatesTitle", "Pre-Release / Beta Update Channel"),
+                                        desc: I18n.t("views.settings.experimental.featBetaUpdatesDesc", "Allow the signed self-updater to check and install GitHub pre-release builds (beta / rc)."),
+                                        enabled: root.setting_exp_beta_updates,
+                                    },
+                                ]: Rectangle {
+                                    border-radius: 13px;
+                                    background: Theme.bg_card_secondary;
+                                    border-width: 1px;
+                                    border-color: feat.enabled ? #10b98155 : Theme.border_subtle;
 
-                                    VerticalLayout {
-                                        alignment: center;
+                                    HorizontalLayout {
+                                        padding: 14px;
+                                        alignment: space-between;
+                                        spacing: 14px;
 
-                                        SvgIcon {
-                                            commands: "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z";
-                                            stroke_color: #34d399;
-                                            size: 20px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+
+                                            Text {
+                                                text: feat.title;
+                                                color: Theme.text_primary;
+                                                font-size: 13px;
+                                                font-weight: 700;
+                                            }
+
+                                            Text {
+                                                text: feat.desc;
+                                                color: Theme.text_muted;
+                                                font-size: 11.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            Rectangle {
+                                                width: 44px;
+                                                height: 24px;
+                                                border-radius: 12px;
+                                                background: feat.enabled ? #10b981 : (Theme.is_dark ? #272a40 : #cbd5e1);
+                                                animate background { duration: 150ms; }
+
+                                                TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => {
+                                                        root.experimental_set_feature(feat.key, !feat.enabled);
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    x: feat.enabled ? 22px : 2px;
+                                                    y: 2px;
+                                                    width: 20px;
+                                                    height: 20px;
+                                                    border-radius: 10px;
+                                                    background: #ffffff;
+                                                    animate x {
+                                                        duration: 150ms;
+                                                        easing: ease-in-out;
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
+                                }
+
+                                // Power-User Tweaks: Custom FFmpeg Binary + Custom Filename Template
+                                Rectangle {
+                                    border-radius: 14px;
+                                    background: Theme.bg_card_secondary;
+                                    border-width: 1px;
+                                    border-color: Theme.border_subtle;
 
                                     VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 2px;
+                                        padding: 15px;
+                                        spacing: 14px;
 
                                         Text {
-                                            text: I18n.t("views.settings.experimental.unlockedTitle", "Experimental Zone Active (Verified Online)");
-                                            color: #34d399;
-                                            font-size: 13px;
+                                            text: I18n.t("views.settings.experimental.powerTweaksTitle", "Power-User Overrides");
+                                            color: Theme.text_primary;
+                                            font-size: 13.5px;
                                             font-weight: 800;
                                         }
 
-                                        Text {
-                                            text: I18n.t("views.settings.experimental.unlockedEmpty", "Your account and Terms waiver are verified. No experimental toggles are shipping in this build yet — upcoming beta features will appear here and require an active internet connection.");
-                                            color: Theme.text_secondary;
-                                            font-size: 12px;
-                                            wrap: word-wrap;
+                                        // Custom FFmpeg Path
+                                        VerticalLayout {
+                                            spacing: 6px;
+
+                                            Text {
+                                                text: I18n.t("views.settings.experimental.ffmpegPathLabel", "CUSTOM FFMPEG BINARY PATH (OPTIONAL)");
+                                                color: Theme.text_muted;
+                                                font-size: 10px;
+                                                font-weight: 800;
+                                                letter-spacing: 0.6px;
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 8px;
+
+                                                Rectangle {
+                                                    horizontal-stretch: 1;
+                                                    height: 38px;
+                                                    border-radius: 10px;
+                                                    background: Theme.bg_card;
+                                                    border-width: 1px;
+                                                    border-color: Theme.border_subtle;
+
+                                                    HorizontalLayout {
+                                                        padding-left: 12px;
+                                                        padding-right: 12px;
+
+                                                        Text {
+                                                            text: root.setting_exp_custom_ffmpeg_path != ""
+                                                                ? root.setting_exp_custom_ffmpeg_path
+                                                                : I18n.t("views.settings.experimental.ffmpegAutoDetect", "Auto-detect verified system FFmpeg");
+                                                            color: root.setting_exp_custom_ffmpeg_path != "" ? Theme.text_primary : Theme.text_muted;
+                                                            font-size: 12px;
+                                                            overflow: elide;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    height: 38px;
+                                                    border-radius: 10px;
+                                                    background: touch_browse_ff.has-hover ? Theme.bg_card_hover : Theme.bg_card;
+                                                    border-width: 1px;
+                                                    border-color: Theme.border_subtle;
+
+                                                    touch_browse_ff := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.experimental_browse_ffmpeg(); }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 12px;
+                                                        padding-right: 12px;
+
+                                                        Text {
+                                                            text: I18n.t("views.settings.location.browse", "Browse...");
+                                                            color: Theme.text_primary;
+                                                            font-size: 12px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+
+                                                if root.setting_exp_custom_ffmpeg_path != "": Rectangle {
+                                                    height: 38px;
+                                                    border-radius: 10px;
+                                                    background: touch_clr_ff.has-hover ? #ef444430 : #ef44441a;
+                                                    border-width: 1px;
+                                                    border-color: #ef444455;
+
+                                                    touch_clr_ff := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.experimental_clear_ffmpeg(); }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 12px;
+                                                        padding-right: 12px;
+
+                                                        Text {
+                                                            text: I18n.t("views.settings.experimental.clearBtn", "Clear");
+                                                            color: #f87171;
+                                                            font-size: 12px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Custom Filename Template
+                                        VerticalLayout {
+                                            spacing: 6px;
+
+                                            Text {
+                                                text: I18n.t("views.settings.experimental.filenameTemplateLabel", "CUSTOM FILENAME TEMPLATE ({index}, {title}, {chapter}, {course})");
+                                                color: Theme.text_muted;
+                                                font-size: 10px;
+                                                font-weight: 800;
+                                                letter-spacing: 0.6px;
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 8px;
+
+                                                CustomStyledInput {
+                                                    horizontal-stretch: 1;
+                                                    placeholder: "{index} - {title}";
+                                                    text <=> root.setting_exp_filename_template;
+                                                    edited => {
+                                                        root.experimental_set_filename_template(root.setting_exp_filename_template);
+                                                    }
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                alignment: start;
+
+                                                for preset in [
+                                                    "{index} - {title}",
+                                                    "{chapter} - {index} - {title}",
+                                                    "{course} - {index} - {title}",
+                                                ]: Rectangle {
+                                                    height: 26px;
+                                                    border-radius: 7px;
+                                                    background: root.setting_exp_filename_template == preset
+                                                        ? Theme.accent.transparentize(0.8)
+                                                        : (touch_tpl_p.has-hover ? Theme.bg_card_hover : Theme.bg_card);
+                                                    border-width: 1px;
+                                                    border-color: root.setting_exp_filename_template == preset ? Theme.accent : Theme.border_subtle;
+
+                                                    touch_tpl_p := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            root.setting_exp_filename_template = preset;
+                                                            root.experimental_set_filename_template(preset);
+                                                        }
+                                                    }
+
+                                                    HorizontalLayout {
+                                                        padding-left: 9px;
+                                                        padding-right: 9px;
+
+                                                        Text {
+                                                            text: preset;
+                                                            color: root.setting_exp_filename_template == preset ? Theme.accent : Theme.text_secondary;
+                                                            font-size: 11px;
+                                                            font-weight: 700;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

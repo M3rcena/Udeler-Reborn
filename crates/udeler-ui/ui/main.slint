@@ -10,6 +10,7 @@ import {
     IntegrityIssueItem,
     VolumeItem,
     SearchResultItem,
+    CourseNoteItem,
     LocaleOption,
     I18n,
     Theme,
@@ -35,6 +36,7 @@ import {
     QuizModal,
     SplashWindow,
     ExperimentalTermsModal,
+    CourseNotesModal,
 } from "./modals_system.slint";
 
 export {
@@ -49,6 +51,7 @@ export {
     IntegrityIssueItem,
     VolumeItem,
     SearchResultItem,
+    CourseNoteItem,
     LocaleOption,
     I18n,
     Theme,
@@ -196,6 +199,19 @@ export component MainWindow inherits Window {
     in-out property <string> experimental_status_text: "";
     in-out property <bool> experimental_is_error: false;
     in-out property <bool> show_experimental_terms_modal: false;
+    in-out property <bool> setting_exp_audio_export: false;
+    in-out property <bool> setting_exp_video_compress: false;
+    in-out property <bool> setting_exp_subtitle_tools: false;
+    in-out property <bool> setting_exp_course_notes: false;
+    in-out property <bool> setting_exp_compact_grid: false;
+    in-out property <bool> setting_exp_beta_updates: false;
+    in-out property <string> setting_exp_custom_ffmpeg_path: "";
+    in-out property <string> setting_exp_filename_template: "{index} - {title}";
+    in-out property <bool> exp_tool_busy: false;
+    in-out property <bool> show_course_notes_modal: false;
+    in-out property <string> course_notes_title: "";
+    in-out property <[CourseNoteItem]> course_notes_items: [];
+    in-out property <string> course_notes_status: "";
     in-out property <string> settings_save_status: "";
     in-out property <bool> has_unsaved_settings: false;
     in-out property <bool> show_unsaved_dialog: false;
@@ -317,6 +333,19 @@ export component MainWindow inherits Window {
     callback experimental_accept_terms();
     callback experimental_unlink_account();
     callback experimental_toggle_enabled(bool);
+    callback experimental_set_feature(string, bool);
+    callback experimental_browse_ffmpeg();
+    callback experimental_clear_ffmpeg();
+    callback experimental_set_filename_template(string);
+    callback exp_export_course_audio(string);
+    callback exp_compress_course_videos(string);
+    callback exp_convert_course_vtt_to_srt(string);
+    callback exp_embed_course_subtitles(string);
+    callback exp_export_course_transcript(string, string);
+    callback exp_open_course_notes(string, string);
+    callback exp_add_course_note(string, string, string);
+    callback exp_delete_course_note(string);
+    callback exp_export_course_notes_markdown();
     callback active_tab_changed(int);
 
     // Global Keyboard Shortcut Handler (Ctrl+K to open search, Esc to close)
@@ -337,6 +366,10 @@ export component MainWindow inherits Window {
             }
             if (event.text == Key.Escape && root.show_drive_picker_modal) {
                 root.cancel_drive_picker();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_course_notes_modal) {
+                root.show_course_notes_modal = false;
                 return accept;
             }
             if (event.text == Key.Escape && root.show_experimental_terms_modal && !root.experimental_is_verifying) {
@@ -1169,6 +1202,7 @@ export component MainWindow inherits Window {
                 search_query <=> root.search_query;
                 is_loading_courses <=> root.is_loading_courses;
                 library_status <=> root.library_status;
+                compact_grid: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_compact_grid;
 
                 refresh_courses => { root.refresh_courses(); }
                 search_query_changed(q) => { root.search_query_changed(q); }
@@ -1205,6 +1239,11 @@ export component MainWindow inherits Window {
                 offline_player_status <=> root.offline_player_status;
                 show_delete_all_modal <=> root.show_delete_all_modal;
                 show_health_modal <=> root.show_health_modal;
+                exp_audio_export_active: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_audio_export;
+                exp_video_compress_active: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_video_compress;
+                exp_subtitle_tools_active: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_subtitle_tools;
+                exp_course_notes_active: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_course_notes;
+                exp_tool_busy: root.exp_tool_busy;
 
                 pause_all_downloads => { root.pause_all_downloads(); }
                 resume_all_downloads => { root.resume_all_downloads(); }
@@ -1224,6 +1263,12 @@ export component MainWindow inherits Window {
                 show_in_folder(p) => { root.show_in_folder(p); }
                 toggle_lesson_watched(id) => { root.toggle_lesson_watched(id); }
                 run_health_scan => { root.run_health_scan(); }
+                exp_export_course_audio(p) => { root.exp_export_course_audio(p); }
+                exp_compress_course_videos(p) => { root.exp_compress_course_videos(p); }
+                exp_convert_course_vtt_to_srt(p) => { root.exp_convert_course_vtt_to_srt(p); }
+                exp_embed_course_subtitles(p) => { root.exp_embed_course_subtitles(p); }
+                exp_export_course_transcript(t, p) => { root.exp_export_course_transcript(t, p); }
+                exp_open_course_notes(t, p) => { root.exp_open_course_notes(t, p); }
             }
 
             // Tab 2: Categorized 2-Pane Application Settings
@@ -1260,6 +1305,14 @@ export component MainWindow inherits Window {
                 experimental_is_verifying: root.experimental_is_verifying;
                 experimental_status_text: root.experimental_status_text;
                 experimental_is_error: root.experimental_is_error;
+                setting_exp_audio_export <=> root.setting_exp_audio_export;
+                setting_exp_video_compress <=> root.setting_exp_video_compress;
+                setting_exp_subtitle_tools <=> root.setting_exp_subtitle_tools;
+                setting_exp_course_notes <=> root.setting_exp_course_notes;
+                setting_exp_compact_grid <=> root.setting_exp_compact_grid;
+                setting_exp_beta_updates <=> root.setting_exp_beta_updates;
+                setting_exp_custom_ffmpeg_path <=> root.setting_exp_custom_ffmpeg_path;
+                setting_exp_filename_template <=> root.setting_exp_filename_template;
                 settings_save_status <=> root.settings_save_status;
                 has_unsaved_settings <=> root.has_unsaved_settings;
                 storage_volumes <=> root.storage_volumes;
@@ -1285,6 +1338,10 @@ export component MainWindow inherits Window {
                 experimental_open_terms => { root.experimental_open_terms(); }
                 experimental_unlink_account => { root.experimental_unlink_account(); }
                 experimental_toggle_enabled(v) => { root.experimental_toggle_enabled(v); }
+                experimental_set_feature(k, v) => { root.experimental_set_feature(k, v); }
+                experimental_browse_ffmpeg => { root.experimental_browse_ffmpeg(); }
+                experimental_clear_ffmpeg => { root.experimental_clear_ffmpeg(); }
+                experimental_set_filename_template(t) => { root.experimental_set_filename_template(t); }
             }
 
             // Tab 3: About & Credits
@@ -1463,5 +1520,16 @@ export component MainWindow inherits Window {
         error_text: root.experimental_is_error ? root.experimental_status_text : "";
 
         accept_terms => { root.experimental_accept_terms(); }
+    }
+
+    if root.show_course_notes_modal: CourseNotesModal {
+        show_course_notes_modal <=> root.show_course_notes_modal;
+        course_title: root.course_notes_title;
+        notes: root.course_notes_items;
+        status_text: root.course_notes_status;
+
+        add_note(lec, ts, body) => { root.exp_add_course_note(lec, ts, body); }
+        delete_note(id) => { root.exp_delete_course_note(id); }
+        export_notes_markdown => { root.exp_export_course_notes_markdown(); }
     }
 }

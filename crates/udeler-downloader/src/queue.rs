@@ -518,6 +518,8 @@ mod tests {
             skip_attachments: true,
             vault_mode: false,
             auto_retry: false,
+            custom_ffmpeg_path: None,
+            filename_template: None,
         }
     }
 

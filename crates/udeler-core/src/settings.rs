@@ -30,6 +30,19 @@ pub struct WatchProgress {
     pub duration_secs: u64,
 }
 
+/// Timestamped study note / bookmark attached to an offline course (Experimental Zone feature).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CourseNote {
+    pub id: String,
+    pub course_title: String,
+    #[serde(default)]
+    pub lecture_title: String,
+    #[serde(default)]
+    pub timestamp_label: String,
+    pub body: String,
+    pub created_at_unix: u64,
+}
+
 impl WatchProgress {
     pub fn progress_ratio(&self) -> f32 {
         if self.is_completed {
@@ -123,6 +136,24 @@ pub struct AppSettings {
     pub experimental_provider: Option<String>,
     /// Linked OAuth username for UI display only.
     pub experimental_username: Option<String>,
+    /// Experimental: Local FFmpeg audio-only / podcast export (.m4a)
+    pub exp_audio_export: bool,
+    /// Experimental: Local FFmpeg H.265/720p video storage saver
+    pub exp_video_compress: bool,
+    /// Experimental: Offline subtitle tools (.vtt->.srt, soft-sub merge, course transcript .md)
+    pub exp_subtitle_tools: bool,
+    /// Experimental: Offline course notes & bookmarks with Obsidian/Markdown export
+    pub exp_course_notes: bool,
+    /// Experimental: Compact multi-column course grid layout
+    pub exp_compact_grid: bool,
+    /// Experimental: Opt in to GitHub pre-release / beta builds in the self-updater
+    pub exp_beta_updates: bool,
+    /// Experimental: Explicit absolute path override for the FFmpeg executable
+    pub exp_custom_ffmpeg_path: Option<PathBuf>,
+    /// Experimental: Custom lecture filename template (`{index}`, `{title}`, `{chapter}`, `{course}`)
+    pub exp_filename_template: String,
+    /// Saved study notes keyed by course title
+    pub course_notes: HashMap<String, Vec<CourseNote>>,
     pub subdomain: Option<String>,
     pub language: String,
     pub dark_mode: bool,
@@ -173,6 +204,15 @@ impl Default for AppSettings {
             experimental_session_encrypted: None,
             experimental_provider: None,
             experimental_username: None,
+            exp_audio_export: false,
+            exp_video_compress: false,
+            exp_subtitle_tools: false,
+            exp_course_notes: false,
+            exp_compact_grid: false,
+            exp_beta_updates: false,
+            exp_custom_ffmpeg_path: None,
+            exp_filename_template: "{index} - {title}".to_string(),
+            course_notes: HashMap::new(),
             subdomain: None,
             language: default_language(),
             dark_mode: true,

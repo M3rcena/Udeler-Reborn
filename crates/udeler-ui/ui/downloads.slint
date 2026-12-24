@@ -36,6 +36,11 @@ export component DownloadsTab {
     in-out property <string> offline_player_status: "";
     in-out property <bool> show_delete_all_modal: false;
     in-out property <bool> show_health_modal: false;
+    in property <bool> exp_audio_export_active: false;
+    in property <bool> exp_video_compress_active: false;
+    in property <bool> exp_subtitle_tools_active: false;
+    in property <bool> exp_course_notes_active: false;
+    in property <bool> exp_tool_busy: false;
 
     callback pause_all_downloads();
     callback resume_all_downloads();
@@ -55,6 +60,12 @@ export component DownloadsTab {
     callback show_in_folder(string);
     callback toggle_lesson_watched(int);
     callback run_health_scan();
+    callback exp_export_course_audio(string);
+    callback exp_compress_course_videos(string);
+    callback exp_convert_course_vtt_to_srt(string);
+    callback exp_embed_course_subtitles(string);
+    callback exp_export_course_transcript(string, string);
+    callback exp_open_course_notes(string, string);
 
     VerticalLayout {
         padding: 28px;
@@ -1326,6 +1337,210 @@ export component DownloadsTab {
                                 font-size: 13px;
                                 font-weight: 700;
                                 vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Experimental Offline Toolkit Bar (Online-verified Experimental Zone only)
+                    if root.active_offline_course_path != "" && (root.exp_audio_export_active || root.exp_video_compress_active || root.exp_subtitle_tools_active || root.exp_course_notes_active): Rectangle {
+                        border-radius: 12px;
+                        background: #f59e0b12;
+                        border-width: 1px;
+                        border-color: #f59e0b44;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+                            alignment: start;
+
+                            Text {
+                                text: root.exp_tool_busy ? "RUNNING..." : "LABS";
+                                color: #fbbf24;
+                                font-size: 10.5px;
+                                font-weight: 900;
+                                letter-spacing: 0.7px;
+                                vertical-alignment: center;
+                            }
+
+                            if root.exp_audio_export_active: Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: root.exp_tool_busy ? Theme.bg_card_secondary : (touch_exp_aud.has-hover ? Theme.bg_card_hover : Theme.bg_card);
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_exp_aud := TouchArea {
+                                    mouse-cursor: root.exp_tool_busy ? default : pointer;
+                                    clicked => {
+                                        if !root.exp_tool_busy {
+                                            root.exp_export_course_audio(root.active_offline_course_path);
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+
+                                    Text {
+                                        text: I18n.t("views.downloads.expAudioBtn", "Podcast Audio (.m4a)");
+                                        color: Theme.text_primary;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if root.exp_video_compress_active: Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: root.exp_tool_busy ? Theme.bg_card_secondary : (touch_exp_cmp.has-hover ? Theme.bg_card_hover : Theme.bg_card);
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_exp_cmp := TouchArea {
+                                    mouse-cursor: root.exp_tool_busy ? default : pointer;
+                                    clicked => {
+                                        if !root.exp_tool_busy {
+                                            root.exp_compress_course_videos(root.active_offline_course_path);
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+
+                                    Text {
+                                        text: I18n.t("views.downloads.expCompressBtn", "Shrink Videos (H.265)");
+                                        color: Theme.text_primary;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if root.exp_subtitle_tools_active: Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: root.exp_tool_busy ? Theme.bg_card_secondary : (touch_exp_srt.has-hover ? Theme.bg_card_hover : Theme.bg_card);
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_exp_srt := TouchArea {
+                                    mouse-cursor: root.exp_tool_busy ? default : pointer;
+                                    clicked => {
+                                        if !root.exp_tool_busy {
+                                            root.exp_convert_course_vtt_to_srt(root.active_offline_course_path);
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+
+                                    Text {
+                                        text: I18n.t("views.downloads.expSrtBtn", "VTT → SRT");
+                                        color: Theme.text_primary;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if root.exp_subtitle_tools_active: Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: root.exp_tool_busy ? Theme.bg_card_secondary : (touch_exp_sub.has-hover ? Theme.bg_card_hover : Theme.bg_card);
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_exp_sub := TouchArea {
+                                    mouse-cursor: root.exp_tool_busy ? default : pointer;
+                                    clicked => {
+                                        if !root.exp_tool_busy {
+                                            root.exp_embed_course_subtitles(root.active_offline_course_path);
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+
+                                    Text {
+                                        text: I18n.t("views.downloads.expMergeSubsBtn", "Merge Soft-Subs");
+                                        color: Theme.text_primary;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if root.exp_subtitle_tools_active: Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: root.exp_tool_busy ? Theme.bg_card_secondary : (touch_exp_tr.has-hover ? Theme.bg_card_hover : Theme.bg_card);
+                                border-width: 1px;
+                                border-color: Theme.border_subtle;
+
+                                touch_exp_tr := TouchArea {
+                                    mouse-cursor: root.exp_tool_busy ? default : pointer;
+                                    clicked => {
+                                        if !root.exp_tool_busy {
+                                            root.exp_export_course_transcript(root.active_offline_course_title, root.active_offline_course_path);
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+
+                                    Text {
+                                        text: I18n.t("views.downloads.expTranscriptBtn", "Transcript (.md)");
+                                        color: Theme.text_primary;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            if root.exp_course_notes_active: Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: touch_exp_notes.has-hover ? #f59e0b38 : #f59e0b22;
+                                border-width: 1px;
+                                border-color: #f59e0b66;
+
+                                touch_exp_notes := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.exp_open_course_notes(root.active_offline_course_title, root.active_offline_course_path);
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+
+                                    Text {
+                                        text: I18n.t("views.downloads.expNotesBtn", "Course Notes");
+                                        color: #fbbf24;
+                                        font-size: 11.5px;
+                                        font-weight: 800;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
                         }
                     }

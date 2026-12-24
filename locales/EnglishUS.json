@@ -225,7 +225,22 @@
       "openFolder": "Open Folder",
       "libEmptyTitle": "Your offline library is empty",
       "libEmptySub": "Downloaded course folders in your configured directory will appear here automatically.",
-      "scheduledBanner": "Scheduled downloads active — queued items will start automatically between"
+      "scheduledBanner": "Scheduled downloads active — queued items will start automatically between",
+      "expAudioBtn": "Podcast Audio (.m4a)",
+      "expCompressBtn": "Shrink Videos (H.265)",
+      "expSrtBtn": "VTT → SRT",
+      "expMergeSubsBtn": "Merge Soft-Subs",
+      "expTranscriptBtn": "Transcript (.md)",
+      "expNotesBtn": "Course Notes"
+    },
+    "notesModal": {
+      "title": "Course Notes & Bookmarks",
+      "exportMd": "Export Markdown",
+      "lecturePlaceholder": "Lecture name (optional)...",
+      "tsPlaceholder": "Timestamp (e.g. 04:15)",
+      "bodyPlaceholder": "Write a study note or bookmark...",
+      "addBtn": "Add Note",
+      "empty": "No notes for this course yet. Add timestamped notes above and export them to Obsidian/Markdown anytime."
     },
     "settings": {
       "title": "Application Settings",
@@ -356,7 +371,24 @@
         "closeBtn": "Close",
         "cancelBtn": "Cancel",
         "recordingBtn": "Recording Agreement...",
-        "agreeBtn": "I Agree & Enable Experimental Zone"
+        "agreeBtn": "I Agree & Enable Experimental Zone",
+        "featAudioTitle": "Local Audio-Only / Podcast Export (FFmpeg)",
+        "featAudioDesc": "Extract .m4a audio tracks from downloaded non-DRM courses in Offline Library.",
+        "featCompressTitle": "Smart Video Storage Saver (H.265 / 720p)",
+        "featCompressDesc": "Re-encode archived videos locally with FFmpeg to cut disk usage by 40–60% (replaces only when smaller).",
+        "featSubtitlesTitle": "Offline Subtitle Tools & Markdown Transcripts",
+        "featSubtitlesDesc": "Batch convert .vtt → .srt, embed soft-subs into MP4/MKV, or export a searchable Markdown transcript.",
+        "featNotesTitle": "Course Notes & Bookmarks (Obsidian Export)",
+        "featNotesDesc": "Save timestamped study notes per course inside Offline Library and export Obsidian-ready Markdown.",
+        "featCompactTitle": "Compact Course Grid",
+        "featCompactDesc": "Show a denser multi-column layout in My Courses (up to 5 columns on wide displays).",
+        "featBetaUpdatesTitle": "Pre-Release / Beta Update Channel",
+        "featBetaUpdatesDesc": "Allow the signed self-updater to check and install GitHub pre-release builds (beta / rc).",
+        "powerTweaksTitle": "Power-User Overrides",
+        "ffmpegPathLabel": "CUSTOM FFMPEG BINARY PATH (OPTIONAL)",
+        "ffmpegAutoDetect": "Auto-detect verified system FFmpeg",
+        "clearBtn": "Clear",
+        "filenameTemplateLabel": "CUSTOM FILENAME TEMPLATE ({index}, {title}, {chapter}, {course})"
       },
       "unsavedModal": {
         "banner": "You have unsaved changes",

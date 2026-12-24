@@ -28,8 +28,30 @@ const MAX_MEDIA_BYTES: u64 = 10 * 1024 * 1024 * 1024; // 10 GB max media file
 
 /// Resolves an absolute, verified `ffmpeg` executable path (never searching relative/CWD
 /// directories, preventing Windows current-directory binary hijacking).
-/// Honors explicit absolute overrides via `UDELER_FFMPEG` or `FFMPEG_PATH`.
-fn resolve_ffmpeg_binary() -> Option<PathBuf> {
+/// Honors explicit absolute overrides via `custom_override`, `UDELER_FFMPEG`, or `FFMPEG_PATH`.
+pub fn resolve_ffmpeg_binary_with_override(custom_override: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = custom_override {
+        if p.is_absolute() && p.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = p.metadata() {
+                    if meta.permissions().mode() & 0o111 != 0 {
+                        return std::fs::canonicalize(p)
+                            .ok()
+                            .or_else(|| Some(p.to_path_buf()));
+                    }
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                return std::fs::canonicalize(p)
+                    .ok()
+                    .or_else(|| Some(p.to_path_buf()));
+            }
+        }
+    }
+
     let bin_name = if cfg!(windows) {
         "ffmpeg.exe"
     } else {
@@ -85,6 +107,56 @@ fn resolve_ffmpeg_binary() -> Option<PathBuf> {
         }
     }
     None
+}
+
+pub fn resolve_ffmpeg_binary() -> Option<PathBuf> {
+    resolve_ffmpeg_binary_with_override(None)
+}
+
+/// Formats a lecture filename stem using an optional Experimental filename template
+/// (supporting `{index}`, `{title}`, `{chapter}`, `{course}`) while ALWAYS sanitizing
+/// every segment and appending ` [ID_{lecture_id}]` so offline tracking and path safety hold.
+pub fn format_lecture_stem(
+    template: Option<&str>,
+    course_title: &str,
+    chapter_title: &str,
+    lecture_index: u32,
+    lecture_title: &str,
+    lecture_id: u64,
+) -> String {
+    let clean_index = format!("{:02}", lecture_index);
+    let clean_title = sanitize_filename(lecture_title);
+    let clean_chapter = sanitize_filename(chapter_title);
+    let clean_course = sanitize_filename(course_title);
+
+    let tpl = template
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("{index} - {title}");
+
+    let rendered = tpl
+        .replace("{index}", &clean_index)
+        .replace("{title}", &clean_title)
+        .replace("{chapter}", &clean_chapter)
+        .replace("{course}", &clean_course);
+
+    let mut base = sanitize_filename(&rendered);
+    // Reserve room for ` [ID_<u64>]` + extensions so we stay well below 255-byte filesystem caps
+    const MAX_STEM_BYTES: usize = 150;
+    if base.len() > MAX_STEM_BYTES {
+        let mut end = MAX_STEM_BYTES;
+        while end > 0 && !base.is_char_boundary(end) {
+            end -= 1;
+        }
+        base.truncate(end);
+        base = base
+            .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+            .to_string();
+    }
+    if base.is_empty() {
+        base = format!("{} - {}", clean_index, clean_title);
+    }
+    format!("{} [ID_{}]", base, lecture_id)
 }
 
 async fn commit_part_file(
@@ -213,6 +285,10 @@ pub struct DownloadItemRequest {
     pub skip_attachments: bool,
     pub vault_mode: bool,
     pub auto_retry: bool,
+    /// Optional Experimental custom absolute FFmpeg binary override
+    pub custom_ffmpeg_path: Option<PathBuf>,
+    /// Optional Experimental custom filename template (`{index}`, `{title}`, `{chapter}`, `{course}`)
+    pub filename_template: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1275,6 +1351,7 @@ impl Downloader {
     /// Downloads a non-DRM HLS `.m3u8` stream into `temp_file_path` (stitching segments
     /// sequentially through the bandwidth limiter and optionally remuxing via `ffmpeg` to `.mp4`).
     /// Returns the final container extension (`.mp4` or `.ts`).
+    #[allow(clippy::too_many_arguments)]
     async fn download_hls_stream(
         &self,
         hls_url: &str,
@@ -1283,6 +1360,7 @@ impl Downloader {
         lecture_id: u64,
         progress_tx: &Option<UnboundedSender<DownloadProgressEvent>>,
         cancel_flag: &Arc<AtomicBool>,
+        custom_ffmpeg: Option<&Path>,
     ) -> Result<String, DownloadError> {
         validate_download_url(hls_url)?;
         let first_resp = self.http_client.get(hls_url).send().await?;
@@ -1403,7 +1481,8 @@ impl Downloader {
 
         // Losslessly remux MPEG-TS -> MP4 if a verified absolute `ffmpeg` binary is available; otherwise keep `.ts`.
         let remux_path = temp_file_path.with_extension("remux.mp4");
-        let ffmpeg_ok = if let Some(ffmpeg_bin) = resolve_ffmpeg_binary() {
+        let ffmpeg_ok = if let Some(ffmpeg_bin) = resolve_ffmpeg_binary_with_override(custom_ffmpeg)
+        {
             tokio::process::Command::new(&ffmpeg_bin)
                 .args([
                     "-y",
@@ -1701,11 +1780,13 @@ impl Downloader {
     ) -> Result<PathBuf, DownloadError> {
         let clean_course = sanitize_filename(&req.course_title);
         let clean_chapter = sanitize_filename(&req.chapter_title);
-        let clean_lecture = format!(
-            "{:02} - {} [ID_{}]",
+        let clean_lecture = format_lecture_stem(
+            req.filename_template.as_deref(),
+            &req.course_title,
+            &req.chapter_title,
             req.lecture_index,
-            sanitize_filename(&req.lecture_title),
-            req.lecture_id
+            &req.lecture_title,
+            req.lecture_id,
         );
 
         fs::create_dir_all(&req.download_path).await?;
@@ -2232,6 +2313,7 @@ impl Downloader {
                     req.lecture_id,
                     &progress_tx,
                     &cancel_flag,
+                    req.custom_ffmpeg_path.as_deref(),
                 )
                 .await
                 .map(|actual_ext| {
@@ -2674,5 +2756,28 @@ seg001.ts
             "seg001.ts"
         )
         .is_ok());
+    }
+
+    #[test]
+    fn test_format_lecture_stem_custom_template_and_safety() {
+        assert_eq!(
+            format_lecture_stem(None, "Rust Course", "Setup", 3, "Install Rust", 42),
+            "03 - Install Rust [ID_42]"
+        );
+        assert_eq!(
+            format_lecture_stem(
+                Some("{chapter} - {index} - {title}"),
+                "Rust Course",
+                "01 Intro",
+                7,
+                "Hello/World..",
+                99
+            ),
+            "01 Intro - 07 - Hello-World [ID_99]"
+        );
+        // Empty or traversal-only template safely falls back and keeps [ID_...]
+        let safe = format_lecture_stem(Some("../../.."), "C", "Ch", 1, "Intro", 77);
+        assert!(safe.ends_with(" [ID_77]"));
+        assert!(!safe.contains(".."));
     }
 }

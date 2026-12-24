@@ -81,10 +81,20 @@ pub fn parse_signed_version(sums_text: &str) -> Option<String> {
 /// could still serve an older validly signed release that is strictly newer than what the user runs
 /// (for example, offering signed `4.1.0` to a `4.0.0` client when `4.3.0` is current). Closing that
 /// window requires a signed expiry/timestamp and periodic re-signing.
+#[cfg(test)]
 pub fn verify_signed_manifest_version(
     current_version: &str,
     claimed_tag: &str,
     sums_text: &str,
+) -> Result<String, String> {
+    verify_signed_manifest_version_with_channel(current_version, claimed_tag, sums_text, false)
+}
+
+pub fn verify_signed_manifest_version_with_channel(
+    current_version: &str,
+    claimed_tag: &str,
+    sums_text: &str,
+    allow_prereleases: bool,
 ) -> Result<String, String> {
     let signed_ver = parse_signed_version(sums_text).ok_or_else(|| {
         "Signed SHA256SUMS.txt is missing required `# version=<semver>` header — refusing update"
@@ -100,7 +110,7 @@ pub fn verify_signed_manifest_version(
             signed_ver, claimed_tag
         ));
     }
-    if !is_newer_release_version(current_version, &signed_ver) {
+    if !is_newer_release_version_with_channel(current_version, &signed_ver, allow_prereleases) {
         return Err(format!(
             "Signed manifest version '{}' is not newer than current v{} — refusing rollback",
             signed_ver, current_version
@@ -148,15 +158,24 @@ pub fn parse_semver_version(raw: &str) -> Option<semver::Version> {
 
 /// Returns `true` strictly when `candidate` is a valid SemVer version newer than `current`.
 /// Stable installations (`current.pre.is_empty()`) never treat pre-release tags (e.g.
-/// `4.1.0-rc.1`, `4.1.0-beta`) as eligible automatic upgrades.
+/// `4.1.0-rc.1`, `4.1.0-beta`) as eligible automatic upgrades unless `allow_prereleases` is enabled
+/// via the online-verified Experimental Zone Beta Update Channel.
 pub fn is_newer_release_version(current: &str, candidate: &str) -> bool {
+    is_newer_release_version_with_channel(current, candidate, false)
+}
+
+pub fn is_newer_release_version_with_channel(
+    current: &str,
+    candidate: &str,
+    allow_prereleases: bool,
+) -> bool {
     let (Some(cur), Some(cand)) = (
         parse_semver_version(current),
         parse_semver_version(candidate),
     ) else {
         return false;
     };
-    if cur.pre.is_empty() && !cand.pre.is_empty() {
+    if !allow_prereleases && cur.pre.is_empty() && !cand.pre.is_empty() {
         return false;
     }
     cand > cur
@@ -321,24 +340,7 @@ async fn fetch_bounded_bytes(
     Ok(out)
 }
 
-pub async fn fetch_latest_github_release() -> Result<GithubReleaseInfo, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Udeler-Reborn")
-        .timeout(std::time::Duration::from_secs(6))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let resp = client
-        .get("https://api.github.com/repos/M3rcena/Udeler-Reborn/releases/latest")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-
-    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+fn parse_release_json(json: &serde_json::Value) -> GithubReleaseInfo {
     let tag_name = json
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -368,7 +370,7 @@ pub async fn fetch_latest_github_release() -> Result<GithubReleaseInfo, String> 
     let checksums_sig_url =
         assets_arr.and_then(|arr| find_asset_url_by_name(arr, "SHA256SUMS.txt.sig"));
 
-    Ok(GithubReleaseInfo {
+    GithubReleaseInfo {
         tag_name,
         name,
         body,
@@ -377,23 +379,78 @@ pub async fn fetch_latest_github_release() -> Result<GithubReleaseInfo, String> 
         download_asset_url,
         checksums_url,
         checksums_sig_url,
-    })
+    }
+}
+
+pub async fn fetch_latest_github_release(
+    include_prereleases: bool,
+) -> Result<GithubReleaseInfo, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Udeler-Reborn")
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    if include_prereleases {
+        let resp = client
+            .get("https://api.github.com/repos/M3rcena/Udeler-Reborn/releases?per_page=10")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status()));
+        }
+
+        let arr: Vec<serde_json::Value> = resp.json().await.map_err(|e| e.to_string())?;
+        let best = arr
+            .iter()
+            .filter(|r| !r.get("draft").and_then(|v| v.as_bool()).unwrap_or(false))
+            .filter_map(|r| {
+                let tag = r.get("tag_name").and_then(|v| v.as_str())?;
+                let ver = parse_semver_version(tag)?;
+                Some((ver, r))
+            })
+            .max_by(|(a, _), (b, _)| a.cmp(b))
+            .map(|(_, r)| parse_release_json(r));
+
+        return best.ok_or_else(|| "No published GitHub releases found".to_string());
+    }
+
+    let resp = client
+        .get("https://api.github.com/repos/M3rcena/Udeler-Reborn/releases/latest")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(parse_release_json(&json))
 }
 
 /// Downloads and applies a cryptographically verified self-update:
-/// 1. Refuses downgrades and pre-release upgrades on stable builds (`semver::Version`).
+/// 1. Refuses downgrades and pre-release upgrades on stable builds (`semver::Version`), unless
+///    `allow_prereleases` is enabled via the online-verified Experimental Zone Beta channel.
 /// 2. Fails closed when no Ed25519 release public key is embedded.
 /// 3. Enforces HTTPS + GitHub release host allowlist across all redirects.
 /// 4. Verifies `SHA256SUMS.txt.sig` (Ed25519) before trusting any hash in `SHA256SUMS.txt`.
 /// 5. Caps download size at 250 MB and verifies exact SHA-256 in constant time before replacing.
 pub async fn download_and_apply_self_update<F>(
     rel: &GithubReleaseInfo,
+    allow_prereleases: bool,
     on_progress: F,
 ) -> Result<(), String>
 where
     F: Fn(f32) + Send + Sync,
 {
-    if !is_newer_release_version(env!("CARGO_PKG_VERSION"), &rel.tag_name) {
+    if !is_newer_release_version_with_channel(
+        env!("CARGO_PKG_VERSION"),
+        &rel.tag_name,
+        allow_prereleases,
+    ) {
         return Err(format!(
             "Refusing update to non-newer or pre-release version '{}' (current: v{})",
             rel.tag_name,
@@ -468,7 +525,12 @@ where
 
     let sums_text = String::from_utf8_lossy(&sums_bytes);
     // Verify the signed `# version=<semver>` line matches `rel.tag_name` and is newer than current
-    verify_signed_manifest_version(env!("CARGO_PKG_VERSION"), &rel.tag_name, &sums_text)?;
+    verify_signed_manifest_version_with_channel(
+        env!("CARGO_PKG_VERSION"),
+        &rel.tag_name,
+        &sums_text,
+        allow_prereleases,
+    )?;
 
     let expected_sha256 = parse_sha256sum_for_asset(&sums_text, asset_name).ok_or_else(|| {
         format!(
@@ -626,5 +688,35 @@ mod tests {
         let unsigned_ver_manifest =
             format!("{}  Udeler-Reborn-linux-x86_64.AppImage\n", "a".repeat(64));
         assert!(verify_signed_manifest_version("4.0.0", "v4.1.0", &unsigned_ver_manifest).is_err());
+
+        // Experimental Beta Update Channel allows opting in to newer pre-releases (still signed)
+        assert!(is_newer_release_version_with_channel(
+            "4.0.0",
+            "v4.1.0-beta.1",
+            true
+        ));
+        assert!(!is_newer_release_version_with_channel(
+            "4.0.0",
+            "v4.1.0-beta.1",
+            false
+        ));
+        let beta_manifest = format!(
+            "# version=4.1.0-beta.1\n{}  Udeler-Reborn-linux-x86_64.AppImage\n",
+            "a".repeat(64)
+        );
+        assert!(verify_signed_manifest_version_with_channel(
+            "4.0.0",
+            "v4.1.0-beta.1",
+            &beta_manifest,
+            true
+        )
+        .is_ok());
+        assert!(verify_signed_manifest_version_with_channel(
+            "4.0.0",
+            "v4.1.0-beta.1",
+            &beta_manifest,
+            false
+        )
+        .is_err());
     }
 }
