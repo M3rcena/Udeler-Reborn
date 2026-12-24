@@ -6,12 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
- 
-## [3.3.0] - 2026-08-26
- 
-This release focuses on making the app easier to use at scale and easier to trust as a project — bulk library actions, a real localization system, in-app release notes, and a proper testing/CI pipeline.
- 
+
+## [4.0.0] - 2026-12-19
+
+**Complete Pure Rust + Slint Rewrite** — Udeler Reborn v4 replaces Electron and Chromium with a native, memory-efficient Rust desktop application supporting Windows, macOS (Apple Silicon & Intel), and Linux (Wayland & X11, AppImage / `.deb` / `.rpm` / `.tar.gz`).
+
 ### Added
+
+- **Pure Rust + Slint Architecture:** Split into 4 clean workspace crates (`udeler-core`, `udeler-downloader`, `udeler-auth-webview`, `udeler-ui`) and 10 modular `.slint` UI views with 5 accent color themes (Cyber, Ocean, Emerald, Crimson, Amber) and Dark/Light surfaces.
+- **Multi-Account Profiles (Up to 5 Accounts):** Switch seamlessly between Personal Udemy and Udemy Business accounts with Shared Pool, Profile Subfolder, or Separate Per-Profile Path storage modes.
+- **Native Cross-Platform System Tray & Single-Instance Lock:** Win32 on Windows, AppKit `NSStatusBar` on macOS, and pure-Rust KSNI D-Bus on Linux (zero GTK3/AppIndicator dependencies), with live theme-matched icon, localized menu, true Close-to-Tray, and automatic window activation when launched while already running.
+- **Non-DRM HLS (`.m3u8`) Downloader & Strict DRM Filtering:** Fetches clear HLS variants matching quality preferences (remuxing losslessly to `.mp4` via `ffmpeg` when available, or saving `.ts`), while rejecting encrypted DRM/DASH/HLS manifests so broken files are never saved as `.mp4`.
+- **Hardware-Accelerated Multi-Core AES-256-GCM Vault (V2):** Powered by `ring` AES-NI / ARMv8 Crypto with parallel chunk encryption (`~800 MB/s`) and `O(1)` instant byte-range seeking for large encrypted video files.
+- **Cinema-Grade Streaming Video Player & Exact-Second Resume:** Authenticated loopback media server streams plain and `.udeler` Vault videos with zero temp files, custom theme-matched floating glassmorphic controls, auto-attached `.vtt` subtitles, speed (`0.5×`–`2.5×`), PiP, keyboard shortcuts, and automatic cross-session timestamp resume reflected as progress bars in the Offline Library (plus one-click External Player launch).
+- **Native In-App Article Reader & Interactive Quiz / Coding Exercise Runner:** Open HTML/Markdown/text articles directly inside Udeler (decrypting Vault files in memory) with `A-`/`A+` typography controls, and take downloaded Udemy quizzes and coding exercises natively with clickable options, score tracking, monospace starter/test code cards, revealable reference solutions, and one-click Copy buttons.
+- **Real-Time Offline Library Sync:** Automatically updates Offline Library course counts, file totals, disk usage, and Courses tab badges live as downloads complete or files/folders are added, moved, or deleted (both in-app and externally).
+- **Per-Drive SHA-256 Library Health & Auto-Repair:** Replaces duplicate CAS blobs with lightweight `.udeler-manifest.json` per-drive manifests, live SHA-256 verification, Vault frame validation, partial-file detection, and one-click Auto-Repair.
+- **Multi-Drive Storage Tiering & Verified Moves:** Register external SSDs, HDDs, or NAS mounts, pick the destination drive per download, and move downloaded courses between drives safely with SHA-256 verification.
+- **Course Update Badges & Archived Lecture Preservation:** Detects newly added instructor lectures (`+N NEW` badges) and surfaces locally downloaded lectures removed by the instructor under an **Archived (Removed by Instructor)** section.
+- **Discord Rich Presence:** Optional live Discord activity showing your active Udeler Reborn theme emblem, downloading/studying state, Privacy Mode, and quick links to the website and GitHub.
+- **Dynamic Crowdin Localization & Tooling:** Compile-time auto-embedding of all `locales/*.json` files via `udeler-core/build.rs`, scalable scrollable language pickers, RTL direction support, and zero-dependency Node TypeScript Crowdin scripts (`scripts/crowdin-pull.ts`, `scripts/crowdin-upload-source.ts`).
+- **Native Cross-Platform CI & Release Pipeline:** Automated GitHub Actions builds for Windows (`.exe`, `.zip`), macOS Apple Silicon & Intel (`.dmg`, `.tar.gz`), and Linux (`AppImage`, `.deb`, `.rpm`, `.tar.gz`) with `SHA256SUMS.txt`.
+
+### Changed
+
+- Switched `reqwest` across the entire workspace to pure-Rust `rustls-tls` + `rustls-tls-native-roots`, eliminating OpenSSL dynamic library mismatches on Linux while trusting OS/corporate CA certificates.
+- Redesigned Settings into 5 clean categories with a centered floating bottom navigation dock and separated Diagnostics & Debug Logs (filtered to remove noisy Wayland/D-Bus event-loop spam).
+
+---
+
+## [3.3.0] - 2026-08-26
+
+This release focuses on making the app easier to use at scale and easier to trust as a project — bulk library actions, a real localization system, in-app release notes, and a proper testing/CI pipeline.
+
+### Added
+
 - **Bulk Course Selection** — select multiple courses in the Library view (or use "Select All") and queue them all for download in a single action, instead of opening each course individually.
 - **Download Queue Reordering** — the Downloads tab now includes a Queue Manager panel where pending items can be moved up or down to control what downloads next.
 - **Localization (i18n)** — the UI now ships with a full translation system, available at Settings → Language. English (US) and Greek are included at launch, with a flag-based language switcher and a community-translation workflow for contributing additional languages.
@@ -19,9 +48,13 @@ This release focuses on making the app easier to use at scale and easier to trus
 - **Automated Test Suite** — introduced Vitest-based unit tests covering the vault encryption engine, database/manifest layer, bandwidth throttle, search service, IPC audit layer, and OS validation schemas.
 - **Continuous Integration** — pull requests and pushes to `master` now run a GitHub Actions pipeline that type-checks, lints, and runs the test suite on Windows, macOS, and Linux before anything merges.
 - **Structured Issue & PR Templates** — bug reports now use a guided form (OS, app version, account type, diagnostic log export) instead of a free-text box, alongside a new feature-request template and pull request checklist.
+
 ### Fixed
+
 - The startup update-checker and post-update "What's New" dialog were pointed at the project's current repository; both previously referenced a legacy pre-rename repository path.
+
 ### Changed
+
 - Added `scripts/export-i18n.ts` to help maintain and validate translation files as new languages are added.
 
 ---

@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="Udeler Reborn v4">
+  <defs>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1117" />
+      <stop offset="55%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#0b1324" />
+    </linearGradient>
+    <linearGradient id="cardBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00e5ff" stop-opacity="0.45" />
+      <stop offset="50%" stop-color="#2563eb" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.35" />
+    </linearGradient>
+    <linearGradient id="emblemGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00e5ff" />
+      <stop offset="55%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+    <linearGradient id="rebornGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="55%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#00e5ff" />
+    </linearGradient>
+    <radialGradient id="emblemGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.42" />
+      <stop offset="55%" stop-color="#00e5ff" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#00e5ff" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="pillBg" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#00e5ff" stop-opacity="0.14" />
+    </linearGradient>
+  </defs>
+
+  <!-- Container Card -->
+  <rect x="2" y="2" width="636" height="156" rx="28" fill="url(#cardBg)" stroke="url(#cardBorder)" stroke-width="1.5" />
+
+  <!-- Subtle Ambient Glow Behind Mark -->
+  <circle cx="96" cy="80" r="68" fill="url(#emblemGlow)" />
+
+  <!-- Exact Udeler Reborn v4 Vector Emblem (Mapped from 60..340 viewbox -> 116x116 centered at 96,80) -->
+  <g transform="translate(38, 22) scale(0.4142857) translate(-60, -60)">
+    <!-- Orbital Particles -->
+    <g fill="url(#emblemGrad)">
+      <circle cx="200" cy="70" r="3.5" />
+      <circle cx="160" cy="85" r="2.5" />
+      <circle cx="115" cy="120" r="4.5" />
+      <circle cx="150" cy="105" r="2.5" />
+      <circle cx="290" cy="190" r="4.5" />
+      <circle cx="275" cy="215" r="2.5" />
+      <circle cx="125" cy="240" r="2.5" />
+      <circle cx="310" cy="265" r="3.5" />
+      <circle cx="245" cy="290" r="4.5" />
+      <circle cx="140" cy="310" r="3.5" />
+      <circle cx="200" cy="330" r="4.5" />
+      <circle cx="240" cy="80" r="4.5" />
+      <circle cx="220" cy="100" r="2.5" />
+      <circle cx="180" cy="110" r="4.5" />
+      <circle cx="245" cy="110" r="2.5" />
+      <circle cx="280" cy="115" r="3.5" />
+      <circle cx="310" cy="160" r="2.5" />
+      <circle cx="90" cy="170" r="3.5" />
+      <circle cx="115" cy="200" r="5.5" />
+      <circle cx="325" cy="210" r="4.5" />
+      <circle cx="85" cy="220" r="2.5" />
+      <circle cx="285" cy="240" r="3.5" />
+      <circle cx="145" cy="265" r="2.5" />
+      <circle cx="105" cy="270" r="4.5" />
+      <circle cx="170" cy="290" r="5.5" />
+      <circle cx="210" cy="305" r="2.5" />
+      <circle cx="270" cy="315" r="2.5" />
+    </g>
+    <!-- Rounded Center U Arc -->
+    <path d="M 150 140 L 150 210 A 50 50 0 0 0 250 210 L 250 140"
+          fill="none"
+          stroke="url(#emblemGrad)"
+          stroke-width="28"
+          stroke-linecap="round"
+          stroke-linejoin="round" />
+  </g>
+
+  <!-- Wordmark -->
+  <text x="176" y="84" font-family="'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="44" font-weight="900" letter-spacing="2.5" fill="#ffffff">UDELER</text>
+  <text x="380" y="84" font-family="'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="44" font-weight="900" letter-spacing="2.5" fill="url(#rebornGrad)">REBORN</text>
+
+  <!-- Subtitle & v4 Pill -->
+  <rect x="176" y="102" width="146" height="26" rx="13" fill="url(#pillBg)" stroke="#38bdf8" stroke-opacity="0.4" stroke-width="1" />
+  <text x="249" y="119" text-anchor="middle" font-family="'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2" fill="#7dd3fc">v4 • PURE RUST</text>
+
+  <text x="336" y="119" font-family="'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" letter-spacing="0.4" fill="#94a3b8">Native Slint Desktop Course Archiver</text>
+</svg>

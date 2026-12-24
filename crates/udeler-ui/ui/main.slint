@@ -1,0 +1,1535 @@
+import {
+    ProfileItem,
+    CourseItem,
+    DownloadRow,
+    OfflineCourseItem,
+    OfflineChapterItem,
+    OfflineLessonItem,
+    QuizOptionItem,
+    CurriculumLecture,
+    IntegrityIssueItem,
+    VolumeItem,
+    SearchResultItem,
+    CourseNoteItem,
+    LocaleOption,
+    I18n,
+    Theme,
+} from "./theme.slint";
+import { SvgIcon, BrandMark, BrandLogo } from "./components.slint";
+import { AuthView } from "./auth.slint";
+import { CoursesTab } from "./courses.slint";
+import { DownloadsTab } from "./downloads.slint";
+import { SettingsTab } from "./settings.slint";
+import { AboutTab } from "./about.slint";
+import {
+    CurriculumModal,
+    DrivePickerModal,
+    FloatingDownloadWidget,
+} from "./modals_course.slint";
+import {
+    UnsavedSettingsModal,
+    DeleteAllModal,
+    WhatsNewModal,
+    LocalSearchModal,
+    LibraryHealthModal,
+    ArticleReaderModal,
+    QuizModal,
+    SplashWindow,
+    ExperimentalTermsModal,
+    CourseNotesModal,
+} from "./modals_system.slint";
+
+export {
+    ProfileItem,
+    CourseItem,
+    DownloadRow,
+    OfflineCourseItem,
+    OfflineChapterItem,
+    OfflineLessonItem,
+    QuizOptionItem,
+    CurriculumLecture,
+    IntegrityIssueItem,
+    VolumeItem,
+    SearchResultItem,
+    CourseNoteItem,
+    LocaleOption,
+    I18n,
+    Theme,
+    SplashWindow,
+}
+
+// Main Application Window Shell
+export component MainWindow inherits Window {
+    in-out property <string> window_title: "Udeler Reborn v4";
+    title: root.window_title;
+    preferred-width: 1180px;
+    preferred-height: 780px;
+    min-width: 960px;
+    min-height: 640px;
+    background: Theme.bg_app;
+    default-font-family: "Inter";
+
+    // Application State properties
+    in-out property <bool> is_logged_in: false;
+    in-out property <string> user_name: "Guest";
+    in-out property <int> active_tab: 0; // 0: Courses, 1: Downloads, 2: Settings, 3: About
+    in-out property <int> active_downloads_count: 0;
+    in-out property <bool> is_dark_mode <=> Theme.is_dark;
+    in-out property <int> theme_preset <=> Theme.preset;
+    in-out property <bool> show_language_menu: false;
+    in-out property <bool> sidebar_collapsed: false;
+
+    // Multi-Account & Login Form State
+    in-out property <[ProfileItem]> profiles: [];
+    in-out property <bool> is_adding_account: false;
+    in-out property <bool> is_managing_profiles: false;
+    in-out property <string> login_token: "";
+    in-out property <string> login_subdomain: "";
+    in-out property <bool> is_business_login: false;
+    in-out property <string> login_status_message: "";
+    in-out property <bool> is_logging_in: false;
+    in-out property <bool> is_auto_logging_in: false;
+    in-out property <bool> show_token_help_modal: false;
+
+    // Library Data
+    in-out property <int> selected_courses_count: 0;
+    in-out property <[CourseItem]> courses: [];
+    in-out property <string> search_query: "";
+    in-out property <bool> is_loading_courses: false;
+    in-out property <string> library_status: "";
+
+    // Downloads & Offline Library Data
+    in-out property <int> downloads_subtab: 0; // 0: Queue, 1: Offline Library
+    in-out property <[DownloadRow]> downloads: [];
+    in-out property <int> completed_downloads_count: 0;
+    in-out property <int> failed_downloads_count: 0;
+    in-out property <string> total_download_speed: "0 KB/s";
+    in-out property <[OfflineCourseItem]> offline_courses: [];
+    in-out property <string> library_total_size_text: "0 MB";
+    in-out property <int> library_total_files: 0;
+    in-out property <bool> is_scanning_library: false;
+    in-out property <string> active_offline_course_title: "";
+    in-out property <string> active_offline_course_path: "";
+    in-out property <[OfflineChapterItem]> active_offline_chapters: [];
+    in-out property <string> active_offline_chapter_title: "";
+    in-out property <string> active_offline_chapter_path: "";
+    in-out property <[OfflineLessonItem]> active_offline_lessons: [];
+    in-out property <string> offline_player_status: "";
+    in-out property <bool> show_article_reader: false;
+    in-out property <string> article_reader_title: "";
+    in-out property <string> article_reader_subtitle: "";
+    in-out property <string> article_reader_body: "";
+    in-out property <string> article_reader_url: "";
+    in-out property <string> article_reader_path: "";
+    in-out property <bool> article_reader_encrypted: false;
+    in-out property <bool> show_quiz_modal: false;
+    in-out property <string> quiz_title: "";
+    in-out property <string> quiz_subtitle: "";
+    in-out property <string> quiz_udemy_url: "";
+    in-out property <int> quiz_current_index: 0;
+    in-out property <int> quiz_total_questions: 0;
+    in-out property <string> quiz_question_prompt: "";
+    in-out property <string> quiz_code_block: "";
+    in-out property <string> quiz_copied_target: "";
+    in-out property <bool> quiz_multi_select: false;
+    in-out property <[QuizOptionItem]> quiz_options: [];
+    in-out property <bool> quiz_answered: false;
+    in-out property <bool> quiz_current_correct: false;
+    in-out property <string> quiz_explanation: "";
+    in-out property <bool> quiz_finished: false;
+    in-out property <int> quiz_score_correct: 0;
+    in-out property <int> quiz_score_total: 0;
+    in-out property <bool> show_delete_all_modal: false;
+    in-out property <bool> is_deleting_all_downloads: false;
+
+    // Curriculum Modal State
+    in-out property <bool> show_curriculum_modal: false;
+    in-out property <int> curriculum_course_id: 0;
+    in-out property <string> curriculum_course_title: "";
+    in-out property <image> curriculum_course_thumb: @image-url("brand.png");
+    in-out property <bool> is_loading_curriculum: false;
+    in-out property <[CurriculumLecture]> curriculum_items: [];
+    in-out property <bool> curriculum_all_saved: false;
+    in-out property <int> curriculum_saved_count: 0;
+    in-out property <int> curriculum_remaining_count: 0;
+    in-out property <string> curriculum_volume_id: "";
+    in-out property <string> curriculum_volume_label: "Default Storage";
+    in-out property <string> curriculum_move_status: "";
+    in-out property <bool> show_course_volume_picker: false;
+
+    // Unified Storage Drive Picker Modal State
+    in-out property <bool> show_drive_picker_modal: false;
+    in-out property <string> drive_picker_title: "Choose Storage Drive";
+    in-out property <string> drive_picker_subtitle: "";
+    in-out property <string> drive_picker_action_label: "Download Here";
+    in-out property <string> drive_picker_selected_id: "";
+    in-out property <bool> drive_picker_is_move_mode: false;
+    in-out property <string> default_storage_path_display: "";
+
+    // Settings Data
+    in-out property <string> setting_download_path: "";
+    in-out property <int> setting_storage_mode: 0;
+    in-out property <string> setting_profile_custom_path: "";
+    in-out property <string> setting_video_quality: "Auto";
+    in-out property <int> setting_max_concurrency: 3;
+    in-out property <int> setting_speed_limit_kb: 0;
+    in-out property <bool> setting_skip_subtitles: false;
+    in-out property <bool> setting_skip_attachments: false;
+    in-out property <bool> setting_auto_retry: true;
+    in-out property <bool> setting_schedule_enabled: false;
+    in-out property <string> setting_schedule_start: "01:00";
+    in-out property <string> setting_schedule_end: "06:00";
+    in-out property <bool> setting_close_to_tray: false;
+    in-out property <bool> setting_discord_rpc_enabled: false;
+    in-out property <bool> setting_discord_rpc_privacy: true;
+    in-out property <bool> setting_vault_mode: false;
+    in-out property <bool> setting_allow_insecure_vault: false;
+    in-out property <bool> vault_headless_fallback: false;
+    in-out property <bool> setting_experimental_enabled: false;
+    in-out property <bool> experimental_linked: false;
+    in-out property <string> experimental_provider: "";
+    in-out property <string> experimental_username: "";
+    in-out property <bool> experimental_verified_online: false;
+    in-out property <bool> experimental_terms_accepted: false;
+    in-out property <int> experimental_terms_version: 1;
+    in-out property <string> experimental_terms_title: "Experimental Zone Terms & Liability Waiver (v1)";
+    in-out property <string> experimental_terms_text: "";
+    in-out property <bool> experimental_is_linking: false;
+    in-out property <bool> experimental_is_verifying: false;
+    in-out property <string> experimental_status_text: "";
+    in-out property <bool> experimental_is_error: false;
+    in-out property <bool> show_experimental_terms_modal: false;
+    in-out property <bool> setting_exp_audio_export: false;
+    in-out property <bool> setting_exp_video_compress: false;
+    in-out property <bool> setting_exp_subtitle_tools: false;
+    in-out property <bool> setting_exp_course_notes: false;
+    in-out property <bool> setting_exp_compact_grid: false;
+    in-out property <bool> setting_exp_beta_updates: false;
+    in-out property <string> setting_exp_custom_ffmpeg_path: "";
+    in-out property <string> setting_exp_filename_template: "{index} - {title}";
+    in-out property <bool> exp_tool_busy: false;
+    in-out property <bool> show_course_notes_modal: false;
+    in-out property <string> course_notes_title: "";
+    in-out property <[CourseNoteItem]> course_notes_items: [];
+    in-out property <string> course_notes_status: "";
+    in-out property <string> settings_save_status: "";
+    in-out property <bool> has_unsaved_settings: false;
+    in-out property <bool> show_unsaved_dialog: false;
+    in-out property <int> pending_tab_switch: 0;
+
+    // About Tab State
+    in-out property <bool> is_checking_updates: false;
+    in-out property <string> update_status_text: "Udeler Reborn v4.0.0 is the latest version available.";
+    in-out property <bool> update_available: false;
+    in-out property <string> update_release_url: "";
+
+    // Post-Update What's New Modal
+    in-out property <bool> show_whats_new_modal: false;
+    in-out property <string> whats_new_version: "4.0.0";
+    in-out property <string> whats_new_title: "What's New";
+    in-out property <string> whats_new_body: "";
+    in-out property <string> whats_new_url: "";
+
+    // Local Library Search Modal (Ctrl+K)
+    in-out property <bool> show_search_modal: false;
+    in-out property <string> local_search_query: "";
+    in-out property <bool> is_searching_local: false;
+    in-out property <[SearchResultItem]> search_title_results: [];
+    in-out property <[SearchResultItem]> search_category_results: [];
+    in-out property <[SearchResultItem]> search_transcript_results: [];
+
+    // Queue Scheduler, Library Health, Volumes & Maintenance
+    in-out property <int> pending_downloads_count: 0;
+    in-out property <bool> is_queue_paused: false;
+    in-out property <bool> is_waiting_for_schedule: false;
+    in-out property <bool> show_health_modal: false;
+    in-out property <bool> is_scanning_health: false;
+    in-out property <bool> health_has_scanned: false;
+    in-out property <int> health_scanned_files: 0;
+    in-out property <int> health_total_files: 0;
+    in-out property <float> health_progress: 0.0;
+    in-out property <string> health_current_file: "";
+    in-out property <string> health_verified_bytes_text: "0 B";
+    in-out property <int> health_drives_count: 1;
+    in-out property <int> health_baseline_indexed: 0;
+    in-out property <[IntegrityIssueItem]> integrity_issues: [];
+    in-out property <[VolumeItem]> storage_volumes: [];
+    in-out property <string> gc_reclaimable_text: "0 KB";
+    in-out property <string> maintenance_status_text: "";
+
+    // Callbacks to Rust
+    callback select_theme_preset(int);
+    callback select_language(string);
+    callback select_profile(string);
+    callback delete_profile(string);
+    callback login_requested(string, string);
+    callback browser_login_requested(string);
+    callback paste_token_requested();
+    callback logout_requested();
+    callback toggle_theme();
+    callback refresh_courses();
+    callback search_query_changed(string);
+    callback toggle_course_selection(int);
+    callback select_all_courses(bool);
+    callback download_selected_courses();
+    callback download_single_course(int);
+    callback open_course_content(int);
+    callback close_course_content();
+    callback download_entire_course(int);
+    callback download_lecture_item(int, int);
+    callback pause_all_downloads();
+    callback resume_all_downloads();
+    callback cancel_download(int);
+    callback clear_completed_downloads();
+    callback browse_download_path();
+    callback browse_profile_custom_path();
+    callback save_settings();
+    callback confirm_discard_settings();
+    callback cancel_discard_settings();
+    callback check_for_updates();
+    callback install_update();
+    callback open_external_url(string);
+    callback scan_offline_library();
+    callback open_download_root();
+    callback open_offline_course(string, string);
+    callback open_offline_chapter(string, string);
+    callback navigate_offline_back();
+    callback reset_offline_navigation();
+    callback open_offline_lesson(string, bool);
+    callback open_offline_lesson_external(string, bool);
+    callback quiz_toggle_option(int);
+    callback quiz_check_answer();
+    callback quiz_prev_question();
+    callback quiz_next_question();
+    callback quiz_retry();
+    callback quiz_review();
+    callback quiz_copy_text(string, string);
+    callback delete_offline_file(string);
+    callback delete_all_offline_files();
+    callback open_local_search();
+    callback local_search_query_changed(string);
+    callback toggle_pin_course(int);
+    callback move_queue_item(int, int);
+    callback prioritize_queue_item(int);
+    callback show_in_folder(string);
+    callback toggle_lesson_watched(int);
+    callback run_health_scan();
+    callback delete_integrity_issue(string);
+    callback repair_integrity_issue(int, int, string);
+    callback clean_all_integrity_issues();
+    callback register_storage_volume();
+    callback remove_storage_volume(string);
+    callback select_course_volume(int, string);
+    callback open_course_drive_picker(int);
+    callback confirm_drive_picker(string);
+    callback cancel_drive_picker();
+    callback run_garbage_collector();
+    callback move_downloads_folder();
+    callback export_debug_logs();
+    callback experimental_link_account(string);
+    callback experimental_cancel_link();
+    callback experimental_verify_online();
+    callback experimental_open_terms();
+    callback experimental_accept_terms();
+    callback experimental_unlink_account();
+    callback experimental_toggle_enabled(bool);
+    callback experimental_set_feature(string, bool);
+    callback experimental_browse_ffmpeg();
+    callback experimental_clear_ffmpeg();
+    callback experimental_set_filename_template(string);
+    callback exp_export_course_audio(string);
+    callback exp_compress_course_videos(string);
+    callback exp_convert_course_vtt_to_srt(string);
+    callback exp_embed_course_subtitles(string);
+    callback exp_export_course_transcript(string, string);
+    callback exp_open_course_notes(string, string);
+    callback exp_add_course_note(string, string, string);
+    callback exp_delete_course_note(string);
+    callback exp_export_course_notes_markdown();
+    callback active_tab_changed(int);
+
+    // Global Keyboard Shortcut Handler (Ctrl+K to open search, Esc to close)
+    FocusScope {
+
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "k" || event.text == "K") && root.is_logged_in) {
+                root.open_local_search();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_quiz_modal) {
+                root.show_quiz_modal = false;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_article_reader) {
+                root.show_article_reader = false;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_drive_picker_modal) {
+                root.cancel_drive_picker();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_course_notes_modal) {
+                root.show_course_notes_modal = false;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_experimental_terms_modal && !root.experimental_is_verifying) {
+                root.show_experimental_terms_modal = false;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_health_modal) {
+                root.show_health_modal = false;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.show_search_modal) {
+                root.show_search_modal = false;
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Authentication View (Profile Selection & Sign-In)
+    if !root.is_logged_in: AuthView {
+        is_dark_mode <=> root.is_dark_mode;
+        theme_preset <=> root.theme_preset;
+        show_language_menu <=> root.show_language_menu;
+        profiles <=> root.profiles;
+        is_adding_account <=> root.is_adding_account;
+        is_managing_profiles <=> root.is_managing_profiles;
+        login_token <=> root.login_token;
+        login_subdomain <=> root.login_subdomain;
+        is_business_login <=> root.is_business_login;
+        login_status_message <=> root.login_status_message;
+        is_logging_in <=> root.is_logging_in;
+        is_auto_logging_in <=> root.is_auto_logging_in;
+        show_token_help_modal <=> root.show_token_help_modal;
+
+        select_theme_preset(idx) => { root.select_theme_preset(idx); }
+        select_language(code) => { root.select_language(code); }
+        select_profile(id) => { root.select_profile(id); }
+        delete_profile(id) => { root.delete_profile(id); }
+        login_requested(tok, sub) => { root.login_requested(tok, sub); }
+        browser_login_requested(sub) => { root.browser_login_requested(sub); }
+        paste_token_requested => { root.paste_token_requested(); }
+        toggle_theme => { root.toggle_theme(); }
+    }
+
+    // Authenticated Application Shell
+    if root.is_logged_in: HorizontalLayout {
+        width: 100%;
+        height: 100%;
+
+        // Primary Navigation Sidebar
+        Rectangle {
+            width: root.sidebar_collapsed ? 82px : 256px;
+            horizontal-stretch: 0;
+            animate width {
+                duration: 180ms;
+                easing: ease-out;
+            }
+
+            // Flush with top/left/bottom window edges, rounded on the inner right corners
+            Rectangle {
+                x: -1px;
+                y: -1px;
+                width: parent.width + 1px;
+                height: parent.height + 2px;
+                background: Theme.bg_sidebar;
+                border-top-right-radius: 24px;
+                border-bottom-right-radius: 24px;
+                border-width: 1px;
+                border-color: Theme.border_subtle;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: Theme.card_shadow_color;
+                drop-shadow-offset-x: 4px;
+            }
+
+            VerticalLayout {
+                padding: root.sidebar_collapsed ? 14px : 18px;
+                spacing: 16px;
+
+                // Brand Emblem Header + Collapse Toggle
+                if !root.sidebar_collapsed: HorizontalLayout {
+                    alignment: space-between;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+
+                    BrandLogo {
+                        mark_size: 34px;
+                        font_size: 14px;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 10px;
+                            background: touch_collapse.has-hover ? Theme.bg_card_secondary : transparent;
+                            border-width: 1px;
+                            border-color: touch_collapse.has-hover ? Theme.border_subtle : transparent;
+                            animate background { duration: 140ms; }
+
+                            touch_collapse := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.sidebar_collapsed = true; }
+                            }
+
+                            HorizontalLayout {
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M11 19l-7-7 7-7m8 14l-7-7 7-7";
+                                        stroke_color: touch_collapse.has-hover ? Theme.accent : Theme.text_muted;
+                                        size: 16px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.sidebar_collapsed: VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    padding-top: 2px;
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        BrandMark {
+                            size: 38px;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 36px;
+                            height: 28px;
+                            border-radius: 8px;
+                            background: touch_expand.has-hover ? Theme.bg_card_secondary : transparent;
+                            border-width: 1px;
+                            border-color: touch_expand.has-hover ? Theme.accent : Theme.border_subtle;
+                            animate background, border-color { duration: 140ms; }
+
+                            touch_expand := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.sidebar_collapsed = false; }
+                            }
+
+                            HorizontalLayout {
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M13 5l7 7-7 7M5 5l7 7-7 7";
+                                        stroke_color: touch_expand.has-hover ? Theme.accent : Theme.text_muted;
+                                        size: 15px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border_subtle;
+                }
+
+                // Navigation Tabs
+                VerticalLayout {
+                    spacing: 8px;
+
+                    // Navigation Item: My Courses
+                    Rectangle {
+                        height: 46px;
+                        border-radius: 12px;
+                        background: root.active_tab == 0
+                            ? Theme.accent
+                            : (touch_nav_0.has-hover ? (Theme.is_dark ? #ffffff0d : #0000000a) : transparent);
+                        drop-shadow-blur: root.active_tab == 0 ? 14px : 0px;
+                        drop-shadow-color: root.active_tab == 0 ? Theme.accent_glow : transparent;
+                        drop-shadow-offset-y: 4px;
+                        animate background { duration: 150ms; }
+
+                        touch_nav_0 := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (root.has_unsaved_settings && root.active_tab == 2) {
+                                    root.pending_tab_switch = 0;
+                                    root.show_unsaved_dialog = true;
+                                } else {
+                                    root.active_tab = 0;
+                                    root.active_tab_changed(0);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: root.sidebar_collapsed ? 0px : 16px;
+                            spacing: root.sidebar_collapsed ? 0px : 12px;
+                            alignment: root.sidebar_collapsed ? center : start;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z";
+                                    stroke_color: root.active_tab == 0 ? #ffffff : Theme.text_secondary;
+                                    size: 18px;
+                                }
+                            }
+
+                            if !root.sidebar_collapsed: Text {
+                                text: I18n.t("components.sidebar.courses", "My Courses");
+                                color: root.active_tab == 0 ? #ffffff : Theme.text_secondary;
+                                font-size: 14px;
+                                font-weight: root.active_tab == 0 ? 700 : 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Navigation Item: Downloads
+                    Rectangle {
+                        height: 46px;
+                        border-radius: 12px;
+                        background: root.active_tab == 1
+                            ? Theme.accent
+                            : (touch_nav_1.has-hover ? (Theme.is_dark ? #ffffff0d : #0000000a) : transparent);
+                        drop-shadow-blur: root.active_tab == 1 ? 14px : 0px;
+                        drop-shadow-color: root.active_tab == 1 ? Theme.accent_glow : transparent;
+                        drop-shadow-offset-y: 4px;
+                        animate background { duration: 150ms; }
+
+                        touch_nav_1 := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (root.has_unsaved_settings && root.active_tab == 2) {
+                                    root.pending_tab_switch = 1;
+                                    root.show_unsaved_dialog = true;
+                                } else {
+                                    root.active_tab = 1;
+                                    root.active_tab_changed(1);
+                                    if (root.downloads_subtab == 1) {
+                                        root.scan_offline_library();
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: root.sidebar_collapsed ? 0px : 16px;
+                            padding-right: root.sidebar_collapsed ? 0px : 16px;
+                            alignment: root.sidebar_collapsed ? center : space-between;
+
+                            HorizontalLayout {
+                                spacing: root.sidebar_collapsed ? 0px : 12px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4";
+                                        stroke_color: root.active_tab == 1 ? #ffffff : Theme.text_secondary;
+                                        size: 18px;
+                                    }
+                                }
+
+                                if !root.sidebar_collapsed: Text {
+                                    text: I18n.t("components.sidebar.downloads", "Downloads");
+                                    color: root.active_tab == 1 ? #ffffff : Theme.text_secondary;
+                                    font-size: 14px;
+                                    font-weight: root.active_tab == 1 ? 700 : 500;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            if !root.sidebar_collapsed && root.active_downloads_count > 0: VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 11px;
+                                    background: root.active_tab == 1 ? #ffffff33 : Theme.accent;
+
+                                    Text {
+                                        text: "\{root.active_downloads_count}";
+                                        color: #ffffff;
+                                        font-size: 11px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact corner badge when collapsed
+                        if root.sidebar_collapsed && root.active_downloads_count > 0: Rectangle {
+                            x: parent.width - 20px;
+                            y: 4px;
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 9px;
+                            background: root.active_tab == 1 ? #ffffff : Theme.accent;
+
+                            Text {
+                                text: "\{root.active_downloads_count}";
+                                color: root.active_tab == 1 ? Theme.accent : #ffffff;
+                                font-size: 10px;
+                                font-weight: 900;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Navigation Item: Settings
+                    Rectangle {
+                        height: 46px;
+                        border-radius: 12px;
+                        background: root.active_tab == 2
+                            ? Theme.accent
+                            : (touch_nav_2.has-hover ? (Theme.is_dark ? #ffffff0d : #0000000a) : transparent);
+                        drop-shadow-blur: root.active_tab == 2 ? 14px : 0px;
+                        drop-shadow-color: root.active_tab == 2 ? Theme.accent_glow : transparent;
+                        drop-shadow-offset-y: 4px;
+                        animate background { duration: 150ms; }
+
+                        touch_nav_2 := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.active_tab = 2;
+                                root.active_tab_changed(2);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: root.sidebar_collapsed ? 0px : 16px;
+                            spacing: root.sidebar_collapsed ? 0px : 12px;
+                            alignment: root.sidebar_collapsed ? center : start;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z";
+                                    stroke_color: root.active_tab == 2 ? #ffffff : Theme.text_secondary;
+                                    size: 18px;
+                                }
+                            }
+
+                            if !root.sidebar_collapsed: Text {
+                                text: I18n.t("components.sidebar.settings", "Settings");
+                                color: root.active_tab == 2 ? #ffffff : Theme.text_secondary;
+                                font-size: 14px;
+                                font-weight: root.active_tab == 2 ? 700 : 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Navigation Item: About
+                    Rectangle {
+                        height: 46px;
+                        border-radius: 12px;
+                        background: root.active_tab == 3
+                            ? Theme.accent
+                            : (touch_nav_3.has-hover ? (Theme.is_dark ? #ffffff0d : #0000000a) : transparent);
+                        drop-shadow-blur: root.active_tab == 3 ? 14px : 0px;
+                        drop-shadow-color: root.active_tab == 3 ? Theme.accent_glow : transparent;
+                        drop-shadow-offset-y: 4px;
+                        animate background { duration: 150ms; }
+
+                        touch_nav_3 := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (root.has_unsaved_settings && root.active_tab == 2) {
+                                    root.pending_tab_switch = 3;
+                                    root.show_unsaved_dialog = true;
+                                } else {
+                                    root.active_tab = 3;
+                                    root.active_tab_changed(3);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: root.sidebar_collapsed ? 0px : 16px;
+                            spacing: root.sidebar_collapsed ? 0px : 12px;
+                            alignment: root.sidebar_collapsed ? center : start;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M12 16v-4M12 8.3a0.45 0.45 0 110-0.9 0.45 0.45 0 010 0.9zM21 12a9 9 0 11-18 0 9 9 0 0118 0z";
+                                    stroke_color: root.active_tab == 3 ? #ffffff : Theme.text_secondary;
+                                    size: 18px;
+                                }
+                            }
+
+                            if !root.sidebar_collapsed: Text {
+                                text: I18n.t("components.sidebar.about", "About");
+                                color: root.active_tab == 3 ? #ffffff : Theme.text_secondary;
+                                font-size: 14px;
+                                font-weight: root.active_tab == 3 ? 700 : 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Action Item: Search Local Library (Ctrl+K)
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: touch_nav_search.has-hover ? Theme.bg_card_hover : Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: touch_nav_search.has-hover ? Theme.accent : Theme.border_subtle;
+                        animate background, border-color { duration: 150ms; }
+
+                        touch_nav_search := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open_local_search(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: root.sidebar_collapsed ? 0px : 14px;
+                            padding-right: root.sidebar_collapsed ? 0px : 10px;
+                            spacing: root.sidebar_collapsed ? 0px : 10px;
+                            alignment: root.sidebar_collapsed ? center : space-between;
+
+                            HorizontalLayout {
+                                spacing: root.sidebar_collapsed ? 0px : 10px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    SvgIcon {
+                                        commands: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z";
+                                        stroke_color: Theme.accent;
+                                        size: 16px;
+                                    }
+                                }
+
+                                if !root.sidebar_collapsed: Text {
+                                    text: I18n.t("words.search", "Search");
+                                    color: Theme.text_secondary;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            if !root.sidebar_collapsed: Rectangle {
+                                height: 20px;
+                                border-radius: 6px;
+                                background: Theme.is_dark ? #ffffff10 : #0000000a;
+
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+
+                                    Text {
+                                        text: "Ctrl+K";
+                                        color: Theme.text_muted;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+
+                // Theme-Adaptive Support Me Banner (Expanded)
+                if !root.sidebar_collapsed: Rectangle {
+                    border-radius: 16px;
+                    background: touch_sidebar_sponsor.has-hover
+                        ? Theme.bg_card_hover
+                        : Theme.bg_card_secondary;
+                    border-width: 1px;
+                    border-color: touch_sidebar_sponsor.has-hover ? Theme.accent : Theme.border_subtle;
+                    drop-shadow-blur: touch_sidebar_sponsor.has-hover ? 18px : 0px;
+                    drop-shadow-color: Theme.accent_glow;
+                    clip: true;
+                    animate background, border-color, drop-shadow-blur { duration: 160ms; }
+
+                    touch_sidebar_sponsor := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open_external_url("https://github.com/sponsors/M3rcena"); }
+                    }
+
+                    VerticalLayout {
+                        padding: 14px;
+                        padding-top: 16px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 30px;
+                                        height: 30px;
+                                        border-radius: 10px;
+                                        background: Theme.logo_gradient;
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
+                                                    fill_color: #ffffff;
+                                                    stroke_width: 0px;
+                                                    size: 15px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: I18n.t("components.sidebar.support", "Support me");
+                                    color: Theme.text_primary;
+                                    font-size: 13px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: "M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14";
+                                    stroke_color: touch_sidebar_sponsor.has-hover ? Theme.accent : Theme.text_muted;
+                                    size: 14px;
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: I18n.t("components.sidebar.supportSub", "Keep Udeler Reborn free, fast & open-source.");
+                            color: Theme.text_muted;
+                            font-size: 11px;
+                            font-weight: 500;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                // Compact Theme-Adaptive Support Tile (Collapsed)
+                if root.sidebar_collapsed: Rectangle {
+                    height: 44px;
+                    border-radius: 12px;
+                    background: touch_sidebar_sponsor_c.has-hover ? Theme.accent : Theme.bg_card_secondary;
+                    border-width: 1px;
+                    border-color: touch_sidebar_sponsor_c.has-hover ? Theme.btn_top_light_border : Theme.border_subtle;
+                    drop-shadow-blur: touch_sidebar_sponsor_c.has-hover ? 14px : 0px;
+                    drop-shadow-color: Theme.accent_glow;
+                    animate border-color, drop-shadow-blur { duration: 150ms; }
+
+                    touch_sidebar_sponsor_c := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open_external_url("https://github.com/sponsors/M3rcena"); }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            SvgIcon {
+                                commands: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
+                                fill_color: touch_sidebar_sponsor_c.has-hover ? #ffffff : Theme.accent;
+                                stroke_width: 0px;
+                                size: 17px;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border_subtle;
+                }
+
+                // Bottom Sidebar Controls: Theme Toggle + Combined Profile / Switch Card
+                VerticalLayout {
+                    spacing: 10px;
+
+                    // Theme Toggle Button
+                    Rectangle {
+                        height: 42px;
+                        border-radius: 12px;
+                        background: touch_theme.has-hover
+                            ? (Theme.is_dark ? #ffffff14 : #e2e8f0)
+                            : (Theme.is_dark ? #ffffff08 : #f1f5f9);
+                        border-width: 1px;
+                        border-color: touch_theme.has-hover ? Theme.border_hover : Theme.border_subtle;
+                        animate background, border-color { duration: 150ms; }
+
+                        touch_theme := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle_theme(); }
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: root.sidebar_collapsed ? 0px : 8px;
+
+                            VerticalLayout {
+                                alignment: center;
+
+                                SvgIcon {
+                                    commands: root.is_dark_mode
+                                        ? "M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"
+                                        : "M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z";
+                                    stroke_color: root.is_dark_mode ? #fbbf24 : Theme.accent;
+                                    size: 16px;
+                                }
+                            }
+
+                            if !root.sidebar_collapsed: Text {
+                                text: root.is_dark_mode
+                                    ? I18n.t("components.sidebar.lightMode", "Light Mode")
+                                    : I18n.t("components.sidebar.darkMode", "Dark Mode");
+                                color: Theme.text_primary;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Combined Active Profile + Switch Profile Card (Expanded)
+                    if !root.sidebar_collapsed: Rectangle {
+                        height: 54px;
+                        border-radius: 14px;
+                        background: Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: touch_logout.has-hover ? #ef444466 : Theme.border_subtle;
+                        animate border-color { duration: 150ms; }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 10px;
+                                alignment: start;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 17px;
+                                        background: Theme.logo_gradient;
+
+                                        HorizontalLayout {
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+
+                                                SvgIcon {
+                                                    commands: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z";
+                                                    size: 17px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+
+                                    Text {
+                                        text: root.user_name;
+                                        color: Theme.text_primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: I18n.t("components.sidebar.logout", "Switch Profile");
+                                        color: Theme.text_muted;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            // Inline Switch Profile / Logout Icon Action
+                            VerticalLayout {
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 10px;
+                                    background: touch_logout.has-hover
+                                        ? #ef4444
+                                        : (Theme.is_dark ? #ef44441a : #fef2f2);
+                                    border-width: 1px;
+                                    border-color: #ef444433;
+                                    animate background { duration: 150ms; }
+
+                                    touch_logout := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.logout_requested(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1";
+                                                stroke_color: touch_logout.has-hover ? #ffffff : #f87171;
+                                                size: 16px;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Combined Profile / Switch Button (Collapsed)
+                    if root.sidebar_collapsed: Rectangle {
+                        height: 46px;
+                        border-radius: 12px;
+                        background: touch_logout_c.has-hover ? #ef4444 : Theme.bg_card_secondary;
+                        border-width: 1px;
+                        border-color: touch_logout_c.has-hover ? #ef4444 : Theme.border_subtle;
+                        animate background, border-color { duration: 150ms; }
+
+                        touch_logout_c := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.logout_requested(); }
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+
+                            VerticalLayout {
+                                alignment: center;
+                                if !touch_logout_c.has-hover: Rectangle {
+                                    width: 30px;
+                                    height: 30px;
+                                    border-radius: 15px;
+                                    background: Theme.logo_gradient;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+
+                                            SvgIcon {
+                                                commands: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z";
+                                                size: 15px;
+                                            }
+                                        }
+                                    }
+                                }
+                                if touch_logout_c.has-hover: SvgIcon {
+                                    commands: "M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1";
+                                    size: 17px;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Main Content Workspace
+        Rectangle {
+            horizontal-stretch: 1;
+
+            // Tab 0: My Courses
+            if root.active_tab == 0: CoursesTab {
+                selected_courses_count <=> root.selected_courses_count;
+                courses <=> root.courses;
+                search_query <=> root.search_query;
+                is_loading_courses <=> root.is_loading_courses;
+                library_status <=> root.library_status;
+                compact_grid: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_compact_grid;
+
+                refresh_courses => { root.refresh_courses(); }
+                search_query_changed(q) => { root.search_query_changed(q); }
+                toggle_course_selection(id) => { root.toggle_course_selection(id); }
+                select_all_courses(sel) => { root.select_all_courses(sel); }
+                download_selected_courses => { root.download_selected_courses(); }
+                download_single_course(id) => { root.download_single_course(id); }
+                open_course_content(id) => { root.open_course_content(id); }
+                toggle_pin_course(id) => { root.toggle_pin_course(id); }
+            }
+
+            // Tab 1: Downloads Queue & Offline Library
+            if root.active_tab == 1: DownloadsTab {
+                downloads_subtab <=> root.downloads_subtab;
+                downloads <=> root.downloads;
+                active_downloads_count <=> root.active_downloads_count;
+                completed_downloads_count <=> root.completed_downloads_count;
+                failed_downloads_count <=> root.failed_downloads_count;
+                total_download_speed <=> root.total_download_speed;
+                is_waiting_for_schedule <=> root.is_waiting_for_schedule;
+                setting_schedule_start <=> root.setting_schedule_start;
+                setting_schedule_end <=> root.setting_schedule_end;
+                setting_vault_mode <=> root.setting_vault_mode;
+                offline_courses <=> root.offline_courses;
+                library_total_size_text <=> root.library_total_size_text;
+                library_total_files <=> root.library_total_files;
+                is_scanning_library <=> root.is_scanning_library;
+                active_offline_course_title <=> root.active_offline_course_title;
+                active_offline_course_path <=> root.active_offline_course_path;
+                active_offline_chapters <=> root.active_offline_chapters;
+                active_offline_chapter_title <=> root.active_offline_chapter_title;
+                active_offline_chapter_path <=> root.active_offline_chapter_path;
+                active_offline_lessons <=> root.active_offline_lessons;
+                offline_player_status <=> root.offline_player_status;
+                show_delete_all_modal <=> root.show_delete_all_modal;
+                show_health_modal <=> root.show_health_modal;
+                exp_audio_export_active: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_audio_export;
+                exp_video_compress_active: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_video_compress;
+                exp_subtitle_tools_active: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_subtitle_tools;
+                exp_course_notes_active: root.setting_experimental_enabled && root.experimental_verified_online && root.setting_exp_course_notes;
+                exp_tool_busy: root.exp_tool_busy;
+
+                pause_all_downloads => { root.pause_all_downloads(); }
+                resume_all_downloads => { root.resume_all_downloads(); }
+                cancel_download(id) => { root.cancel_download(id); }
+                clear_completed_downloads => { root.clear_completed_downloads(); }
+                move_queue_item(id, d) => { root.move_queue_item(id, d); }
+                prioritize_queue_item(id) => { root.prioritize_queue_item(id); }
+                scan_offline_library => { root.scan_offline_library(); }
+                open_download_root => { root.open_download_root(); }
+                open_offline_course(p, t) => { root.open_offline_course(p, t); }
+                open_offline_chapter(p, t) => { root.open_offline_chapter(p, t); }
+                navigate_offline_back => { root.navigate_offline_back(); }
+                reset_offline_navigation => { root.reset_offline_navigation(); }
+                open_offline_lesson(p, enc) => { root.open_offline_lesson(p, enc); }
+                open_offline_lesson_external(p, enc) => { root.open_offline_lesson_external(p, enc); }
+                delete_offline_file(p) => { root.delete_offline_file(p); }
+                show_in_folder(p) => { root.show_in_folder(p); }
+                toggle_lesson_watched(id) => { root.toggle_lesson_watched(id); }
+                run_health_scan => { root.run_health_scan(); }
+                exp_export_course_audio(p) => { root.exp_export_course_audio(p); }
+                exp_compress_course_videos(p) => { root.exp_compress_course_videos(p); }
+                exp_convert_course_vtt_to_srt(p) => { root.exp_convert_course_vtt_to_srt(p); }
+                exp_embed_course_subtitles(p) => { root.exp_embed_course_subtitles(p); }
+                exp_export_course_transcript(t, p) => { root.exp_export_course_transcript(t, p); }
+                exp_open_course_notes(t, p) => { root.exp_open_course_notes(t, p); }
+            }
+
+            // Tab 2: Categorized 2-Pane Application Settings
+            if root.active_tab == 2: SettingsTab {
+                user_name <=> root.user_name;
+                is_dark_mode <=> root.is_dark_mode;
+                theme_preset <=> root.theme_preset;
+                setting_download_path <=> root.setting_download_path;
+                setting_storage_mode <=> root.setting_storage_mode;
+                setting_profile_custom_path <=> root.setting_profile_custom_path;
+                setting_video_quality <=> root.setting_video_quality;
+                setting_max_concurrency <=> root.setting_max_concurrency;
+                setting_speed_limit_kb <=> root.setting_speed_limit_kb;
+                setting_skip_subtitles <=> root.setting_skip_subtitles;
+                setting_skip_attachments <=> root.setting_skip_attachments;
+                setting_auto_retry <=> root.setting_auto_retry;
+                setting_schedule_enabled <=> root.setting_schedule_enabled;
+                setting_schedule_start <=> root.setting_schedule_start;
+                setting_schedule_end <=> root.setting_schedule_end;
+                setting_close_to_tray <=> root.setting_close_to_tray;
+                setting_discord_rpc_enabled <=> root.setting_discord_rpc_enabled;
+                setting_discord_rpc_privacy <=> root.setting_discord_rpc_privacy;
+                setting_vault_mode <=> root.setting_vault_mode;
+                setting_allow_insecure_vault <=> root.setting_allow_insecure_vault;
+                vault_headless_fallback: root.vault_headless_fallback;
+                setting_experimental_enabled <=> root.setting_experimental_enabled;
+                experimental_linked: root.experimental_linked;
+                experimental_provider: root.experimental_provider;
+                experimental_username: root.experimental_username;
+                experimental_verified_online: root.experimental_verified_online;
+                experimental_terms_accepted: root.experimental_terms_accepted;
+                experimental_terms_version: root.experimental_terms_version;
+                experimental_is_linking: root.experimental_is_linking;
+                experimental_is_verifying: root.experimental_is_verifying;
+                experimental_status_text: root.experimental_status_text;
+                experimental_is_error: root.experimental_is_error;
+                setting_exp_audio_export <=> root.setting_exp_audio_export;
+                setting_exp_video_compress <=> root.setting_exp_video_compress;
+                setting_exp_subtitle_tools <=> root.setting_exp_subtitle_tools;
+                setting_exp_course_notes <=> root.setting_exp_course_notes;
+                setting_exp_compact_grid <=> root.setting_exp_compact_grid;
+                setting_exp_beta_updates <=> root.setting_exp_beta_updates;
+                setting_exp_custom_ffmpeg_path <=> root.setting_exp_custom_ffmpeg_path;
+                setting_exp_filename_template <=> root.setting_exp_filename_template;
+                settings_save_status <=> root.settings_save_status;
+                has_unsaved_settings <=> root.has_unsaved_settings;
+                storage_volumes <=> root.storage_volumes;
+                gc_reclaimable_text <=> root.gc_reclaimable_text;
+                maintenance_status_text <=> root.maintenance_status_text;
+                show_health_modal <=> root.show_health_modal;
+
+                save_settings => { root.save_settings(); }
+                browse_download_path => { root.browse_download_path(); }
+                browse_profile_custom_path => { root.browse_profile_custom_path(); }
+                move_downloads_folder => { root.move_downloads_folder(); }
+                register_storage_volume => { root.register_storage_volume(); }
+                remove_storage_volume(id) => { root.remove_storage_volume(id); }
+                run_garbage_collector => { root.run_garbage_collector(); }
+                toggle_theme => { root.toggle_theme(); }
+                select_theme_preset(idx) => { root.select_theme_preset(idx); }
+                select_language(code) => { root.select_language(code); }
+                run_health_scan => { root.run_health_scan(); }
+                export_debug_logs => { root.export_debug_logs(); }
+                experimental_link_account(p) => { root.experimental_link_account(p); }
+                experimental_cancel_link => { root.experimental_cancel_link(); }
+                experimental_verify_online => { root.experimental_verify_online(); }
+                experimental_open_terms => { root.experimental_open_terms(); }
+                experimental_unlink_account => { root.experimental_unlink_account(); }
+                experimental_toggle_enabled(v) => { root.experimental_toggle_enabled(v); }
+                experimental_set_feature(k, v) => { root.experimental_set_feature(k, v); }
+                experimental_browse_ffmpeg => { root.experimental_browse_ffmpeg(); }
+                experimental_clear_ffmpeg => { root.experimental_clear_ffmpeg(); }
+                experimental_set_filename_template(t) => { root.experimental_set_filename_template(t); }
+            }
+
+            // Tab 3: About & Credits
+            if root.active_tab == 3: AboutTab {
+                is_checking_updates <=> root.is_checking_updates;
+                update_status_text <=> root.update_status_text;
+                update_available <=> root.update_available;
+
+                check_for_updates => { root.check_for_updates(); }
+                install_update => { root.install_update(); }
+                open_external_url(url) => { root.open_external_url(url); }
+            }
+        }
+    }
+
+    // Floating Global Download Widget (visible on non-Downloads tabs while queue is active)
+    if root.is_logged_in && root.active_tab != 1 && (root.active_downloads_count > 0 || root.pending_downloads_count > 0): FloatingDownloadWidget {
+        x: parent.width - self.width - 24px;
+        y: parent.height - self.height - 24px;
+        active_downloads_count: root.active_downloads_count;
+        pending_downloads_count: root.pending_downloads_count;
+        is_queue_paused: root.is_queue_paused;
+        is_waiting_for_schedule: root.is_waiting_for_schedule;
+        total_download_speed: root.total_download_speed;
+
+        open_downloads_tab => {
+            root.downloads_subtab = 0;
+            root.active_tab = 1;
+            root.active_tab_changed(1);
+        }
+        pause_all_downloads => { root.pause_all_downloads(); }
+        resume_all_downloads => { root.resume_all_downloads(); }
+    }
+
+    // Modals & Overlays
+    if root.show_curriculum_modal: CurriculumModal {
+        curriculum_course_id <=> root.curriculum_course_id;
+        curriculum_course_title <=> root.curriculum_course_title;
+        curriculum_course_thumb <=> root.curriculum_course_thumb;
+        is_loading_curriculum <=> root.is_loading_curriculum;
+        curriculum_items <=> root.curriculum_items;
+        curriculum_all_saved <=> root.curriculum_all_saved;
+        curriculum_saved_count <=> root.curriculum_saved_count;
+        curriculum_remaining_count <=> root.curriculum_remaining_count;
+        curriculum_volume_label <=> root.curriculum_volume_label;
+        curriculum_move_status <=> root.curriculum_move_status;
+        storage_volumes <=> root.storage_volumes;
+
+        close_course_content => { root.close_course_content(); }
+        download_entire_course(id) => { root.download_entire_course(id); }
+        download_lecture_item(cid, lid) => { root.download_lecture_item(cid, lid); }
+        open_course_drive_picker(cid) => { root.open_course_drive_picker(cid); }
+        open_archived_file(p, enc) => { root.open_offline_lesson(p, enc); }
+    }
+
+    if root.show_unsaved_dialog: UnsavedSettingsModal {
+        confirm_discard_settings => { root.confirm_discard_settings(); }
+        cancel_discard_settings => { root.cancel_discard_settings(); }
+    }
+
+    if root.show_delete_all_modal: DeleteAllModal {
+        show_delete_all_modal <=> root.show_delete_all_modal;
+        is_deleting_all_downloads <=> root.is_deleting_all_downloads;
+        library_total_files <=> root.library_total_files;
+
+        delete_all_offline_files => { root.delete_all_offline_files(); }
+    }
+
+    if root.show_whats_new_modal: WhatsNewModal {
+        show_whats_new_modal <=> root.show_whats_new_modal;
+        whats_new_version <=> root.whats_new_version;
+        whats_new_title <=> root.whats_new_title;
+        whats_new_body <=> root.whats_new_body;
+        whats_new_url <=> root.whats_new_url;
+
+        open_external_url(url) => { root.open_external_url(url); }
+    }
+
+    if root.show_search_modal: LocalSearchModal {
+        show_search_modal <=> root.show_search_modal;
+        local_search_query <=> root.local_search_query;
+        is_searching_local <=> root.is_searching_local;
+        search_title_results <=> root.search_title_results;
+        search_category_results <=> root.search_category_results;
+        search_transcript_results <=> root.search_transcript_results;
+
+        local_search_query_changed(q) => { root.local_search_query_changed(q); }
+        open_offline_lesson(p, enc) => { root.open_offline_lesson(p, enc); }
+    }
+
+    if root.show_health_modal: LibraryHealthModal {
+        show_health_modal <=> root.show_health_modal;
+        is_scanning_health <=> root.is_scanning_health;
+        health_has_scanned <=> root.health_has_scanned;
+        health_scanned_files <=> root.health_scanned_files;
+        health_total_files <=> root.health_total_files;
+        health_progress <=> root.health_progress;
+        health_current_file <=> root.health_current_file;
+        health_verified_bytes_text <=> root.health_verified_bytes_text;
+        health_drives_count <=> root.health_drives_count;
+        health_baseline_indexed <=> root.health_baseline_indexed;
+        integrity_issues <=> root.integrity_issues;
+
+        run_health_scan => { root.run_health_scan(); }
+        delete_integrity_issue(p) => { root.delete_integrity_issue(p); }
+        repair_integrity_issue(cid, lid, p) => { root.repair_integrity_issue(cid, lid, p); }
+        clean_all_integrity_issues => { root.clean_all_integrity_issues(); }
+    }
+
+    if root.show_drive_picker_modal: DrivePickerModal {
+        drive_picker_title <=> root.drive_picker_title;
+        drive_picker_subtitle <=> root.drive_picker_subtitle;
+        drive_picker_action_label <=> root.drive_picker_action_label;
+        drive_picker_selected_id <=> root.drive_picker_selected_id;
+        drive_picker_is_move_mode <=> root.drive_picker_is_move_mode;
+        default_storage_path_display <=> root.default_storage_path_display;
+        setting_download_path <=> root.setting_download_path;
+        storage_volumes <=> root.storage_volumes;
+
+        confirm_drive_picker(vid) => { root.confirm_drive_picker(vid); }
+        cancel_drive_picker => { root.cancel_drive_picker(); }
+    }
+
+    if root.show_article_reader: ArticleReaderModal {
+        show_article_reader <=> root.show_article_reader;
+        article_reader_title <=> root.article_reader_title;
+        article_reader_subtitle <=> root.article_reader_subtitle;
+        article_reader_body <=> root.article_reader_body;
+        article_reader_url <=> root.article_reader_url;
+        article_reader_path <=> root.article_reader_path;
+        article_reader_encrypted <=> root.article_reader_encrypted;
+
+        open_external_url(url) => { root.open_external_url(url); }
+        open_offline_lesson_external(p, enc) => { root.open_offline_lesson_external(p, enc); }
+    }
+
+    if root.show_quiz_modal: QuizModal {
+        show_quiz_modal <=> root.show_quiz_modal;
+        quiz_title <=> root.quiz_title;
+        quiz_subtitle <=> root.quiz_subtitle;
+        quiz_udemy_url <=> root.quiz_udemy_url;
+        quiz_current_index <=> root.quiz_current_index;
+        quiz_total_questions <=> root.quiz_total_questions;
+        quiz_question_prompt <=> root.quiz_question_prompt;
+        quiz_code_block <=> root.quiz_code_block;
+        quiz_copied_target <=> root.quiz_copied_target;
+        quiz_multi_select <=> root.quiz_multi_select;
+        quiz_options <=> root.quiz_options;
+        quiz_answered <=> root.quiz_answered;
+        quiz_current_correct <=> root.quiz_current_correct;
+        quiz_explanation <=> root.quiz_explanation;
+        quiz_finished <=> root.quiz_finished;
+        quiz_score_correct <=> root.quiz_score_correct;
+        quiz_score_total <=> root.quiz_score_total;
+
+        quiz_toggle_option(idx) => { root.quiz_toggle_option(idx); }
+        quiz_check_answer => { root.quiz_check_answer(); }
+        quiz_prev_question => { root.quiz_prev_question(); }
+        quiz_next_question => { root.quiz_next_question(); }
+        quiz_retry => { root.quiz_retry(); }
+        quiz_review => { root.quiz_review(); }
+        quiz_copy_text(target, txt) => { root.quiz_copy_text(target, txt); }
+        open_external_url(url) => { root.open_external_url(url); }
+    }
+
+    if root.show_experimental_terms_modal: ExperimentalTermsModal {
+        show_experimental_terms_modal <=> root.show_experimental_terms_modal;
+        provider_label: root.experimental_provider;
+        username: root.experimental_username;
+        terms_version: root.experimental_terms_version;
+        terms_title: root.experimental_terms_title;
+        terms_text: root.experimental_terms_text;
+        is_linked: root.experimental_linked;
+        already_accepted: root.experimental_terms_accepted;
+        is_submitting: root.experimental_is_verifying;
+        error_text: root.experimental_is_error ? root.experimental_status_text : "";
+
+        accept_terms => { root.experimental_accept_terms(); }
+    }
+
+    if root.show_course_notes_modal: CourseNotesModal {
+        show_course_notes_modal <=> root.show_course_notes_modal;
+        course_title: root.course_notes_title;
+        notes: root.course_notes_items;
+        status_text: root.course_notes_status;
+
+        add_note(lec, ts, body) => { root.exp_add_course_note(lec, ts, body); }
+        delete_note(id) => { root.exp_delete_course_note(id); }
+        export_notes_markdown => { root.exp_export_course_notes_markdown(); }
+    }
+}

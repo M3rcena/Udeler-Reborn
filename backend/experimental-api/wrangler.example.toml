@@ -1,0 +1,29 @@
+name = "udeler-experimental-api"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+
+# Copy this file to `wrangler.toml` (which is gitignored) before deploying:
+#   cp wrangler.example.toml wrangler.toml
+#
+# Free tier: 100,000 requests/day on Workers + 5 GB / 5M reads/day / 100k writes/day on D1.
+# After running `npx wrangler d1 create udeler-experimental`, paste your database_id below.
+[[d1_databases]]
+binding = "DB"
+database_name = "udeler-experimental"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[vars]
+# Bump REQUIRED_TERMS_VERSION to force all clients to re-read and re-accept updated Terms online.
+REQUIRED_TERMS_VERSION = "1"
+# Set this to your deployed Worker origin (e.g. https://udeler-experimental-api.<your-subdomain>.workers.dev)
+# and register the exact callback URLs in Discord/GitHub:
+#   <PUBLIC_BASE_URL>/v1/auth/callback/discord
+#   <PUBLIC_BASE_URL>/v1/auth/callback/github
+PUBLIC_BASE_URL = "https://udeler-experimental-api.YOUR_SUBDOMAIN.workers.dev"
+
+# Secrets (set via `npx wrangler secret put <NAME>`, NEVER commit to git):
+# - DISCORD_CLIENT_ID
+# - DISCORD_CLIENT_SECRET
+# - GITHUB_CLIENT_ID
+# - GITHUB_CLIENT_SECRET
+# - IP_HASH_SALT   (any random 32+ char string used to salt client IP hashes in terms_consents)

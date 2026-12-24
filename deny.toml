@@ -1,0 +1,34 @@
+# cargo-deny configuration for Udeler Reborn v4
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+version = 2
+yanked = "warn"
+# Enforce hard errors on all real security vulnerabilities (CVEs) across the entire tree,
+# while only checking direct workspace crates for informational unmaintained notices.
+unmaintained = "workspace"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.46 has no vulnerabilities; scheduled for migration to jiff in v4.1" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    # Keep binary free of system OpenSSL, GTK, and aws-lc-sys native build pitfalls
+    { crate = "openssl-sys", reason = "Use pure-Rust rustls with ring provider" },
+    { crate = "gtk-sys", reason = "Use pure-Rust Slint + ashpd portals" },
+    { crate = "aws-lc-sys", reason = "Use ring crypto provider instead of aws-lc-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

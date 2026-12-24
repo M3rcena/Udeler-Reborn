@@ -1,0 +1,38 @@
+[package]
+name = "udeler-ui"
+version = "4.0.0"
+edition = "2021"
+publish = false
+authors = ["M3rcena"]
+description = "Native desktop GUI application for Udeler built with Slint and Rust"
+
+[features]
+default = []
+# Disables in-app self-update binary replacement for Microsoft Store (APPX/MSIX) compliance
+ms-store = []
+
+[dependencies]
+slint = "1.19"
+udeler-core = { path = "../udeler-core" }
+udeler-downloader = { path = "../udeler-downloader" }
+udeler-auth-webview = { path = "../udeler-auth-webview" }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+rfd = "0.18"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+directories = "6.0"
+open = "5.4.5"
+serde_json = "1.0"
+arboard = "3.7"
+chrono = "0.4"
+semver = "1.0"
+sha2 = "0.11"
+discord-rich-presence = "1.1"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

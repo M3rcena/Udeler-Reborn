@@ -1,0 +1,27 @@
+[package]
+name = "udeler-core"
+version = "4.0.0"
+edition = "2021"
+publish = false
+authors = ["M3rcena"]
+description = "Core library for Udeler: Udemy API client, models, authentication, and settings"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "system-proxy", "json", "cookies", "stream", "gzip", "brotli"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1", features = ["sync", "time", "fs", "io-util", "net", "rt-multi-thread", "macros"] }
+thiserror = "2.0"
+url = "2.5"
+directories = "6.0"
+tracing = "0.1"
+ring = "0.17"
+sha2 = "0.11"
+base64 = "0.23"
+keyring = "4.2"
+subtle = "2.6"
+zeroize = "1.9"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

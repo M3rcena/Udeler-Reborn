@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="Udeler Reborn Monochrome Badge">
+  <!-- Mathematically centered U glyph in 96x96:
+       Horizontal center = (26 + 70)/2 = 48.0
+       Vertical visual bounds = [25 - 7 = 18 .. 51 + 22 + 7 = 80], center = 49.0 -->
+  <path d="M 26 24 L 26 50 A 22 22 0 0 0 70 50 L 70 24"
+        fill="none"
+        stroke="#ffffff"
+        stroke-width="14"
+        stroke-linecap="round"
+        stroke-linejoin="round" />
+</svg>

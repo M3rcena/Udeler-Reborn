@@ -1,6 +1,9 @@
-out
-dist
-pnpm-lock.yaml
-LICENSE.md
-tsconfig.json
-tsconfig.*.json
+# Git, build output and legacy code
+.git/
+target/
+old/
+Cargo.lock
+
+# Slint markup files (handled by Slint LSP)
+*.slint
+crates/udeler-ui/ui/

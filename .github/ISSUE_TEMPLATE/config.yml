@@ -2,4 +2,10 @@ blank_issues_enabled: false
 contact_links:
   - name: Discord Community
     url: https://discord.gg/ZgXKk6eTfC
-    about: Ask questions, get help, or chat with the community.
+    about: Ask questions, get help, test previews, or chat with the community.
+  - name: Report a Security Vulnerability
+    url: https://github.com/M3rcena/Udeler-Reborn/security/advisories/new
+    about: Privately report security issues instead of opening a public issue.
+  - name: Official Website
+    url: https://udeler-reborn.ddns.net/
+    about: Downloads, guides, and project overview.

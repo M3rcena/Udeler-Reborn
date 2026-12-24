@@ -5,12 +5,12 @@ on:
     branches:
       - main
       - master
-      - v3
+      - v4-rust
   pull_request:
     branches:
       - main
       - master
-      - v3
+      - v4-rust
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,32 +21,69 @@ permissions:
 
 jobs:
   validate:
-    name: Lint, Typecheck & Test (${{ matrix.os }})
+    name: Build & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Install Linux Build Dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          node-version: 24
-          cache: 'npm'
+          components: clippy, rustfmt
 
-      - name: Install Dependencies
-        run: npm ci
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Prebuild Version Info
-        run: npm run prebuild --if-present
+      - name: Check Rust Formatting
+        run: cargo fmt --all -- --check
 
-      - name: Run Type Check
-        run: npm run typecheck
+      - name: Check Workspace (Locked)
+        run: cargo check --workspace --all-targets --locked
 
-      - name: Run Linter
-        run: npm run lint --if-present
+      - name: Run Tests (Locked)
+        run: cargo test --workspace --locked --verbose
 
-      - name: Run Unit Tests
-        run: npm test
+      - name: Run Clippy Linter (Locked)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  security-audit:
+    name: Cargo Security Audit & Deny
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install cargo-audit & cargo-deny
+        run: cargo install --locked cargo-audit cargo-deny
+
+      - name: Run RustSec Vulnerability Audit
+        run: cargo audit
+
+      - name: Run cargo-deny Policy Checks
+        run: cargo deny check advisories bans sources

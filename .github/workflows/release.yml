@@ -3,103 +3,629 @@ name: Automated Release Build
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    name: Build App Binaries
-    runs-on: ${{ matrix.os }}
+  prepare-signing:
+    name: Validate & Derive Release Signing Public Key
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      pubkey_hex: ${{ steps.derive.outputs.pubkey_hex }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Derive & Verify Ed25519 Public Key Matches Pinned Source Constant
+        id: derive
+        shell: bash
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_SIGNING_PRIVATE_KEY_PEM:-}" ]]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY_PEM secret is required for official release builds."
+            exit 1
+          fi
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "${KEY_FILE}"' EXIT
+          chmod 600 "${KEY_FILE}"
+          printf '%s\n' "${RELEASE_SIGNING_PRIVATE_KEY_PEM}" > "${KEY_FILE}"
+          PUB_HEX="$(openssl pkey -in "${KEY_FILE}" -pubout -outform DER | tail -c 32 | xxd -p -c 64 | tr '[:upper:]' '[:lower:]')"
+          if [[ ${#PUB_HEX} -ne 64 ]]; then
+            echo "::error::Derived Ed25519 public key was not 64 hex chars."
+            exit 1
+          fi
+          PINNED_HEX="$(python3 -c '
+          import re, pathlib
+          src = pathlib.Path("crates/udeler-ui/src/updater.rs").read_text()
+          m = re.search(r"RELEASE_ED25519_PUBKEY_HEX[^=]*=\s*Some\(\s*\"([0-9a-fA-F]{64})\"\s*\)", src)
+          print(m.group(1).lower() if m else "")
+          ')"
+          if [[ -z "${PINNED_HEX}" ]]; then
+            echo "::error::RELEASE_ED25519_PUBKEY_HEX is not pinned in crates/udeler-ui/src/updater.rs."
+            exit 1
+          fi
+          if [[ "${PUB_HEX}" != "${PINNED_HEX}" ]]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY_PEM public key (${PUB_HEX}) does NOT match pinned RELEASE_ED25519_PUBKEY_HEX (${PINNED_HEX}) in updater.rs!"
+            exit 1
+          fi
+          echo "Verified signing secret matches pinned Ed25519 public key in updater.rs."
+          echo "pubkey_hex=${PUB_HEX}" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify Release Tag Matches Cargo.toml Version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          BASE_TAG_VER="${TAG_VER%%-*}"
+          CRATE_VER="$(python3 -c '
+          import tomllib, pathlib
+          data = tomllib.loads(pathlib.Path("crates/udeler-ui/Cargo.toml").read_text())
+          print(data["package"]["version"])
+          ')"
+          if [[ "${TAG_VER}" != "${CRATE_VER}" && "${BASE_TAG_VER}" != "${CRATE_VER}" ]]; then
+            echo "::error::Release tag '${GITHUB_REF_NAME}' does not match crates/udeler-ui/Cargo.toml version '${CRATE_VER}'! Bump Cargo.toml before tagging."
+            exit 1
+          fi
+          echo "Verified tag ${GITHUB_REF_NAME} matches Cargo.toml version ${CRATE_VER}."
+
+  build-windows:
+    name: Build Windows (x86_64 — Portable, Setup, ZIP, MS Store APPX)
+    needs: [prepare-signing]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build Standard Release Binary (Locked)
+        env:
+          UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
+        run: cargo build --release --locked --package udeler-ui
+
+      - name: Package Portable EXE, Portable ZIP & Inno Setup Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rawVer = "${{ github.ref_name }}" -replace '^v', ''
+          if ([string]::IsNullOrWhiteSpace($rawVer) -or $rawVer -notmatch '^\d+\.\d+\.\d+') {
+            $rawVer = "4.0.0"
+          }
+          $cleanVer = ($rawVer -split '-')[0]
+
+          New-Item -ItemType Directory -Force -Path dist/portable | Out-Null
+
+          # 1) Standalone portable executable (also used by verified in-app self-updater)
+          Copy-Item target/release/udeler-ui.exe dist/Udeler-Reborn-windows-x86_64-portable.exe
+
+          # 2) Portable ZIP archive
+          Copy-Item target/release/udeler-ui.exe dist/portable/Udeler-Reborn.exe
+          Copy-Item -Recurse locales dist/portable/locales
+          Compress-Archive -Path dist/portable/* -DestinationPath dist/Udeler-Reborn-windows-x86_64-portable.zip -Force
+
+          # 3) Windows Installer (setup.exe via Inno Setup 6, per-user default)
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --version=6.3.3 -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup 6 (ISCC.exe) not found."
+          }
+          $repoRoot = (Get-Location).Path
+          $iss = @"
+          [Setup]
+          AppId={{7B1F65D3-A4F5-47A1-85A0-6EA330611D55}
+          AppName=Udeler Reborn
+          AppVersion=$cleanVer
+          AppPublisher=M3rcena
+          AppPublisherURL=https://udeler-reborn.ddns.net/
+          AppSupportURL=https://github.com/M3rcena/Udeler-Reborn/issues
+          DefaultDirName={autopf}\Udeler Reborn
+          DefaultGroupName=Udeler Reborn
+          DisableProgramGroupPage=yes
+          PrivilegesRequired=lowest
+          OutputDir=$repoRoot\dist
+          OutputBaseFilename=Udeler-Reborn-windows-x86_64-setup
+          SetupIconFile=$repoRoot\assets\icons\icon.ico
+          UninstallDisplayIcon={app}\Udeler-Reborn.exe
+          Compression=lzma2/ultra64
+          SolidCompression=yes
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          WizardStyle=modern
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
+
+          [Files]
+          Source: "$repoRoot\target\release\udeler-ui.exe"; DestDir: "{app}"; DestName: "Udeler-Reborn.exe"; Flags: ignoreversion
+          Source: "$repoRoot\locales\*"; DestDir: "{app}\locales"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+          [Icons]
+          Name: "{autoprograms}\Udeler Reborn"; Filename: "{app}\Udeler-Reborn.exe"
+          Name: "{autodesktop}\Udeler Reborn"; Filename: "{app}\Udeler-Reborn.exe"; Tasks: desktopicon
+
+          [Run]
+          Filename: "{app}\Udeler-Reborn.exe"; Description: "Launch Udeler Reborn"; Flags: nowait postinstall skipifsilent
+          "@
+          Set-Content -Path dist/installer.iss -Value $iss -Encoding UTF8
+          & $iscc dist/installer.iss
+
+      - name: Build & Package Microsoft Store APPX (ms-store feature)
+        shell: pwsh
+        env:
+          MS_APPX_IDENTITY_NAME: ${{ secrets.MS_APPX_IDENTITY_NAME }}
+          MS_APPX_PUBLISHER_ID: ${{ secrets.MS_APPX_PUBLISHER_ID }}
+          MS_APPX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_APPX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:MS_APPX_IDENTITY_NAME) -or
+              [string]::IsNullOrWhiteSpace($env:MS_APPX_PUBLISHER_ID) -or
+              [string]::IsNullOrWhiteSpace($env:MS_APPX_PUBLISHER_DISPLAY_NAME)) {
+            Write-Host "::warning::Microsoft Store APPX secrets not configured; skipping store.appx."
+            exit 0
+          }
+
+          # Build Store-compliant binary (disables in-app self-updater per MS Store policy)
+          cargo build --release --locked --package udeler-ui --features ms-store
+
+          $rawVer = "${{ github.ref_name }}" -replace '^v', ''
+          if ([string]::IsNullOrWhiteSpace($rawVer) -or $rawVer -notmatch '^\d+\.\d+\.\d+') {
+            $rawVer = "4.0.0"
+          }
+          $appxVer = (($rawVer -split '-')[0]) + ".0"
+
+          $root = "dist/appx_root"
+          New-Item -ItemType Directory -Force -Path "$root/app/locales", "$root/assets" | Out-Null
+          Copy-Item target/release/udeler-ui.exe "$root/app/Udeler-Reborn.exe"
+          Copy-Item -Recurse locales/* "$root/app/locales/"
+          Copy-Item assets/icons/appx/*.png "$root/assets/"
+
+          $manifest = @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package
+            xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+            xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+            xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+            IgnorableNamespaces="uap rescap">
+            <Identity
+              Name="$($env:MS_APPX_IDENTITY_NAME)"
+              Publisher="$($env:MS_APPX_PUBLISHER_ID)"
+              Version="$appxVer"
+              ProcessorArchitecture="x64" />
+            <Properties>
+              <DisplayName>Udeler Reborn</DisplayName>
+              <PublisherDisplayName>$($env:MS_APPX_PUBLISHER_DISPLAY_NAME)</PublisherDisplayName>
+              <Logo>assets\StoreLogo.png</Logo>
+            </Properties>
+            <Dependencies>
+              <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+            </Dependencies>
+            <Resources>
+              <Resource Language="en-US" />
+            </Resources>
+            <Applications>
+              <Application
+                Id="UdelerReborn"
+                Executable="app\Udeler-Reborn.exe"
+                EntryPoint="Windows.FullTrustApplication">
+                <uap:VisualElements
+                  DisplayName="Udeler Reborn"
+                  Description="Native cross-platform Udemy course downloader"
+                  BackgroundColor="#0F111A"
+                  Square150x150Logo="assets\Square150x150Logo.png"
+                  Square44x44Logo="assets\Square44x44Logo.png">
+                  <uap:DefaultTile
+                    Wide310x150Logo="assets\Wide310x150Logo.png"
+                    Square310x310Logo="assets\Square310x310Logo.png" />
+                </uap:VisualElements>
+              </Application>
+            </Applications>
+            <Capabilities>
+              <rescap:Capability Name="runFullTrust" />
+            </Capabilities>
+          </Package>
+          "@
+          Set-Content -Path "$root/AppxManifest.xml" -Value $manifest -Encoding UTF8
+
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $makeappx) {
+            throw "makeappx.exe not found in Windows SDK."
+          }
+          & $makeappx pack /d $root /p dist/Udeler-Reborn-windows-x86_64-store.appx /o
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-windows
+          path: |
+            dist/Udeler-Reborn-windows-x86_64-portable.exe
+            dist/Udeler-Reborn-windows-x86_64-portable.zip
+            dist/Udeler-Reborn-windows-x86_64-setup.exe
+            dist/Udeler-Reborn-windows-x86_64-store.appx
+
+  build-macos:
+    name: Build macOS (${{ matrix.label }} — DMG, ZIP, PKG, Tarball)
+    needs: [prepare-signing]
+    runs-on: macos-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-
+        include:
+          - label: arm64
+            target: aarch64-apple-darwin
+          - label: x64
+            target: x86_64-apple-darwin
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Remove local .npmrc to prevent mirror overrides in CI
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build Release Binary (Locked)
+        env:
+          UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
+        run: cargo build --release --locked --package udeler-ui --target ${{ matrix.target }}
+
+      - name: Package macOS App Bundle, DMG, ZIP, PKG & Tarball
         shell: bash
         run: |
-          rm -f .npmrc
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ -z "${VERSION}" || "${VERSION}" == "${GITHUB_REF_NAME}" ]]; then
+            VERSION="4.0.0"
+          fi
+          ARCH_LABEL="${{ matrix.label }}"
 
-      - name: Install Linux Build Dependencies
-        if: matrix.os == 'ubuntu-latest'
+          mkdir -p dist/dmg_root
+          APP_DIR="dist/dmg_root/Udeler Reborn.app"
+          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/udeler-ui" "${APP_DIR}/Contents/MacOS/udeler-ui"
+          chmod +x "${APP_DIR}/Contents/MacOS/udeler-ui"
+          cp assets/icons/icon.icns "${APP_DIR}/Contents/Resources/icon.icns"
+          cp -R locales "${APP_DIR}/Contents/Resources/locales"
+
+          cat > "${APP_DIR}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Udeler Reborn</string>
+            <key>CFBundleDisplayName</key>
+            <string>Udeler Reborn</string>
+            <key>CFBundleIdentifier</key>
+            <string>net.ddns.udeler-reborn.app</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleExecutable</key>
+            <string>udeler-ui</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.icns</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>11.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          # Fail loudly if codesigning fails instead of silently swallowing errors.
+          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            codesign --force --deep --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${APP_DIR}"
+          else
+            codesign --force --deep --sign - "${APP_DIR}"
+          fi
+          codesign --verify --deep --strict "${APP_DIR}"
+
+          # 1) Native macOS ZIP (preserves code signatures and bundle metadata)
+          ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" \
+            "dist/Udeler-Reborn-macos-${ARCH_LABEL}.zip"
+
+          # 2) Gzipped .app tarball
+          tar -C dist/dmg_root -czf "dist/Udeler-Reborn-macos-${ARCH_LABEL}.tar.gz" "Udeler Reborn.app"
+
+          # 3) macOS Installer PKG
+          pkgbuild \
+            --component "${APP_DIR}" \
+            --install-location /Applications \
+            --identifier "net.ddns.udeler-reborn.app" \
+            --version "${VERSION}" \
+            "dist/Udeler-Reborn-macos-${ARCH_LABEL}.pkg"
+
+          # 4) Drag-to-Applications DMG
+          ln -s /Applications dist/dmg_root/Applications
+          hdiutil create -volname "Udeler Reborn" -srcfolder dist/dmg_root -ov -format UDZO \
+            "dist/Udeler-Reborn-macos-${ARCH_LABEL}.dmg"
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-macos-${{ matrix.label }}
+          path: |
+            dist/Udeler-Reborn-macos-${{ matrix.label }}.dmg
+            dist/Udeler-Reborn-macos-${{ matrix.label }}.zip
+            dist/Udeler-Reborn-macos-${{ matrix.label }}.pkg
+            dist/Udeler-Reborn-macos-${{ matrix.label }}.tar.gz
+
+  build-linux:
+    name: Build Linux (x86_64 — AppImage, DEB, RPM, Snap, Tarball)
+    needs: [prepare-signing]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Linux Build & Packaging Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm libarchive-tools
-          sudo systemctl restart snapd.socket snapd.service || true
-          snap wait system seed.loaded || true
-          for i in {1..5}; do
-            sudo snap install snapcraft --classic && break || sleep 5
-          done
+          sudo apt-get install -y \
+            pkg-config \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            rpm \
+            dpkg-dev \
+            squashfs-tools \
+            file
 
-      - name: Initialize Node.js Environment
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: 'npm'
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Install Dependencies
-        run: |
-          npm ci
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Compile Frontend & Main Source
-        run: |
-          npm run typecheck
-          npx electron-vite build
+      - name: Build Release Binary (Locked)
+        env:
+          UDELER_RELEASE_PUBKEY_HEX: ${{ needs.prepare-signing.outputs.pubkey_hex }}
+        run: cargo build --release --locked --package udeler-ui
 
-      - name: Package App Binaries
+      - name: Package Portable Tarball, DEB, RPM, Snap & AppImage
         shell: bash
         run: |
-          npx electron-builder --publish never \
-            -c.appx.identityName="${{ secrets.MS_APPX_IDENTITY_NAME }}" \
-            -c.appx.publisherDisplayName="${{ secrets.MS_APPX_PUBLISHER_DISPLAY_NAME }}" \
-            -c.appx.publisher="${{ secrets.MS_APPX_PUBLISHER_ID }}"
+          set -euo pipefail
+          RAW_VER="${GITHUB_REF_NAME#v}"
+          if [[ -z "${RAW_VER}" || "${RAW_VER}" == "${GITHUB_REF_NAME}" ]]; then
+            RAW_VER="4.0.0"
+          fi
+          PKG_VER="$(echo "${RAW_VER}" | sed 's/-.*//')"
+          mkdir -p dist
 
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+          cat > dist/udeler-reborn.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Udeler Reborn
+          Comment=Native cross-platform Udemy course downloader
+          Exec=udeler-reborn
+          Icon=udeler-reborn
+          Terminal=false
+          Type=Application
+          Categories=Education;Network;Utility;
+          StartupWMClass=udeler-ui
+          EOF
+
+          # 1) Portable tar.gz
+          mkdir -p dist/portable/locales
+          cp target/release/udeler-ui dist/portable/udeler-reborn
+          chmod +x dist/portable/udeler-reborn
+          cp -R locales/* dist/portable/locales/
+          cp dist/udeler-reborn.desktop dist/portable/
+          cp assets/icons/icon.png dist/portable/udeler-reborn.png
+          tar -C dist/portable -czf dist/Udeler-Reborn-linux-x86_64.tar.gz .
+
+          # 2) Debian / Ubuntu .deb package
+          DEB_ROOT="dist/deb_pkg"
+          mkdir -p "${DEB_ROOT}/DEBIAN" \
+            "${DEB_ROOT}/usr/bin" \
+            "${DEB_ROOT}/usr/share/applications" \
+            "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps" \
+            "${DEB_ROOT}/usr/share/udeler-reborn/locales"
+          cp target/release/udeler-ui "${DEB_ROOT}/usr/bin/udeler-reborn"
+          chmod 755 "${DEB_ROOT}/usr/bin/udeler-reborn"
+          cp dist/udeler-reborn.desktop "${DEB_ROOT}/usr/share/applications/udeler-reborn.desktop"
+          cp assets/icons/icon.png "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png"
+          cp -R locales/* "${DEB_ROOT}/usr/share/udeler-reborn/locales/"
+          cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
+          Package: udeler-reborn
+          Version: ${PKG_VER}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Depends: libfontconfig1, libxkbcommon0
+          Maintainer: M3rcena <https://github.com/M3rcena/Udeler-Reborn>
+          Description: Udeler Reborn — Native cross-platform Udemy course downloader
+          EOF
+          dpkg-deb --build "${DEB_ROOT}" dist/Udeler-Reborn-linux-x86_64.deb
+
+          # 3) Fedora / RHEL / openSUSE .rpm package
+          RPM_TOP="${PWD}/dist/rpmbuild"
+          mkdir -p "${RPM_TOP}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat > "${RPM_TOP}/SPECS/udeler-reborn.spec" <<EOF
+          Name:           udeler-reborn
+          Version:        ${PKG_VER}
+          Release:        1%{?dist}
+          Summary:        Native cross-platform Udemy course downloader
+          License:        MIT
+          BuildArch:      x86_64
+
+          %description
+          Udeler Reborn is a native Rust desktop application for downloading and organizing Udemy courses.
+
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          mkdir -p %{buildroot}/usr/share/applications
+          mkdir -p %{buildroot}/usr/share/icons/hicolor/512x512/apps
+          mkdir -p %{buildroot}/usr/share/udeler-reborn/locales
+          install -m 755 ${PWD}/target/release/udeler-ui %{buildroot}/usr/bin/udeler-reborn
+          install -m 644 ${PWD}/dist/udeler-reborn.desktop %{buildroot}/usr/share/applications/udeler-reborn.desktop
+          install -m 644 ${PWD}/assets/icons/icon.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png
+          cp -R ${PWD}/locales/* %{buildroot}/usr/share/udeler-reborn/locales/
+
+          %files
+          /usr/bin/udeler-reborn
+          /usr/share/applications/udeler-reborn.desktop
+          /usr/share/icons/hicolor/512x512/apps/udeler-reborn.png
+          /usr/share/udeler-reborn/locales
+          EOF
+          rpmbuild --define "_topdir ${RPM_TOP}" -bb "${RPM_TOP}/SPECS/udeler-reborn.spec"
+          cp "${RPM_TOP}"/RPMS/x86_64/*.rpm dist/Udeler-Reborn-linux-x86_64.rpm
+
+          # 4) Ubuntu Snap package (.snap)
+          SNAP_ROOT="dist/snap_pkg"
+          mkdir -p "${SNAP_ROOT}/meta/gui" \
+            "${SNAP_ROOT}/usr/bin" \
+            "${SNAP_ROOT}/usr/share/udeler-reborn/locales"
+          cp target/release/udeler-ui "${SNAP_ROOT}/usr/bin/udeler-reborn"
+          chmod 755 "${SNAP_ROOT}/usr/bin/udeler-reborn"
+          cp -R locales/* "${SNAP_ROOT}/usr/share/udeler-reborn/locales/"
+          cp assets/icons/icon.png "${SNAP_ROOT}/meta/gui/icon.png"
+          sed 's|^Icon=.*|Icon=${SNAP}/meta/gui/icon.png|' dist/udeler-reborn.desktop \
+            > "${SNAP_ROOT}/meta/gui/udeler-reborn.desktop"
+          cat > "${SNAP_ROOT}/meta/snap.yaml" <<EOF
+          name: udeler-reborn
+          version: '${PKG_VER}'
+          summary: Native cross-platform Udemy course downloader
+          description: |
+            Udeler Reborn v4 is a native Rust + Slint desktop application for downloading,
+            encrypting (AES-256-GCM Vault), and studying Udemy courses offline.
+          architectures:
+            - amd64
+          base: core24
+          grade: stable
+          confinement: strict
+          apps:
+            udeler-reborn:
+              command: usr/bin/udeler-reborn
+              desktop: meta/gui/udeler-reborn.desktop
+              plugs:
+                - desktop
+                - desktop-legacy
+                - wayland
+                - x11
+                - opengl
+                - network
+                - home
+                - removable-media
+                - password-manager-service
+                - audio-playback
+          EOF
+          mksquashfs "${SNAP_ROOT}" dist/Udeler-Reborn-linux-x86_64.snap \
+            -noappend -comp xz -no-fragments -no-progress
+
+          # 5) Universal Linux AppImage
+          APPDIR="dist/Udeler-Reborn.AppDir"
+          mkdir -p "${APPDIR}/usr/bin" \
+            "${APPDIR}/usr/share/applications" \
+            "${APPDIR}/usr/share/icons/hicolor/512x512/apps" \
+            "${APPDIR}/usr/share/udeler-reborn/locales"
+          cp target/release/udeler-ui "${APPDIR}/usr/bin/udeler-reborn"
+          chmod 755 "${APPDIR}/usr/bin/udeler-reborn"
+          cp -R locales/* "${APPDIR}/usr/share/udeler-reborn/locales/"
+          cp dist/udeler-reborn.desktop "${APPDIR}/udeler-reborn.desktop"
+          cp dist/udeler-reborn.desktop "${APPDIR}/usr/share/applications/udeler-reborn.desktop"
+          cp assets/icons/icon.png "${APPDIR}/udeler-reborn.png"
+          cp assets/icons/icon.png "${APPDIR}/usr/share/icons/hicolor/512x512/apps/udeler-reborn.png"
+          cat > "${APPDIR}/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "${0}")")"
+          exec "${HERE}/usr/bin/udeler-reborn" "$@"
+          EOF
+          chmod +x "${APPDIR}/AppRun"
+
+          curl -fsSL -o dist/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x dist/appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./dist/appimagetool \
+            "${APPDIR}" dist/Udeler-Reborn-linux-x86_64.AppImage
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: dist-${{ matrix.os }}
+          name: dist-linux
           path: |
-            dist/*.exe
-            dist/*.appx
-            dist/*.dmg
-            dist/*.AppImage
-            dist/*.deb
-            dist/*.rpm
-            dist/*.snap
-            dist/*.tar.gz
-            dist/*.zip
-            dist/*.blockmap
-            dist/latest*.yml
-          if-no-files-found: ignore
+            dist/Udeler-Reborn-linux-x86_64.AppImage
+            dist/Udeler-Reborn-linux-x86_64.deb
+            dist/Udeler-Reborn-linux-x86_64.rpm
+            dist/Udeler-Reborn-linux-x86_64.snap
+            dist/Udeler-Reborn-linux-x86_64.tar.gz
 
   publish:
     name: Publish Unified Release
-    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
       - name: Download All Build Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: Create Single GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-assets/*
-          draft: true
-          prerelease: false
-          generate_release_notes: true
+      - name: Generate SHA-256 Checksums & Ed25519 Signature
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SIGNING_PRIVATE_KEY_PEM: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_SIGNING_PRIVATE_KEY_PEM:-}" ]]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY_PEM secret is missing; refusing to publish unsigned release."
+            exit 1
+          fi
+          cd release-assets
+          RELEASE_VER="${GITHUB_REF_NAME#v}"
+          TMP_SUMS="$(mktemp)"
+          trap 'rm -f "${TMP_SUMS}" "${KEY_FILE:-}"' EXIT
+          {
+            echo "# version=${RELEASE_VER}"
+            sha256sum *
+          } > "${TMP_SUMS}"
+          mv "${TMP_SUMS}" SHA256SUMS.txt
+          KEY_FILE="$(mktemp)"
+          chmod 600 "${KEY_FILE}"
+          printf '%s\n' "${RELEASE_SIGNING_PRIVATE_KEY_PEM}" > "${KEY_FILE}"
+          openssl pkeyutl -sign -inkey "${KEY_FILE}" -rawin -in SHA256SUMS.txt \
+            | base64 -w 0 > SHA256SUMS.txt.sig
+          echo "Signed SHA256SUMS.txt with Ed25519 release signing key."
+
+      - name: Create Draft GitHub Release (Native gh CLI)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" release-assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --draft \
+            --generate-notes

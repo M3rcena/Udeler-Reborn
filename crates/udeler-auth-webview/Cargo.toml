@@ -1,0 +1,19 @@
+[package]
+name = "udeler-auth-webview"
+version = "4.0.0"
+edition = "2021"
+publish = false
+authors = ["M3rcena"]
+description = "One-shot browser authentication helper for Udemy login"
+
+[dependencies]
+udeler-core = { path = "../udeler-core" }
+tokio = { version = "1", features = ["sync", "time", "rt-multi-thread", "process", "fs", "net"] }
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tracing = "0.1"
+directories = "6.0"
+tempfile = "3.27"
