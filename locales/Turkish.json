@@ -7,8 +7,17 @@
   "words": {
     "unlimited": "Sınırsız",
     "cancel": "İptal",
+    "done": "TAMAMLANDI",
+    "pro": "PRO",
+    "saved": "Kaydedildi",
+    "downloading": "İndiriliyor...",
     "drmProtected": "DRM Korumalı",
-    "offline": "Çevrimdışı"
+    "retry": "Tekrar Dene",
+    "search": "Ara",
+    "online": "Çevrimiçi",
+    "offline": "Çevrimdışı",
+    "remove": "Kaldır",
+    "close": "Kapat"
   },
   "components": {
     "sidebar": {
@@ -18,42 +27,396 @@
       "about": "Hakkında",
       "lightMode": "Açık Mod",
       "darkMode": "Koyu Mod",
-      "logout": "Çıkış"
+      "logout": "Profil Değiştir",
+      "support": "Beni Destekle",
+      "supportSub": "Udeler Reborn'u ücretsiz, hızlı ve açık kaynak tutun."
+    },
+    "tray": {
+      "show": "Udeler Reborn'u Göster",
+      "pause": "İndirmeleri Duraklat",
+      "resume": "İndirmeleri Sürdür",
+      "quit": "Udeler Reborn'dan Çık",
+      "paused": "Duraklatıldı"
+    },
+    "helpModal": {
+      "locateToken": "Token'ınızı Bulun",
+      "followSteps": "Hesabınızı bağlamak için tarayıcınızda bu 4 adımı izleyin.",
+      "step1": "Web tarayıcınızı açın ve Udemy hesabınıza giriş yapın.",
+      "step2": "Geliştirici Araçlarını açmak için F12 tuşuna basın (veya sağ tıklayıp 'İncele'yi seçin).",
+      "step3": "Application (Chrome/Edge) veya Depolama (Firefox) sekmesine gidin.",
+      "step4": "Cookies bölümünü genişletin -> https://www.udemy.com adresine tıklayın -> access_token değerini kopyalayın.",
+      "gotToken": "Token'ımı aldım"
+    },
+    "pathAlert": {
+      "gotIt": "Anladım"
+    },
+    "search": {
+      "placeholder": "Altyazılarda, kurslarda ve derslerde ara...",
+      "customEngine": "Yerel Kütüphane ve Altyazı Araması",
+      "hint": "İndirilen kurs başlıklarını, bölümleri, dersleri ve altyazıları aramak için yazın.",
+      "noResultsPrefix": "Şunun için sonuç bulunamadı:",
+      "titleMatches": "BAŞLIK EŞLEŞMELERİ",
+      "categoryMatches": "KURS VE BÖLÜM EŞLEŞMELERİ",
+      "transcriptMatches": "ALTYAZI EŞLEŞMELERİ",
+      "closeKey": "Kapatmak için ESC"
+    }
+  },
+  "modals": {
+    "curriculum": {
+      "subtitle": "Kurs Müfredatı",
+      "changeDrive": "Değiştir",
+      "allSaved": "Tümü Kaydedildi",
+      "downloadMissing": "Eksikleri İndir",
+      "downloadAll": "Tümünü İndir",
+      "loading": "Kurs Müfredatı Yükleniyor...",
+      "archivedSection": "Arşivlenmiş (Eğitmen Tarafından Kaldırıldı)",
+      "archivedBadge": "Arşiv"
+    },
+    "drivePicker": {
+      "defaultStorage": "Varsayılan Depolama",
+      "primaryBadge": "Birincil",
+      "moveNotice": "Bu kursun mevcut indirilen dosyaları SHA-256 doğrulamasıyla güvenli şekilde taşınacaktır."
+    },
+    "toast": {
+      "queuePaused": "Kuyruk Duraklatıldı",
+      "scheduled": "Zamanlandı",
+      "active": "aktif",
+      "queued": "sırada",
+      "clickToView": "Görüntülemek için tıkla"
+    },
+    "whatsNew": {
+      "subtitle": "Udeler Reborn en son sürüme güncellendi.",
+      "defaultBody": "Hata düzeltmeleri, performans iyileştirmeleri ve kararlılık güncellemeleri.",
+      "viewRelease": "Sürüm Notlarını Gör"
+    },
+    "health": {
+      "title": "Kütüphane Sağlığı ve Bütünlüğü",
+      "subtitle": "Tüm bağlı sürücülerde SHA-256 doğrulaması, Vault paket kontrolü ve yarım kalan dosya tespiti",
+      "filesVerified": "DOĞRULANAN DOSYA",
+      "shaChecked": "SHA-256 KONTROLÜ",
+      "integrityStatus": "BÜTÜNLÜK DURUMU",
+      "healthy": "%100 Sağlıklı",
+      "issuesSuffix": "Sorun",
+      "verifying": "SHA-256 özetleri ve Vault kapsayıcıları doğrulanıyor...",
+      "discovering": "Bağlı sürücülerdeki dosyalar taranıyor...",
+      "failedCount": "dosya bütünlük doğrulamasından geçemedi",
+      "removeAllBroken": "Tüm Bozukları Kaldır",
+      "allHealthyTitle": "Çevrimdışı Kütüphaneniz %100 Sağlıklı",
+      "readyTitle": "Kütüphanenizi Taramaya Hazır",
+      "indexedPrefix": "Doğrulandı",
+      "indexedSuffix": "Gelecekteki bozulma tespiti için .udeler-manifest.json içine indekslendi:",
+      "verifiedPrefix": "Doğrulandı",
+      "zeroCorruption": "tüm SHA-256 özetleri sıfır bozulma ile eşleşti.",
+      "readyDesc": "Tüm sürücülerde SHA-256 özetlerini, Vault şifreleme çerçevelerini ve eksik indirmeleri doğrulamak için Yeniden Tara'ya tıklayın.",
+      "autoRepair": "Otomatik Onar",
+      "manifestNote": "Sürücü başına SHA-256 manifesti (.udeler-manifest.json) — yinelenen blob gerekmez",
+      "rescan": "Kütüphaneyi Yeniden Tara"
+    },
+    "reader": {
+      "openOnUdemy": "Udemy'de Aç",
+      "openHtml": "HTML Aç"
+    },
+    "quiz": {
+      "openOnUdemy": "Udemy'de Aç",
+      "exerciseCounter": "Alıştırma",
+      "questionCounter": "Soru",
+      "unavailableTitle": "Çevrimdışı Sorular Kullanılamıyor",
+      "unavailableDesc": "Bu test eski bir sürümle indirildi (çevrimdışı sorular için yeniden indirin) veya Udemy üzerinde barındırılan etkileşimli bir kodlama alıştırmasıdır.",
+      "openQuizOnUdemy": "Testi Udemy'de Aç",
+      "selectAll": "Uygun olan tümünü seçin",
+      "starterCodeHeader": "Başlangıç Kodu ve Değerlendirme Testleri",
+      "copy": "Kopyala",
+      "copied": "Kopyalandı ✓",
+      "copySolution": "Çözümü Kopyala",
+      "solutionTitle": "Referans Çözüm ve Açıklama",
+      "noSolution": "Eğitmen tarafından çevrimdışı referans çözüm sağlanmadı.",
+      "correct": "Doğru!",
+      "incorrect": "Tam değil — yukarıda vurgulanan doğru cevabı inceleyin.",
+      "completeTitle": "Test Tamamlandı!",
+      "scoreLabel": "Doğru cevaplar:",
+      "reviewAnswers": "Cevapları İncele",
+      "retryQuiz": "Testi Tekrarla",
+      "previous": "Önceki",
+      "revealSolution": "Çözümü Göster",
+      "checkAnswer": "Cevabı Kontrol Et",
+      "done": "Bitti",
+      "finishQuiz": "Testi Bitir",
+      "nextQuestion": "Sonraki Soru"
     }
   },
   "views": {
     "login": {
-      "waitingLogin": "Giriş bekleniyor...",
-      "manualLogin": "Elle Giriş"
+      "theme": "Tema",
+      "whosLearning": "Bugün kim öğreniyor?",
+      "selectProfileSub": "Kurslarınızı hemen yüklemek için profilinizi seçin.",
+      "manageTitle": "Hesapları Yönet",
+      "manageSub": "Bu cihazdan kaldırmak için herhangi bir profil dairesine tıklayın.",
+      "manageBtn": "PROFİLLERİ YÖNET",
+      "personalAccount": "Kişisel Hesap",
+      "addAccount": "Hesap Ekle",
+      "slotsUsed": "/ 5 yuva kullanılıyor",
+      "backToProfiles": "Profillere Dön",
+      "linkAccountSub": "Bir Udemy hesabı bağlayın (5 profile kadar desteklenir)",
+      "businessAccount": "Udemy Business Hesabı",
+      "orgSubdomain": "KURULUŞ ALT ALAN ADI",
+      "waitingLogin": "Açılır pencerede giriş bekleniyor...",
+      "signInBusiness": "Udemy Business ile Giriş Yap",
+      "signInNormal": "Udemy ile Güvenli Giriş Yap",
+      "manualToken": "VEYA MANUEL TOKEN",
+      "udemyAccessToken": "Udemy Erişim Token'ı",
+      "tokenPlaceholder": "Token'ınızı buraya yapıştırın (Ctrl+V)...",
+      "howTo": "Token'ınızı nasıl bulursunuz",
+      "connecting": "Kaydediliyor ve Bağlanıyor...",
+      "manualLogin": "Profili Kaydet ve Giriş Yap",
+      "endToEnd": "UÇTAN UCA ŞİFRELİ DEPOLAMA • 5 HESABA KADAR"
     },
     "courses": {
       "title": "Kurslarım",
-      "noCourses": "Kurs bulunmuyor"
+      "subtitle": "Kayıtlı kütüphanenize göz atın veya çevrimdışı izlemek için kursları toplu indirin.",
+      "syncing": "Eşitleniyor...",
+      "refresh": "Yenile",
+      "searchPlaceholder": "Kurslarınızı başlığa göre arayın...",
+      "selectAll": "Tümünü Seç",
+      "deselectAll": "Seçimi Temizle",
+      "downloadSelected": "Seçilenleri İndir",
+      "contents": "İçerik",
+      "download": "İndir",
+      "newBadge": "YENİ",
+      "loadingTitle": "Udemy kütüphaneniz yükleniyor...",
+      "loadingSub": "Kayıtlı, abonelik kapsamındaki ve arşivlenmiş kurslar alınıyor.",
+      "noSearchMatches": "Aramanızla eşleşen kurs yok",
+      "noCourses": "Henüz kurs bulunamadı",
+      "tryDifferentQuery": "Arama filtresini temizlemeyi veya yazımı kontrol etmeyi deneyin.",
+      "clickRefreshHint": "Udemy kütüphanenizi eşitlemek için Yenile'ye tıklayın."
     },
     "downloads": {
-      "title": "Kuyruk & Kitaplık",
+      "title": "İndirmeler ve Kütüphane",
+      "queueSub": "Aktif aktarımları izleyin ve arka plan indirme işlemlerini yönetin.",
+      "librarySub": "Aktif profil için diske kaydedilmiş kurslara göz atın.",
+      "tabQueue": "Kuyruk",
+      "tabLibrary": "Çevrimdışı Kütüphane",
+      "statActive": "Aktif",
+      "statSpeed": "Hız",
+      "statCompleted": "Tamamlanan",
+      "pauseAll": "Tümünü Duraklat",
+      "resumeAll": "Tümünü Sürdür",
+      "statFailed": "Başarısız",
+      "clearFinished": "Bitenleri Temizle",
+      "emptyTitle": "Aktif indirme yok",
+      "removeAll": "Tümünü Kaldır",
       "refreshDisk": "Diski Yenile",
-      "playVideo": "Video Oynat",
-      "readContent": "İçeriği Oku"
+      "libraryHealth": "Kütüphane Sağlığı",
+      "libraryCrumb": "Kütüphane",
+      "goBack": "Geri Dön",
+      "playVideo": "Videoyu Oynat",
+      "takeQuiz": "Testi Çöz",
+      "readContent": "İçeriği Oku",
+      "filesUnit": "dosya",
+      "deleteAllTitle": "İndirilen Tüm Dosyalar Silinsin mi?",
+      "deleteAllDesc": "Bu işlem diskinizdeki tüm",
+      "filesFromDisk": "indirilen dosyayı kalıcı olarak silecektir.",
+      "deleting": "Siliniyor...",
+      "deleteAllBtn": "Tümünü Sil",
+      "emptySub": "Buraya eklemek için Kurslarım'dan kurs seçip İndir'e tıklayın.",
+      "libCourses": "İndirilen Kurslar",
+      "libFiles": "Toplam Dosya",
+      "libSize": "Disk Kullanımı",
+      "scanning": "Taranıyor...",
+      "openFolder": "Klasörü Aç",
+      "libEmptyTitle": "Çevrimdışı kütüphaneniz boş",
+      "libEmptySub": "Ayarlı klasörünüzdeki indirilen kurs klasörleri burada otomatik olarak görünür.",
+      "scheduledBanner": "Zamanlanmış indirmeler aktif — sıradaki indirmeler şu saatler arasında otomatik başlayacak:",
+      "expAudioBtn": "Podcast Sesi (.m4a)",
+      "expCompressBtn": "Videoları Küçült (H.265)",
+      "expSrtBtn": "VTT → SRT",
+      "expMergeSubsBtn": "Altyazıları Göm",
+      "expTranscriptBtn": "Metin Dökümü (.md)",
+      "expNotesBtn": "Kurs Notları"
+    },
+    "notesModal": {
+      "title": "Kurs Notları ve Yer İmleri",
+      "exportMd": "Markdown Dışa Aktar",
+      "lecturePlaceholder": "Ders adı (isteğe bağlı)...",
+      "tsPlaceholder": "Zaman damgası (örn. 04:15)",
+      "bodyPlaceholder": "Bir çalışma notu veya yer imi yazın...",
+      "addBtn": "Not Ekle",
+      "empty": "Bu kurs için henüz not yok. Yukarıdan zaman damgalı notlar ekleyin ve istediğiniz zaman Obsidian/Markdown olarak dışa aktarın."
     },
     "settings": {
       "title": "Uygulama Ayarları",
+      "tabs": {
+        "downloads": "İndirmeler",
+        "storage": "Depolama",
+        "appearance": "Görünüm",
+        "privacy": "Gizlilik",
+        "diagnostics": "Tanılama",
+        "experimental": "Deneysel"
+      },
       "location": {
         "downloadLocation": "İndirme Konumu",
-        "browse": "Gözat..."
+        "subtitle": "Kaydedilen kurslar için varsayılan hedef, SHA-256 doğrulamalı klasör taşıma ile.",
+        "orgLabel": "ÇOKLU HESAP KLASÖR DÜZENİ",
+        "modeSharedShort": "Ortak Klasör",
+        "modeSharedDesc": "Tüm profiller tek bir ana klasörü paylaşır",
+        "modeSubfoldersShort": "Profil Alt Klasörü",
+        "modeSubfoldersDesc": "<Ana>/<Profil Adı>/<Kurs>",
+        "modeSeparateShort": "Profile Özel Yol",
+        "modeSeparateDesc": "Her Udemy hesabı için ayrı özel klasör",
+        "baseFolderHint": "ANA KLASÖR (<ANA>/<PROFİL>/<KURS>)",
+        "globalFolder": "GENEL İNDİRME KLASÖRÜ",
+        "dedicatedFolder": "ÖZEL KLASÖR:",
+        "browse": "Gözat...",
+        "moveFiles": "Dosyaları Taşı"
+      },
+      "storage": {
+        "drivesTitle": "Harici Depolama Sürücüleri",
+        "drivesSubtitle": "Her kursun nereye kaydedileceğini seçmek için ek sürücüler veya NAS klasörleri ekleyin.",
+        "addDrive": "Sürücü Ekle",
+        "noDrives": "Henüz harici sürücü eklenmedi. SSD, HDD veya NAS klasörü bağlamak için Sürücü Ekle'ye tıklayın.",
+        "cacheTitle": "Geçici Önbellek Temizliği",
+        "cacheDesc": "Geri kazanılabilir yarım parçalar ve geçici oynatma önbelleği:",
+        "cleanCache": "Önbelleği Temizle"
+      },
+      "appearance": {
+        "modeTitle": "Arayüz Modu",
+        "modeSubtitle": "Koyu obsidyen ve net gündüz teması arasında anında geçiş yapın.",
+        "darkDesc": "Yüksek kontrastlı koyu nötr zemin",
+        "lightDesc": "Temiz, ferah gündüz çalışma alanı",
+        "accentSubtitle": "Düğmeler, vurgular, marka logosu ve Discord Rich Presence simgesine uygulanır."
+      },
+      "language": {
+        "appLanguage": "Uygulama Dili",
+        "instantApply": "Değişiklikler yeniden başlatmadan anında uygulanır.",
+        "accentPalette": "Vurgu Rengi Teması"
       },
       "preferences": {
-        "downloadPref": "İndirme Tercihleri",
-        "videoQual": "Video Kalitesi",
-        "skipAttachments": "Kurs Eklerini Atla"
+        "downloadPref": "Medya ve İndirme Tercihleri",
+        "downloadPrefSub": "Tercih ettiğiniz video çözünürlüğünü ve isteğe bağlı ders dosyalarını seçin.",
+        "videoQual": "TERCİH EDİLEN VİDEO KALİTESİ",
+        "skipAttachments": "Ek Dosyaları Atla",
+        "skipAttachmentsDesc": "İndirilebilir PDF'leri, kod arşivlerini ve ek kaynakları atlar.",
+        "skipSub": "Altyazıları Atla (.vtt)",
+        "skipSubDesc": "Ders videolarıyla birlikte WebVTT altyazı dosyalarını indirme.",
+        "autoRetry": "Başarısız Aktarımları Otomatik Yeniden Dene",
+        "autoRetryDesc": "Kesintiye uğrayan indirmeleri otomatik olarak 5 defaya kadar sürdürür.",
+        "runBackground": "Arka Planda Çalıştır (Sistem Tepsisine Küçült)",
+        "runBackgroundDesc": "Pencere kapatıldığında Udeler Reborn'u sistem tepsisinde çalışır tutar."
+      },
+      "network": {
+        "title": "Ağ ve Performans",
+        "subtitle": "Maksimum bant genişliğini ve eşzamanlı indirme işçilerini kontrol edin.",
+        "maxDownload": "İndirme Hız Sınırı",
+        "unlimitedDesc": "Şu anda sınırsız (tam hat hızı).",
+        "cappedPrefix": "Sınır:",
+        "maxConcurrency": "Eşzamanlı İndirme İşçisi",
+        "maxConcurrencySub": "Aynı anda kaç ders indirileceği (1 – 10). Çoğu bağlantı için 3–4 idealdir.",
+        "workersUnit": "işçi"
       },
       "schedule": {
-        "startTime": "Başlangıç Zamanı",
-        "endTime": "Bitiş Zamanı"
+        "enable": "Zamanlanmış İndirme Aralığı",
+        "desc": "Seçilen saatler dışında kuyruğu otomatik duraklatır (24 saat yerel zaman).",
+        "startTime": "Başlangıç (SS:DD)",
+        "endTime": "Bitiş (SS:DD)"
+      },
+      "vault": {
+        "title": "Vault Modu (AES-256-GCM)",
+        "subtitle": "İndirilen video, altyazı ve ekleri diskte korumalı .udeler kapsayıcılarına şifreler."
+      },
+      "discord": {
+        "title": "Discord Rich Presence",
+        "subtitle": "Aktif Udeler Reborn temanızı, indirme ilerlemenizi veya çalışma durumunuzu Discord'da gösterin.",
+        "privacyTitle": "Kurs ve Ders Başlıklarını Gizle (Gizlilik Modu)",
+        "privacyDesc": "Belirli başlıkları göstermeden \"Downloading Udemy Courses\" gibi genel durum gösterir."
+      },
+      "diagnostics": {
+        "healthTitle": "Kütüphane Sağlığı ve SHA-256 Bütünlüğü",
+        "healthSubtitle": "Tüm sürücülerde SHA-256 özetlerini, Vault kapsayıcılarını ve eksik dosyaları doğrulayın.",
+        "openScanner": "Tarayıcıyı Aç"
       },
       "debug": {
-        "title": "Sorun Giderme & Arıza Tespiti"
+        "title": "Tanılama ve Hata Ayıklama Günlükleri",
+        "subtitle": "İndirme veya giriş sorunlarını teşhis etmek için temiz uygulama günlüklerini dışa aktarın.",
+        "exportBtn": "Günlükleri Dışa Aktar"
+      },
+      "experimental": {
+        "warningTitle": "Deneysel Bölge — Kendi Sorumluluğunuzda Kullanın",
+        "warningDesc": "Deneysel özellikler tamamlanmamıştır; hatalara, hız sınırlarına veya üçüncü taraf hesap kısıtlamalarına/yasaklamalarına yol açabilir. Kilidi açmak için bir Discord veya GitHub hesabı bağlamalı, Udeler Reborn sunucusuna kaydedilen Şartlar ve Sorumluluk Reddini kabul etmeli ve çevrimiçi kalmalısınız — internet olmadan kesin olarak kilitlidir.",
+        "accountTitle": "Hesap Doğrulama ve Onay",
+        "accountSub": "Şartlar onayınızın çevrimiçi doğrulanabilmesi için Discord veya GitHub bağlayın.",
+        "badgeVerifying": "Çevrimiçi Doğrulanıyor...",
+        "badgeVerified": "Çevrimiçi Doğrulandı",
+        "badgeUnlinked": "Bağlı Değil",
+        "badgeTermsPending": "Şartlar Gerekli",
+        "badgeOffline": "Çevrimdışı / Kilitli",
+        "linkDiscord": "Discord ile Bağla",
+        "linkGitHub": "GitHub ile Bağla",
+        "waitingBrowser": "Tarayıcınızda oturum açmayı tamamlamanız bekleniyor...",
+        "termsRecorded": "Onay sunucuda kaydedildi",
+        "termsRequiredHint": "Kilidi açmadan önce Deneysel Bölge Şartlarını okuyup kabul etmelisiniz.",
+        "readAcceptTermsBtn": "Şartları Oku ve Kabul Et",
+        "checkingBtn": "Kontrol Ediliyor...",
+        "verifyNowBtn": "Çevrimiçi Doğrula",
+        "viewTermsBtn": "Şartları Gör",
+        "previewTermsBtn": "Şartlar ve Sorumluluk Reddi Önizlemesi",
+        "previewNotice": "Önizleme modu — bu Şartları çevrimiçi kabul edip kaydetmek için önce Discord veya GitHub hesabınızı bağlayın.",
+        "unlinkBtn": "Bağlantıyı Kaldır",
+        "enableTitle": "Deneysel Bölgeyi Etkinleştir",
+        "enableDesc": "Hesabınız ve onayınız çevrimiçi doğrulandığı sürece deneysel özellikleri açar. Çevrimdışıyken otomatik kilitlenir.",
+        "unlockedTitle": "Deneysel Bölge Aktif (Çevrimiçi Doğrulandı)",
+        "unlockedEmpty": "Hesabınız ve sorumluluk reddi onayınız doğrulandı. Bu sürümde henüz deneysel anahtar yok — gelecek beta özellikler burada görünecek ve aktif internet bağlantısı gerektirecektir.",
+        "lockedTitle": "Deneysel Özellikler Kilitli",
+        "lockedDesc": "Kilidi açmak için Discord veya GitHub hesabınızı bağlayın, Şartları kabul edin, internete bağlı kalın ve yukarıdaki anahtarı açın.",
+        "termsAcceptedBadge": "Kabul Edildi",
+        "termsCheckbox": "Bu Şartları okudum ve kabul ediyorum. Hesap uyarıları, kısıtlamaları veya yasaklamaları dahil tüm sonuçların tek sorumluluğunu kabul ediyor ve bu onayın Udeler Reborn sunucusuna kaydedilmesine izin veriyorum.",
+        "closeBtn": "Kapat",
+        "cancelBtn": "İptal",
+        "recordingBtn": "Onay Kaydediliyor...",
+        "agreeBtn": "Kabul Ediyorum ve Deneysel Bölgeyi Etkinleştir",
+        "featAudioTitle": "Yerel Sadece Ses / Podcast Dışa Aktarma (FFmpeg)",
+        "featAudioDesc": "Çevrimdışı Kütüphanedeki DRM'siz indirilen kurslardan .m4a ses dosyalarını çıkarır.",
+        "featCompressTitle": "Akıllı Video Alan Tasarrufu (H.265 / 720p)",
+        "featCompressDesc": "Arşivlenen videoları FFmpeg ile yerel olarak yeniden kodlayarak %40–60 alan tasarrufu sağlar (yalnızca daha küçükse değiştirir).",
+        "featSubtitlesTitle": "Çevrimdışı Altyazı Araçları ve Markdown Metin Dökümleri",
+        "featSubtitlesDesc": "Toplu .vtt → .srt dönüştürme, MP4/MKV içine yumuşak altyazı gömme veya aranabilir Markdown dökümü oluşturma.",
+        "featNotesTitle": "Kurs Notları ve Yer İmleri (Obsidian Dışa Aktarma)",
+        "featNotesDesc": "Çevrimdışı Kütüphanede kurs başına zaman damgalı çalışma notları kaydedin ve Obsidian uyumlu Markdown olarak dışa aktarın.",
+        "featCompactTitle": "Kompakt Kurs Izgarası",
+        "featCompactDesc": "Kurslarım sekmesinde daha yoğun çok sütunlu görünüm sunar (geniş ekranlarda 5 sütuna kadar).",
+        "featBetaUpdatesTitle": "Ön Sürüm / Beta Güncelleme Kanalı",
+        "featBetaUpdatesDesc": "İmzalı güncelleyicinin GitHub ön sürümlerini (beta / rc) denetlemesine ve yüklemesine izin verir.",
+        "powerTweaksTitle": "Gelişmiş Özelleştirmeler",
+        "ffmpegPathLabel": "ÖZEL FFMPEG İKİLİ DOSYA YOLU (İSTEĞE BAĞLI)",
+        "ffmpegAutoDetect": "Doğrulanmış sistem FFmpeg'ini otomatik algıla",
+        "clearBtn": "Temizle",
+        "filenameTemplateLabel": "ÖZEL DOSYA ADI ŞABLONU ({index}, {title}, {chapter}, {course})"
+      },
+      "unsavedModal": {
+        "banner": "Kaydedilmemiş değişiklikleriniz var",
+        "title": "Kaydedilmemiş Değişiklikler",
+        "message": "Ayarlarda kaydedilmemiş değişiklikler var. Bunları yoksayıp sekmeyi değiştirmek istiyor musunuz?",
+        "discardAndLeave": "Yoksay ve Değiştir",
+        "stay": "Düzenlemeye Devam Et"
+      },
+      "buttons": {
+        "saveAll": "Tüm Ayarları Kaydet"
       }
+    },
+    "about": {
+      "tagline": "Udemy kurslarınızı çevrimdışı izlemek için arşivlemenin, şifrelemenin ve düzenlemenin modern, doğal Rust yolu.",
+      "upToDate": "Güncelsiniz!",
+      "updateAvailable": "Güncelleme Mevcut!",
+      "checkUpdates": "Güncellemeleri Kontrol Et",
+      "checking": "Kontrol ediliyor...",
+      "downloadUpdate": "Güncellemeyi İndir",
+      "resources": "Topluluk ve Kaynaklar",
+      "githubRepo": "GitHub Deposu",
+      "joinDiscord": "Discord'a Katıl",
+      "joinDiscordSub": "Yardım, geri bildirim ve önizlemeler",
+      "reportBug": "Hata Bildir veya İstek Gönder",
+      "reportBugSub": "GitHub'da issue aç",
+      "remadeBy": "Yeniden yapan:",
+      "footerTagline": "Udeler'ı herkes için hızlı, şifreli ve ücretsiz tutmak amacıyla Pure Rust ve Slint ile geliştirildi.",
+      "sponsorBtn": "GitHub Sponsors"
     }
   }
 }

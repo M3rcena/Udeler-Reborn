@@ -7,8 +7,17 @@
   "words": {
     "unlimited": "Unbegrenzt",
     "cancel": "Abbrechen",
-    "drmProtected": "DRM Geschützt",
-    "offline": "Offline"
+    "done": "FERTIG",
+    "pro": "PRO",
+    "saved": "Gespeichert",
+    "downloading": "Wird heruntergeladen...",
+    "drmProtected": "DRM-geschützt",
+    "retry": "Wiederholen",
+    "search": "Suchen",
+    "online": "Online",
+    "offline": "Offline",
+    "remove": "Entfernen",
+    "close": "Schließen"
   },
   "components": {
     "sidebar": {
@@ -18,109 +27,396 @@
       "about": "Über",
       "lightMode": "Heller Modus",
       "darkMode": "Dunkler Modus",
-      "logout": "Ausloggen",
-      "support": "Unterstütze mich"
+      "logout": "Profil wechseln",
+      "support": "Unterstütze mich",
+      "supportSub": "Halte Udeler Reborn kostenlos, schnell und Open Source."
+    },
+    "tray": {
+      "show": "Udeler Reborn anzeigen",
+      "pause": "Downloads pausieren",
+      "resume": "Downloads fortsetzen",
+      "quit": "Udeler Reborn beenden",
+      "paused": "Pausiert"
     },
     "helpModal": {
-      "locateToken": "Finde deinen Token",
-      "followSteps": "Folgen Sie diesen Schritten in Ihrem Browser, um Ihr Konto sicher zu verknüpfen.",
-      "gotToken": "Ich habe meinen Token"
+      "locateToken": "Token finden",
+      "followSteps": "Folge diesen 4 Schritten im Browser, um dein Konto zu verknüpfen.",
+      "step1": "Öffne deinen Webbrowser und melde dich in deinem Udemy-Konto an.",
+      "step2": "Drücke F12 (oder Rechtsklick -> 'Untersuchen'), um die Entwicklertools zu öffnen.",
+      "step3": "Wechsle zum Tab Application (Chrome/Edge) oder Speicher (Firefox).",
+      "step4": "Erweitere Cookies -> klicke auf https://www.udemy.com -> kopiere den Wert von access_token.",
+      "gotToken": "Ich habe mein Token"
     },
     "pathAlert": {
       "gotIt": "Verstanden"
     },
     "search": {
-      "customEngine": "Eigene lokale Engine",
-      "titleMatches": "Titel Treffer",
-      "transcriptMatches": "Übersetzungs-Übereinstimmungen",
+      "placeholder": "Untertitel, Kurse und Lektionen durchsuchen...",
+      "customEngine": "Lokale Bibliotheks- & Transkriptsuche",
+      "hint": "Tippe, um heruntergeladene Kurstitel, Kapitel, Lektionen und Untertitel zu durchsuchen.",
+      "noResultsPrefix": "Keine Ergebnisse gefunden für",
+      "titleMatches": "TITELTREFFER",
+      "categoryMatches": "KURS- & ABSCHNITTSTREFFER",
+      "transcriptMatches": "TRANSKRIPTTREFFER",
       "closeKey": "ESC zum Schließen"
     }
   },
   "modals": {
+    "curriculum": {
+      "subtitle": "Kursinhalt",
+      "changeDrive": "Ändern",
+      "allSaved": "Alles gespeichert",
+      "downloadMissing": "Fehlende laden",
+      "downloadAll": "Alle herunterladen",
+      "loading": "Kursinhalt wird geladen...",
+      "archivedSection": "Archiviert (vom Dozenten entfernt)",
+      "archivedBadge": "Archiviert"
+    },
+    "drivePicker": {
+      "defaultStorage": "Standardspeicher",
+      "primaryBadge": "Primär",
+      "moveNotice": "Bereits heruntergeladene Dateien dieses Kurses werden sicher mit SHA-256-Prüfung verschoben."
+    },
+    "toast": {
+      "queuePaused": "Warteschlange pausiert",
+      "scheduled": "Geplant",
+      "active": "aktiv",
+      "queued": "in Warteschlange",
+      "clickToView": "Klicken zum Anzeigen"
+    },
+    "whatsNew": {
+      "subtitle": "Udeler Reborn wurde auf die neueste Version aktualisiert.",
+      "defaultBody": "Fehlerbehebungen, Leistungsverbesserungen und Stabilitätsupdates.",
+      "viewRelease": "Versionshinweise anzeigen"
+    },
     "health": {
-      "title": "Bibliothek Gesundheit & Integrität",
-      "autoRepair": "Automatisch beheben"
+      "title": "Bibliothekszustand & Integrität",
+      "subtitle": "SHA-256-Prüfsummen, Vault-Container-Prüfung und Erkennung unvollständiger Dateien auf allen verbundenen Laufwerken",
+      "filesVerified": "GEPRÜFTE DATEIEN",
+      "shaChecked": "SHA-256 GEPRÜFT",
+      "integrityStatus": "INTEGRITÄTSSTATUS",
+      "healthy": "100% Fehlerfrei",
+      "issuesSuffix": "Problem(e)",
+      "verifying": "SHA-256-Prüfsummen & Vault-Container werden geprüft...",
+      "discovering": "Dateien auf verbundenen Laufwerken werden gesucht...",
+      "failedCount": "Datei(en) haben die Integritätsprüfung nicht bestanden",
+      "removeAllBroken": "Alle defekten entfernen",
+      "allHealthyTitle": "Deine Offline-Bibliothek ist 100% fehlerfrei",
+      "readyTitle": "Bereit zum Scannen deiner Bibliothek",
+      "indexedPrefix": "Geprüft",
+      "indexedSuffix": "In .udeler-manifest.json für zukünftige Bit-Rot-Erkennung indexiert:",
+      "verifiedPrefix": "Geprüft",
+      "zeroCorruption": "alle SHA-256-Prüfsummen stimmen ohne Beschädigung überein.",
+      "readyDesc": "Klicke auf Bibliothek erneut scannen, um SHA-256-Prüfsummen, Vault-Blöcke und unvollständige Downloads zu prüfen.",
+      "autoRepair": "Automatisch reparieren",
+      "manifestNote": "SHA-256-Manifest pro Laufwerk (.udeler-manifest.json) — keine doppelten Blobs nötig",
+      "rescan": "Bibliothek erneut scannen"
+    },
+    "reader": {
+      "openOnUdemy": "Auf Udemy öffnen",
+      "openHtml": "HTML öffnen"
+    },
+    "quiz": {
+      "openOnUdemy": "Auf Udemy öffnen",
+      "exerciseCounter": "Übung",
+      "questionCounter": "Frage",
+      "unavailableTitle": "Offline-Fragen nicht verfügbar",
+      "unavailableDesc": "Dieses Quiz wurde mit einer älteren Version geladen (erneut herunterladen für Offline-Fragen) oder ist eine interaktive Programmierübung auf Udemy.",
+      "openQuizOnUdemy": "Quiz auf Udemy öffnen",
+      "selectAll": "Alle zutreffenden auswählen",
+      "starterCodeHeader": "Startcode & Bewertungstests",
+      "copy": "Kopieren",
+      "copied": "Kopiert ✓",
+      "copySolution": "Lösung kopieren",
+      "solutionTitle": "Musterlösung & Erklärung",
+      "noSolution": "Vom Dozenten wurde keine Offline-Musterlösung bereitgestellt.",
+      "correct": "Richtig!",
+      "incorrect": "Nicht ganz — überprüfe die oben markierte richtige Antwort.",
+      "completeTitle": "Quiz abgeschlossen!",
+      "scoreLabel": "Richtige Antworten:",
+      "reviewAnswers": "Antworten ansehen",
+      "retryQuiz": "Quiz wiederholen",
+      "previous": "Zurück",
+      "revealSolution": "Lösung anzeigen",
+      "checkAnswer": "Antwort prüfen",
+      "done": "Fertig",
+      "finishQuiz": "Quiz beenden",
+      "nextQuestion": "Nächste Frage"
     }
   },
   "views": {
     "login": {
-      "businessAccount": "Udemy-Firmenkonto",
-      "orgSubdomain": "Subdomain der Organisation",
-      "waitingLogin": "Warte auf Login...",
+      "theme": "Design",
+      "whosLearning": "Wer lernt heute?",
+      "selectProfileSub": "Wähle dein Profil aus, um deine Kurse sofort zu laden.",
+      "manageTitle": "Konten verwalten",
+      "manageSub": "Klicke auf einen Profilkreis, um ihn von diesem Gerät zu entfernen.",
+      "manageBtn": "PROFILE VERWALTEN",
+      "personalAccount": "Persönliches Konto",
+      "addAccount": "Konto hinzufügen",
+      "slotsUsed": "von 5 Plätzen belegt",
+      "backToProfiles": "Zurück zu den Profilen",
+      "linkAccountSub": "Udemy-Konto verknüpfen (bis zu 5 Profile unterstützt)",
+      "businessAccount": "Udemy Business-Konto",
+      "orgSubdomain": "ORGANISATIONS-SUBDOMAIN",
+      "waitingLogin": "Warte auf Anmeldung im Popup-Fenster...",
       "signInBusiness": "Über Udemy Business anmelden",
       "signInNormal": "Sicher über Udemy anmelden",
-      "manualToken": "Oder manueller Token",
-      "udemyAccessToken": "Udemy-Zugangstoken",
-      "howTo": "So finden Sie Ihren Token",
-      "connecting": "Mit Udemy verbinden...",
-      "manualLogin": "Manueller Login",
-      "endToEnd": "Ende-zu-Ende verschlüsselter Speicher"
+      "manualToken": "ODER MANUELLES TOKEN",
+      "udemyAccessToken": "Udemy-Zugriffstoken",
+      "tokenPlaceholder": "Token hier einfügen (Strg+V)...",
+      "howTo": "So findest du dein Token",
+      "connecting": "Speichern & Verbinden...",
+      "manualLogin": "Profil speichern & anmelden",
+      "endToEnd": "ENDE-ZU-ENDE VERSCHLÜSSELT • BIS ZU 5 KONTEN"
     },
     "courses": {
       "title": "Meine Kurse",
+      "subtitle": "Durchsuche deine Bibliothek oder lade mehrere Kurse für die Offline-Wiedergabe herunter.",
+      "syncing": "Synchronisiere...",
+      "refresh": "Aktualisieren",
+      "searchPlaceholder": "Kurse nach Titel durchsuchen...",
       "selectAll": "Alle auswählen",
-      "deselectAll": "Alle abwählen",
-      "noCourses": "Keine Kurse gefunden"
+      "deselectAll": "Auswahl aufheben",
+      "downloadSelected": "Ausgewählte laden",
+      "contents": "Inhalt",
+      "download": "Herunterladen",
+      "newBadge": "NEU",
+      "loadingTitle": "Deine Udemy-Bibliothek wird geladen...",
+      "loadingSub": "Eingeschriebene, abonnierte und archivierte Kurse werden abgerufen.",
+      "noSearchMatches": "Keine Kurse entsprechen deiner Suche",
+      "noCourses": "Noch keine Kurse gefunden",
+      "tryDifferentQuery": "Leere den Suchfilter oder überprüfe die Schreibweise.",
+      "clickRefreshHint": "Klicke auf Aktualisieren, um deine Udemy-Bibliothek zu synchronisieren."
     },
     "downloads": {
-      "title": "Warteschlange & Bibliothek",
+      "title": "Downloads & Bibliothek",
+      "queueSub": "Überwache aktive Übertragungen und verwalte Hintergrund-Downloads.",
+      "librarySub": "Durchsuche gespeicherte Kurse auf der Festplatte für das aktive Profil.",
+      "tabQueue": "Warteschlange",
+      "tabLibrary": "Offline-Bibliothek",
+      "statActive": "Aktiv",
+      "statSpeed": "Geschwindigkeit",
       "statCompleted": "Abgeschlossen",
+      "pauseAll": "Alle pausieren",
+      "resumeAll": "Alle fortsetzen",
       "statFailed": "Fehlgeschlagen",
+      "clearFinished": "Fertige leeren",
+      "emptyTitle": "Keine aktiven Downloads",
       "removeAll": "Alle entfernen",
-      "refreshDisk": "Festplatte aktualisieren",
+      "refreshDisk": "Speicher aktualisieren",
+      "libraryHealth": "Bibliothekszustand",
       "libraryCrumb": "Bibliothek",
       "goBack": "Zurück",
-      "playVideo": "Video ansehen",
+      "playVideo": "Video abspielen",
+      "takeQuiz": "Quiz starten",
       "readContent": "Inhalt lesen",
-      "deleting": "Wird gelöscht..."
+      "filesUnit": "Dateien",
+      "deleteAllTitle": "Alle heruntergeladenen Dateien löschen?",
+      "deleteAllDesc": "Dadurch werden dauerhaft alle",
+      "filesFromDisk": "heruntergeladenen Dateien von deiner Festplatte gelöscht.",
+      "deleting": "Wird gelöscht...",
+      "deleteAllBtn": "Alle löschen",
+      "emptySub": "Wähle Kurse unter Meine Kurse aus und klicke auf Herunterladen, um sie hier einzureihen.",
+      "libCourses": "Gespeicherte Kurse",
+      "libFiles": "Dateien gesamt",
+      "libSize": "Speicherplatz",
+      "scanning": "Scanne...",
+      "openFolder": "Ordner öffnen",
+      "libEmptyTitle": "Deine Offline-Bibliothek ist leer",
+      "libEmptySub": "Heruntergeladene Kursordner in deinem Zielverzeichnis erscheinen hier automatisch.",
+      "scheduledBanner": "Zeitplan aktiv — wartende Downloads starten automatisch zwischen",
+      "expAudioBtn": "Podcast-Audio (.m4a)",
+      "expCompressBtn": "Videos verkleinern (H.265)",
+      "expSrtBtn": "VTT → SRT",
+      "expMergeSubsBtn": "Untertitel einbetten",
+      "expTranscriptBtn": "Transkript (.md)",
+      "expNotesBtn": "Kursnotizen"
+    },
+    "notesModal": {
+      "title": "Kursnotizen & Lesezeichen",
+      "exportMd": "Markdown exportieren",
+      "lecturePlaceholder": "Lektionsname (optional)...",
+      "tsPlaceholder": "Zeitstempel (z. B. 04:15)",
+      "bodyPlaceholder": "Lernnotiz oder Lesezeichen schreiben...",
+      "addBtn": "Notiz hinzufügen",
+      "empty": "Noch keine Notizen für diesen Kurs. Füge oben Notizen mit Zeitstempel hinzu und exportiere sie jederzeit nach Obsidian/Markdown."
     },
     "settings": {
       "title": "Anwendungseinstellungen",
       "tabs": {
-        "storage": "Speicher"
+        "downloads": "Downloads",
+        "storage": "Speicher",
+        "appearance": "Aussehen",
+        "privacy": "Datenschutz",
+        "diagnostics": "Diagnose",
+        "experimental": "Experimentell"
       },
       "location": {
-        "downloadLocation": "Download-Verzeichnis",
-        "browse": "Durchsuchen..."
+        "downloadLocation": "Download-Speicherort",
+        "subtitle": "Standardziel für gespeicherte Kurse mit SHA-256-verifizierter Ordnermigration.",
+        "orgLabel": "ORDNERSTRUKTUR FÜR MEHRERE KONTEN",
+        "modeSharedShort": "Gemeinsamer Ordner",
+        "modeSharedDesc": "Alle Profile teilen einen Hauptordner",
+        "modeSubfoldersShort": "Profil-Unterordner",
+        "modeSubfoldersDesc": "<Basis>/<Profilname>/<Kurs>",
+        "modeSeparateShort": "Pfad pro Profil",
+        "modeSeparateDesc": "Eigener Ordner pro Udemy-Konto",
+        "baseFolderHint": "BASISORDNER (<BASIS>/<PROFIL>/<KURS>)",
+        "globalFolder": "GLOBALER DOWNLOAD-ORDNER",
+        "dedicatedFolder": "EIGENER ORDNER FÜR",
+        "browse": "Durchsuchen...",
+        "moveFiles": "Dateien verschieben"
+      },
+      "storage": {
+        "drivesTitle": "Externe Speicherlaufwerke",
+        "drivesSubtitle": "Registriere zusätzliche Laufwerke oder NAS-Ordner, um den Zielort pro Kurs zu wählen.",
+        "addDrive": "Laufwerk hinzufügen",
+        "noDrives": "Noch keine externen Laufwerke registriert. Klicke auf Laufwerk hinzufügen, um SSD, HDD oder NAS einzubinden.",
+        "cacheTitle": "Temporären Cache & Staging bereinigen",
+        "cacheDesc": "Freigebbare Teilfragmente & temporärer Wiedergabe-Cache:",
+        "cleanCache": "Cache leeren"
+      },
+      "appearance": {
+        "modeTitle": "Oberflächenmodus",
+        "modeSubtitle": "Wechsle sofort zwischen dunklem Obsidian-Modus und hellem Tageslicht-Design.",
+        "darkDesc": "Tiefer dunkler Hintergrund mit hohem Kontrast",
+        "lightDesc": "Klare, helle Arbeitsoberfläche",
+        "accentSubtitle": "Gilt für Schaltflächen, Hervorhebungen, Markenlogo und Discord Rich Presence."
       },
       "language": {
-        "appLanguage": "Anwendungssprache"
+        "appLanguage": "Anwendungssprache",
+        "instantApply": "Änderungen werden sofort ohne Neustart übernommen.",
+        "accentPalette": "Akzentfarbschema"
       },
       "preferences": {
-        "downloadPref": "Downloadeinstellungen",
-        "videoQual": "Videoqualität",
-        "skipAttachments": "Anhänge des Kurses überspringen",
-        "skipSub": "Untertitel / Untertitel für Hörgeschädigte überspringen",
-        "autoRetry": "Automatische Wiederholung bei Netzwerkfehler",
-        "runBackground": "Im Hintergrund weiterlaufen lassen, wenn das Programm geschlossen ist"
+        "downloadPref": "Medien- & Download-Einstellungen",
+        "downloadPrefSub": "Wähle deine bevorzugte Auflösung und optionale Kursdateien.",
+        "videoQual": "BEVORZUGTE VIDEOQUALITÄT",
+        "skipAttachments": "Zusätzliche Anhänge überspringen",
+        "skipAttachmentsDesc": "Überspringt herunterladbare PDFs, Code-Archive und Zusatzmaterialien.",
+        "skipSub": "Untertitel überspringen (.vtt)",
+        "skipSubDesc": "Keine WebVTT-Untertitelspuren zusammen mit Videos herunterladen.",
+        "autoRetry": "Fehlgeschlagene Downloads automatisch wiederholen",
+        "autoRetryDesc": "Unterbrochene Downloads automatisch bis zu 5-mal fortsetzen.",
+        "runBackground": "Im Hintergrund ausführen (in Systemleiste minimieren)",
+        "runBackgroundDesc": "Lässt Udeler Reborn beim Schließen des Fensters im System-Tray weiterlaufen."
       },
       "network": {
-        "title": "Netzwerk & Zeitplan",
-        "maxDownload": "Max. Downloadgeschwindigkeit (KB/s)"
+        "title": "Netzwerk & Leistung",
+        "subtitle": "Steuere maximale Bandbreite und parallele Download-Worker.",
+        "maxDownload": "Bandbreitenbegrenzung",
+        "unlimitedDesc": "Derzeit unbegrenzt (volle Leitungsgeschwindigkeit).",
+        "cappedPrefix": "Begrenzt auf",
+        "maxConcurrency": "Gleichzeitige Download-Worker",
+        "maxConcurrencySub": "Wie viele Lektionen parallel geladen werden (1 – 10). 3–4 ist für die meisten Verbindungen optimal.",
+        "workersUnit": "Worker"
       },
       "schedule": {
-        "enable": "Geplante Downloads aktivieren",
-        "startTime": "Startzeit",
-        "endTime": "Endzeit"
+        "enable": "Geplantes Download-Zeitfenster",
+        "desc": "Pausiert Warteschlangen-Downloads automatisch außerhalb der gewählten Zeiten (24h Ortszeit).",
+        "startTime": "Startzeit (HH:MM)",
+        "endTime": "Endzeit (HH:MM)"
       },
       "vault": {
-        "title": "Vault-Modus (verschlüsselter Speicher)",
-        "subtitle": "Verschlüsselt heruntergeladene Videos und Authentifizierungstoken auf der Festplatte mithilfe des Schlüsselbunds Ihres Betriebssystems."
+        "title": "Vault-Modus (AES-256-GCM)",
+        "subtitle": "Verschlüsselt heruntergeladene Videos, Untertitel und Anhänge in geschützten .udeler-Containern."
+      },
+      "discord": {
+        "title": "Discord Rich Presence",
+        "subtitle": "Zeige dein aktives Udeler Reborn-Theme, Download-Fortschritt oder Lernaktivität auf Discord.",
+        "privacyTitle": "Kurs- & Lektionstitel verbergen (Datenschutzmodus)",
+        "privacyDesc": "Zeigt eine allgemeine Aktivität wie „Downloading Udemy Courses“ ohne konkrete Titel."
+      },
+      "diagnostics": {
+        "healthTitle": "Bibliothekszustand & SHA-256-Integrität",
+        "healthSubtitle": "Prüfe SHA-256-Prüfsummen, Vault-Container und unvollständige Dateien auf allen Laufwerken.",
+        "openScanner": "Scanner öffnen"
       },
       "debug": {
-        "title": "Fehlerbehebung & Diagnose",
-        "subtitle": "Wenn Sie Probleme mit fehlenden Kursen, fehlgeschlagenen Downloads oder unerwarteten Abstürzen haben, erstellen Sie eine Diagnoseprotokolldatei, um dabei zu helfen, das Problem zu identifizieren.",
+        "title": "Diagnose & Debug-Protokolle",
+        "subtitle": "Exportiere bereinigte Anwendungsprotokolle (ohne Systemrauschen) zur Fehleranalyse.",
         "exportBtn": "Debug-Logs exportieren"
+      },
+      "experimental": {
+        "warningTitle": "Experimentelle Zone — Nutzung auf eigene Gefahr",
+        "warningDesc": "Experimentelle Funktionen sind unfertig und können Fehler, Rate-Limits oder Einschränkungen/Sperrungen von Drittkonten verursachen. Zum Freischalten musst du ein Discord- oder GitHub-Konto verknüpfen, die auf dem Udeler Reborn-Server gespeicherten Bedingungen & Haftungsausschlüsse akzeptieren und online bleiben — offline sind sie strikt gesperrt.",
+        "accountTitle": "Kontoverifizierung & Einwilligung",
+        "accountSub": "Verknüpfe Discord oder GitHub, damit deine Zustimmung online geprüft werden kann.",
+        "badgeVerifying": "Wird online geprüft...",
+        "badgeVerified": "Online verifiziert",
+        "badgeUnlinked": "Nicht verknüpft",
+        "badgeTermsPending": "Zustimmung erforderlich",
+        "badgeOffline": "Offline / Gesperrt",
+        "linkDiscord": "Mit Discord verknüpfen",
+        "linkGitHub": "Mit GitHub verknüpfen",
+        "waitingBrowser": "Warte auf Abschluss der Anmeldung im Browser...",
+        "termsRecorded": "Zustimmung auf dem Server gespeichert",
+        "termsRequiredHint": "Du musst die Bedingungen der Experimentellen Zone lesen und akzeptieren, bevor du sie freischaltest.",
+        "readAcceptTermsBtn": "Bedingungen lesen & akzeptieren",
+        "checkingBtn": "Prüfe...",
+        "verifyNowBtn": "Online prüfen",
+        "viewTermsBtn": "Bedingungen ansehen",
+        "previewTermsBtn": "Vorschau der Bedingungen & Haftungsausschluss",
+        "previewNotice": "Vorschaumodus — verknüpfe zuerst dein Discord- oder GitHub-Konto, um diese Bedingungen online zu akzeptieren.",
+        "unlinkBtn": "Trennen",
+        "enableTitle": "Experimentelle Zone aktivieren",
+        "enableDesc": "Aktiviert experimentelle Funktionen, solange Konto und Zustimmung online verifiziert sind. Sperrt offline automatisch.",
+        "unlockedTitle": "Experimentelle Zone aktiv (Online verifiziert)",
+        "unlockedEmpty": "Dein Konto und dein Haftungsausschluss sind verifiziert. In diesem Build sind noch keine experimentellen Schalter enthalten — kommende Beta-Funktionen erscheinen hier und erfordern eine Internetverbindung.",
+        "lockedTitle": "Experimentelle Funktionen gesperrt",
+        "lockedDesc": "Verknüpfe dein Discord- oder GitHub-Konto, akzeptiere die Bedingungen, bleibe online und schalte den obigen Schalter ein.",
+        "termsAcceptedBadge": "Akzeptiert",
+        "termsCheckbox": "Ich habe diese Bedingungen gelesen und stimme zu. Ich übernehme die alleinige Verantwortung für alle Folgen, einschließlich Kontowarnungen, Einschränkungen oder Sperrungen, und stimme der Speicherung dieser Einwilligung auf dem Udeler Reborn-Server zu.",
+        "closeBtn": "Schließen",
+        "cancelBtn": "Abbrechen",
+        "recordingBtn": "Zustimmung wird gespeichert...",
+        "agreeBtn": "Zustimmen & Experimentelle Zone aktivieren",
+        "featAudioTitle": "Lokaler Audio- / Podcast-Export (FFmpeg)",
+        "featAudioDesc": "Extrahiert .m4a-Audiospuren aus heruntergeladenen DRM-freien Kursen in der Offline-Bibliothek.",
+        "featCompressTitle": "Intelligenter Video-Speichersparer (H.265 / 720p)",
+        "featCompressDesc": "Rekodiert archivierte Videos lokal mit FFmpeg und spart 40–60 % Speicherplatz (ersetzt nur, wenn kleiner).",
+        "featSubtitlesTitle": "Offline-Untertiteltools & Markdown-Transkripte",
+        "featSubtitlesDesc": "Konvertiert .vtt → .srt im Stapel, bettet Soft-Untertitel in MP4/MKV ein oder exportiert ein durchsuchbares Markdown-Transkript.",
+        "featNotesTitle": "Kursnotizen & Lesezeichen (Obsidian-Export)",
+        "featNotesDesc": "Speichere zeitgestempelte Lernnotizen pro Kurs in der Offline-Bibliothek und exportiere sie als Obsidian-Markdown.",
+        "featCompactTitle": "Kompaktes Kursraster",
+        "featCompactDesc": "Zeigt ein dichteres Mehrspalten-Layout unter Meine Kurse an (bis zu 5 Spalten auf breiten Bildschirmen).",
+        "featBetaUpdatesTitle": "Vorabversions- / Beta-Update-Kanal",
+        "featBetaUpdatesDesc": "Erlaubt dem signierten Self-Updater, GitHub-Vorabversionen (beta / rc) zu prüfen und zu installieren.",
+        "powerTweaksTitle": "Power-User-Optionen",
+        "ffmpegPathLabel": "BENUTZERDEFINIERTER FFMPEG-PFAD (OPTIONAL)",
+        "ffmpegAutoDetect": "Verifiziertes System-FFmpeg automatisch erkennen",
+        "clearBtn": "Leeren",
+        "filenameTemplateLabel": "BENUTZERDEFINIERTE DATEINAMEN-VORLAGE ({index}, {title}, {chapter}, {course})"
+      },
+      "unsavedModal": {
+        "banner": "Du hast ungespeicherte Änderungen",
+        "title": "Ungespeicherte Änderungen",
+        "message": "Du hast ungespeicherte Änderungen in den Einstellungen. Möchtest du sie verwerfen und den Tab wechseln?",
+        "discardAndLeave": "Verwerfen & wechseln",
+        "stay": "Weiter bearbeiten"
       },
       "buttons": {
         "saveAll": "Alle Einstellungen speichern"
       }
     },
     "about": {
+      "tagline": "Die moderne, native Rust-App zum Archivieren, Verschlüsseln und Organisieren deiner Udemy-Kurse für die Offline-Wiedergabe.",
       "upToDate": "Du bist auf dem neuesten Stand!",
-      "updateAvailable": "Update verfügbar",
-      "checkUpdates": "Auf Updates prüfen",
-      "joinDiscord": "Tritt dem Discord bei"
+      "updateAvailable": "Update verfügbar!",
+      "checkUpdates": "Nach Updates suchen",
+      "checking": "Prüfe...",
+      "downloadUpdate": "Update herunterladen",
+      "resources": "Community & Ressourcen",
+      "githubRepo": "GitHub-Repository",
+      "joinDiscord": "Discord beitreten",
+      "joinDiscordSub": "Hilfe, Feedback & Vorschauen",
+      "reportBug": "Fehler melden oder Wunsch äußern",
+      "reportBugSub": "Issue auf GitHub öffnen",
+      "remadeBy": "Neu entwickelt von",
+      "footerTagline": "Entwickelt in Pure Rust & Slint, damit Udeler schnell, verschlüsselt und für alle kostenlos bleibt.",
+      "sponsorBtn": "GitHub Sponsors"
     }
   }
 }
