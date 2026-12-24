@@ -251,7 +251,7 @@ jobs:
           & $makeappx pack /d $root /p dist/Udeler-Reborn-windows-x86_64-store.appx /o
 
       - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-windows
           path: |
@@ -367,7 +367,7 @@ jobs:
             "dist/Udeler-Reborn-macos-${ARCH_LABEL}.dmg"
 
       - name: Upload macOS Artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-macos-${{ matrix.label }}
           path: |
@@ -568,7 +568,7 @@ jobs:
             "${APPDIR}" dist/Udeler-Reborn-linux-x86_64.AppImage
 
       - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-linux
           path: |
